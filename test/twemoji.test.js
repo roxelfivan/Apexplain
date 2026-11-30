@@ -46,6 +46,13 @@ describe('twemoji', () => {
     assert.match(resolveTwemojiRef('emoji:champagne').abs, /1f37e\.svg$/);
   });
 
+  it('resolves fuzzy / story shortcodes without failing make', () => {
+    assert.match(resolveTwemojiRef('emoji:straw').abs, /1f33e\.svg$/); // sheaf, not cup
+    assert.match(resolveTwemojiRef('emoji:thinking').abs, /1f914\.svg$/);
+    assert.match(resolveTwemojiRef('emoji:wind').abs, /1f32c\.svg$/);
+    assert.match(resolveTwemojiRef('emoji:sos').abs, /1f198\.svg$/);
+  });
+
   it('loads Twemoji SVG into canvas', () => {
     const { abs } = resolveTwemojiRef('emoji:rocket');
     const img = loadProjectImage(os.tmpdir(), 'emoji:rocket');
@@ -128,7 +135,13 @@ describe('twemoji', () => {
     assert.equal(new Set(slugs).size, 3);
   });
 
-  it('rejects unknown shortcodes', () => {
-    assert.throws(() => resolveTwemojiRef('emoji:not_a_real_emoji_zz'), ApexError);
+  it('soft-falls back for invented shortcodes when Twemoji is ready', () => {
+    const r = resolveTwemojiRef('emoji:not_a_real_emoji_zz');
+    assert.match(r.abs, /\.svg$/);
+    assert.ok(fs.existsSync(r.abs));
+  });
+
+  it('rejects invalid emoji ref shape', () => {
+    assert.throws(() => resolveTwemojiRef('emoji:!!!'), ApexError);
   });
 });

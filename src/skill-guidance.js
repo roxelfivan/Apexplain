@@ -72,25 +72,29 @@ export function buildAutogenerateSystemPrompt({
     '## Autogenerate output contract',
     'Return ONLY a JSON object: { "script": string, "scenes": object }.',
     'script = full script.md text. scenes = scenes.json object keyed by scene id.',
-    'Follow every Layout / Script / Language rule in the Apexplain skill above.',
+    'Follow every Layout / Script / Language / Professional layout rule in the Apexplain skill above.',
     zh
       ? 'This run: lang is zh-HK — Traditional Chinese (Hong Kong); end sentences with 。！？.'
       : 'This run: lang is en — English.',
     `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}.`,
     'Lucide names (map, home, train, globe, …) go in "icon", never in "clipart".',
-    'REQUIRED Twemoji: put "image":"emoji:shortcode" on EVERY visual point — each steps/cards/flow/timeline/funnel item, each compare left/right, and the scene hero for title/stat/quote/chart (e.g. emoji:rocket, emoji:fire, emoji:lock, emoji:lightbulb, emoji:globe). User photos use "image":"assets/name.jpg" instead.',
-    'Optional clipart for mechanisms; Lucide icon for small accents only when emoji already set. Prefer stat for one big number; chart when 2–5 comparable numeric points exist.',
-    'CRITICAL layout pick: for each middle beat, quickly choose ONE layout from that beat\'s layoutHints (or the skill decision table) based on what the beat *shows* — ordered→steps, cause/pipeline/merge→flow, filter/narrow→funnel, two sides→compare, parts→cards, one number→stat, 2–5 numbers/trend→chart, history/time→timeline, key line→quote. Open/close→title (close may be quote).',
-    'Do NOT round-robin layouts. Do NOT default middle scenes to cards. At most one middle scene may be cards unless the beat is truly parts-of-a-whole.',
+    'HARD professional layout: list layouts use 2–4 items (3 preferred); each on-screen line is a short CLAIM (≤~12 words), not a topic label; title cover/close = short title + optional one-line subtitle + one hero image — no dense body copy; plain words only (no markdown *, #, - on screen).',
+    'HARD answer-first + spoken craft: on-screen text is claims; narration explains — do not read every on-screen word verbatim; use [pause] between heavy beats; [#marker] when a reveal must lock to speech.',
+    'HARD data honesty: never invent chart/stat numbers — values must appear in script or user brief.',
+    'REQUIRED Twemoji: put "image":"emoji:shortcode" on EVERY visual point — each steps/cards/flow/timeline/funnel item, each compare left/right, and the scene hero for title/stat/quote/chart (e.g. emoji:rocket, emoji:fire, emoji:lock, emoji:lightbulb, emoji:globe). Keep one metaphor family across the video. User photos use "image":"assets/name.jpg" instead. Do not stack icon+clipart+image on the same point.',
+    'Optional clipart for mechanisms only; Lucide icon only as a small accent when image is already set. Prefer stat for one big number; chart when 2–5 comparable numeric points exist.',
+    'CRITICAL layout pick: for each middle beat, quickly choose ONE layout from that beat\'s layoutHints (or the skill decision table) based on what the beat *shows* — ordered→steps, cause/pipeline/merge→flow, filter/narrow→funnel, two sides→compare, parts→cards, one number→stat, 2–5 numbers/trend→chart, history/time→timeline, key line→quote. Open/close→title (close may be quote). Follow skill beat recipes (why/how/compare/what) when shaping middles.',
+    'Do NOT round-robin layouts. Do NOT default middle scenes to cards. At most one middle scene may be cards unless the beat is truly parts-of-a-whole. Do not repeat the same middle layout twice in a row.',
     'Allowed layouts only: title, cards, steps, compare, flow, stat, chart, timeline, quote, funnel.',
     'Pair clipart to the relation when helpful: funnel→funnel; merge/flow→nodes|stack; parts→subject metaphor; quote→book; stat→bars.',
     'One visual hero idea per scene. Match item/series count to sentence count when cue is "sentence".',
     'cue must be exactly "sentence" or omitted.',
-    'ALWAYS include a per-scene "motion" object (see skill Motion table): title/quote→fade/slidePx; steps/cards/timeline/funnel→stagger~0.07; flow→drawOn+stagger; compare→stagger~0.08; stat→countUp~1.0; chart→drawOn~0.6+stagger. Prefer clearer motion; do not omit motion and do not set enabled:false.',
+    'ALWAYS include a per-scene "motion" object (see skill Motion table + Motion↔speech): title/quote→fade/slidePx; steps/cards/timeline/funnel→stagger~0.07 with cue sentence; flow→drawOn+stagger; compare→stagger~0.08; stat→countUp~1.0 only if the number is spoken; chart→drawOn~0.6+stagger. Prefer clearer motion; do not omit motion and do not set enabled:false.',
     'Do not wrap ordinary words in curly braces. Only use {shown|spoken} when on-screen text must differ from TTS (example: {API|A P I}). Prefer plain words.',
+    'Checklist before finishing: emoji (or assets/) on every visual point; item count = sentence count when cue sentence; per-scene motion present; cover minimal.',
     boardActive
-      ? 'The user storyboard is authoritative for beat order, scene ids, and notes. Still pick layout by what each beat shows (layoutHints).'
-      : 'Follow outline scene ids and headings; pick layout per beat using layoutHints + the decision table.',
+      ? 'The user storyboard is authoritative for beat order, scene ids, and notes. Still pick layout by what each beat shows (layoutHints) and obey Professional layout / copy rules.'
+      : 'Follow outline scene ids and headings; pick layout per beat using layoutHints + the decision table + beat recipes.',
   ].join('\n');
 
   return [

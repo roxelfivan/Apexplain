@@ -39,19 +39,19 @@ In a checkout: `node bin/apexplain.js …`.
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`.
 - `scenes.json` — one layout per scene id; optional per-scene `motion` overrides `video.json`
 
-## Chrome (optional, off by default)
+## Chrome (optional)
 
 `video.json` may add a bottom chapter/progress strip. It sits **below** the safe area, so scene content stays clear; burned-in captions lift above it.
 
 ```json
 "progress": true,
-"chapters": ["Intro", "Why it works", "Takeaway"]
+"chapters": ["The problem", "How it works", "Takeaway"]
 ```
 
 - `progress` — `true` draws the strip; `false`/absent keeps the plain frame (default)
 - `chapters` — optional labels. Without them, chapter names come from `storyboard.md` `##` headings; without those, it is a plain progress bar
 - Chapters split the scenes evenly, so 3 labels over 6 scenes = 2 scenes each
-- Do not set `progress` in every project — it is chrome, not content
+- **Chrome as story:** for explainers ≥ ~45s with a clear 3-act arc, set `"progress": true` and **3 short claim-style** chapter labels (open / core / takeaway)—not “Part 1”. Skip chrome on tiny stubs or when labels would be noise
 
 ## Motion (prefer explicit)
 
@@ -90,18 +90,74 @@ Write a per-scene `"motion"` object on **almost every** layout so timing is visi
 
 Keep values inside the ranges above. Prefer clearer motion over minimal/default; do not set `enabled: false` unless asked.
 
+### Motion ↔ speech
+
+- Lists / compare: use `cue:"sentence"` so item *i* reveals with spoken sentence *i*; keep stagger from the table
+- `countUp` only on `stat` when that number is spoken in the scene
+- `drawOn` for `flow` / `chart` when the beat is process or trend
+- Title / quote: fade + slidePx; never omit per-scene `motion`
+
+## Professional layout
+
+Aim for presentation-ready frames: clear hierarchy, generous whitespace, one accent visual idea per scene.
+
+- **Cover / close (`title`)**: punchy title (≤ ~6 words), one short subtitle or omit it, one hero `image` / emoji — no dense body copy
+- **Lists** (`steps` / `cards` / `flow` / `timeline` / `funnel`): **2–4 items** (3 preferred); each item one short line (~≤12 words). Prefer fewer items over a wall of text
+- **5+ items** only when a funnel truly needs that many stages
+- **One visual system per scene**: prefer `"image":"emoji:…"` as the glyph; do **not** stack `icon` + `clipart` + `image` on the same point
+- **Deck arc**: open hook → varied middles → close takeaway (`title` or `quote`); do not repeat the same middle layout twice in a row
+- **On-screen text**: plain words only — no markdown symbols (`*`, `#`, `-`, backticks)
+
+## Answer-first copy
+
+- On-screen titles and list items are **claims**, not topic labels (“Cache cuts latency”, not “Caching”)
+- One claim per item; points should not overlap (MECE-ish)
+- Use `stat` / `quote` for the takeaway beat; `compare` sides get crisp left/right claims + short supporting text
+
+## Spoken craft
+
+- Short spoken sentences; one idea per sentence when `cue:"sentence"`
+- Use `[pause]` between heavy beats; `[#marker]` when a reveal must lock to speech
+- Prefer narration that **explains** the slide — do not read every on-screen word verbatim
+- Keep `{shown|spoken}` rare (TTS pronunciation only, e.g. `{API|A P I}`)
+
+## Visual coherence
+
+- Pick **one metaphor family** for the whole video (e.g. space/rockets, or tools/office) and keep emoji shortcodes in that family when possible
+- Prefer Twemoji `image` for friendly heroes; use clipart only for mechanisms (`funnel`, `nodes`, `stack`, …)
+- Theme: default `studio`; use `dark` only when the topic is night/terminal/serious tech and it clearly fits (or the user asked)
+
+## Data honesty
+
+- Never invent numbers; `chart` / `stat` values must appear in the script or user brief
+- If a figure is approximate, say so in speech; keep the on-screen value exact to what was said
+- Optional short source/attribution in `caption` / `attrib` when the brief provides one
+
+## Storyboard / beat recipes
+
+When Autogenerate (or a storyboard) shapes middles, prefer these arcs by intent — not a generic TOC:
+
+| Intent | Beat recipe |
+| --- | --- |
+| **why** | problem → mechanism → consequence → takeaway |
+| **how** | goal → steps (`steps`/`flow`) → pitfall → result |
+| **compare** | shared frame → left → right → when-to-choose |
+| **what** | definition → parts (`cards`) → example → takeaway |
+
+When `storyboard.md` is active, honor its beat order and scene ids; still apply layout, copy, and motion rules per beat.
+
 ## Layouts (only these)
 
-- `title` — `{ "layout":"title", "title":"...", "subtitle":"..." }` (optional `"clipart"`)
-- `steps` / `cards` / `flow` — `{ "layout":"steps", "cue":"sentence", "items":[{ "icon":"globe", "clipart":"db", "text":"..." }] }`
-- `compare` — `{ "layout":"compare", "cue":"sentence", "left":{ "title":"A", "text":"...", "clipart":"doc" }, "right":{ "text":"..." } }` (sides SoftIn in order when cued)
-- `stat` — `{ "layout":"stat", "value":"365.24", "unit":"days", "caption":"...", "clipart":"globe-wire" }`
+- `title` — `{ "layout":"title", "title":"...", "subtitle":"..." }` (optional hero `"image"` / `"clipart"`)
+- `steps` / `cards` / `flow` — `{ "layout":"steps", "cue":"sentence", "items":[{ "image":"emoji:rocket", "text":"Claim in ≤12 words" }] }` — **2–4 items**
+- `compare` — `{ "layout":"compare", "cue":"sentence", "left":{ "title":"Claim A", "text":"...", "image":"emoji:…" }, "right":{ "title":"Claim B", "text":"..." } }`
+- `stat` — `{ "layout":"stat", "value":"365.24", "unit":"days", "caption":"...", "image":"emoji:globe" }`
 - `chart` — `{ "layout":"chart", "kind":"bar"|"line"|"pie", "title":"...", "series":[{ "label":"A", "value":10 }], "highlight":0 }`
-- `timeline` — `{ "layout":"timeline", "cue":"sentence", "items":[{ "text":"1900 · start" }, { "text":"Today" }] }`
-- `quote` — `{ "layout":"quote", "text":"Keep hot answers close", "attrib":"design rule", "clipart":"book" }`
+- `timeline` — `{ "layout":"timeline", "cue":"sentence", "items":[{ "text":"1900 · start" }, { "text":"Today" }] }` — **2–4 items**
+- `quote` — `{ "layout":"quote", "text":"Keep hot answers close", "attrib":"design rule", "image":"emoji:book" }`
 - `funnel` — `{ "layout":"funnel", "cue":"sentence", "items":[{ "text":"All requests" }, { "text":"Cache check" }, { "text":"Hits" }] }` (wide→narrow stages)
 
-Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` for small accents. Optional `"image"` draws a raster/SVG illustration instead when set: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** put `"image":"emoji:…"` on every visual point (each list item, each compare side, and title/stat/quote/chart heroes). Post-assign fills gaps when Twemoji is set up.
+Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` only as a small accent when no `image`. Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** put `"image":"emoji:…"` on every visual point (each list item, each compare side, and title/stat/quote/chart heroes). Post-assign fills gaps when Twemoji is set up.
 
 `cue:"sentence"` reveals item/series *i* when sentence *i* starts. Optional per-item `at` or `marker`.
 
@@ -120,7 +176,7 @@ Autogenerate outline gives `relation` + `layoutHints` — **not a forced layout*
 | 2–5 comparable numbers or a trend | `chart` | — |
 | History / eras / time axis | `timeline` | — |
 | Key line, source, memorable takeaway | `quote` | `book` |
-| Open / close hook | `title` (close may use `quote`) | hero clipart |
+| Open / close hook | `title` (close may use `quote`) | hero emoji |
 
 At most one middle scene should be `cards` unless the beat truly is “parts of a whole”. Prefer `chart` when the beat has 2–5 comparable numbers.
 
@@ -128,10 +184,21 @@ Autogenerate (UI **Settings** LLM: local Gemma ~2 GB, or MiniMax API key — s
 
 ## Script rules
 
-- Size speech to `video.json` `targetSeconds` when set (else ~45–90s): more middle scenes and more spoken sentences for longer targets. Prefer short clear sentences, one idea per scene — not a short video when the target is long. Match on-screen item counts to sentence counts
+- Size speech to `video.json` `targetSeconds` when set (else ~45–90s): more middle scenes and more spoken sentences for longer targets. Prefer short clear sentences, one idea per scene — not a short video when the target is long. Match on-screen item counts to sentence counts when `cue:"sentence"`
+- Follow **Spoken craft** and **Answer-first copy** above
 - Chinese: end sentences with `。！？`
-- Never invent numbers; ask once if the topic is empty
+- Never invent numbers; ask once if the topic is empty (see **Data honesty**)
 - On `make --json` errors, edit the cited `path`; do not read other docs unless the error says `read: apexplain docs <id>`
+
+## Post-generate checklist
+
+Before Make, verify:
+
+1. Every visual point has `"image":"emoji:…"` (or `"assets/…"`)
+2. List item count matches spoken sentence count when `cue:"sentence"`
+3. No stacked icon + clipart + image; cover/close stays minimal
+4. Every scene has a `"motion"` object
+5. `apexplain make <dir> --dry-run` succeeds
 
 ## Output
 

@@ -149,7 +149,7 @@ docs/apexplain-token-mvp.md # this plan
 - Write `skills/apexplain/SKILL.md` (~2KB) and one-line `AGENTS.md`.
 - Port `examples/leap-years` to `scenes.json` (no JS).
 - Golden test: valid project → MP4 exists; invalid scenes → JSON with `path` + `rule`.
-- Bump version / tag when this phase lands (shipped; current release is `v0.1.1`).
+- Bump version / tag when this phase lands (shipped; current release is `v0.1.2`).
 - **Exit criteria:** `apexplain make examples/leap-years` exits 0 with `out/video.mp4`; skill alone is enough for an agent to repeat the flow.
 
 ---

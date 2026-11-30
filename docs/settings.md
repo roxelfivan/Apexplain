@@ -62,7 +62,7 @@ Optional illustrations for `scenes.json` `"image"` fields. Not required for Make
 | **Twemoji** SVG | `"emoji:rocket"` or `"emoji:1f680"` | `npm run setup:twemoji` / UI **Setup Twemoji** → `~/.cache/apexplain/twemoji/` (~8 MB) |
 | Project photo | `"assets/name.jpg"` | UI Assets panel or copy into the project `assets/` folder |
 
-Common GitHub/Slack shortcodes (`dart`, `iphone`, `mega`, …) are aliased when they differ from unicode-emoji-json CLDR slugs. Override the Twemoji cache root with `APEXPLAIN_TWEMOJI`. Attribution: see root `NOTICE` (Twemoji CC-BY 4.0).
+Common GitHub/Slack shortcodes (`dart`, `iphone`, `mega`, …) are aliased when they differ from unicode-emoji-json CLDR slugs. Unknown Autogenerate shortcodes also try fuzzy / keyword match, then a soft fallback, so Make does not fail when Twemoji is installed. Override the Twemoji cache root with `APEXPLAIN_TWEMOJI`. Attribution: see root `NOTICE` (Twemoji CC-BY 4.0).
 
 ### TTS cards
 

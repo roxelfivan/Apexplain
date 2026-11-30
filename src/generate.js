@@ -15,7 +15,7 @@ import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
 import { assignEmojiToScenes } from './twemoji.js';
 import { toTradHk, zhCopy } from './zh.js';
 
-const WIKI_UA = 'Apexplain/0.1.1 (local explainer; https://github.com/roxelfivan/Apexplain)';
+const WIKI_UA = 'Apexplain/0.1.2 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
 const SKIP_SECTIONS =
   /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;

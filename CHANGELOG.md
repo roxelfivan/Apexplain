@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2 — 2026-12-01
+
+### Added
+- Robust Twemoji shortcode lookup: exact slug → aliases → fuzzy `slug_*` / `*_slug` → keyword → soft fallback, so Autogenerate inventions (e.g. `straw`, `wind`, `thinking`, `sos`) no longer fail Make when Twemoji is installed
+- Story/material aliases (`straw`/`hay` → sheaf of rice, `stick` → wood, `wind` → wind face, …)
+- Skill **Professional layout**, **Answer-first copy**, **Spoken craft**, **Visual coherence**, **Data honesty**, beat recipes, and Motion↔speech guidance for Autogenerate
+
+### Changed
+- Autogenerate system prompt enforces claim-style list lines, cover minimalism, one metaphor family, no invented numbers, and no stacked icon+clipart+image on the same point
+- Chrome guidance: prefer a 3-act progress strip on longer explainers with claim-style chapter labels
+
 ## 0.1.1 — 2026-12-01
 
 ### Added

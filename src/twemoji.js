@@ -95,6 +95,14 @@ export const EMOJI_SLUG_ALIASES = {
   hocho: '1f52a',
   hourglass: '231b',
   boat: '26f5',
+  // LLM / story shortcodes that fuzzy keyword maps get wrong
+  straw: '1f33e', // sheaf_of_rice (not cup_with_straw)
+  hay: '1f33e',
+  stick: '1fab5', // wood
+  sticks: '1fab5',
+  thinking: '1f914', // thinking_face
+  wind: '1f32c', // wind_face
+  sos: '1f198', // sos_button
 };
 
 export function twemojiRoot() {
@@ -301,6 +309,48 @@ export function clearTwemojiCatalogCache() {
 }
 
 /**
+ * Map a shortcode to a Twemoji hex key.
+ * Order: exact slug → aliases → `${slug}_…` / `…_${slug}` fuzzy → keyword → soft fallback.
+ * Soft fallback keeps Make from failing on Autogenerate inventions when Twemoji is installed.
+ */
+export function lookupEmojiSlugKey(slug, cat = loadTwemojiCatalog()) {
+  const s = String(slug || '')
+    .trim()
+    .toLowerCase();
+  if (!s) return null;
+  if (cat.bySlug[s]) return cat.bySlug[s];
+  if (EMOJI_SLUG_ALIASES[s]) return EMOJI_SLUG_ALIASES[s];
+
+  let bestHex = null;
+  let bestScore = Infinity;
+  for (const [name, hex] of Object.entries(cat.bySlug)) {
+    let score = null;
+    if (name.startsWith(`${s}_`)) score = 100 + (name.length - s.length);
+    else if (name.endsWith(`_${s}`)) score = 300 + (name.length - s.length);
+    else if (name.includes(`_${s}_`)) score = 400 + name.length;
+    if (score != null && score < bestScore) {
+      bestScore = score;
+      bestHex = hex;
+    }
+  }
+  if (bestHex) return bestHex;
+
+  const kw = cat.keywords?.[s];
+  if (kw) {
+    if (cat.bySlug[kw]) return cat.bySlug[kw];
+    if (EMOJI_SLUG_ALIASES[kw]) return EMOJI_SLUG_ALIASES[kw];
+    if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(kw)) return kw.toLowerCase();
+  }
+
+  for (const fb of EMOJI_FALLBACK_POOL) {
+    const hex = cat.bySlug[fb] || EMOJI_SLUG_ALIASES[fb];
+    if (hex) return hex;
+  }
+  const first = Object.values(cat.bySlug || {})[0];
+  return first || null;
+}
+
+/**
  * Resolve emoji:rocket | emoji/1f680.svg | emoji:1f680 → absolute SVG path.
  */
 export function resolveTwemojiRef(ref) {
@@ -316,7 +366,7 @@ export function resolveTwemojiRef(ref) {
   } else if (/^emoji:[a-z0-9_]+$/i.test(raw)) {
     const slug = raw.slice(6).toLowerCase();
     const cat = loadTwemojiCatalog();
-    key = cat.bySlug[slug] || EMOJI_SLUG_ALIASES[slug] || null;
+    key = lookupEmojiSlugKey(slug, cat);
     if (!key) {
       throw new ApexError(`unknown emoji shortcode "${slug}"`, {
         code: 'bad_asset',
