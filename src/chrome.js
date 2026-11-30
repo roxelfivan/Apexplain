@@ -181,7 +181,7 @@ export function drawProgressChrome(
   // Soft fade so the strip reads as chrome, not content.
   const fade = ctx.createLinearGradient(0, g.labelY - g.gap, 0, height);
   fade.addColorStop(0, 'rgba(0,0,0,0)');
-  fade.addColorStop(1, theme?.id === 'dark' ? 'rgba(0,0,0,0.45)' : 'rgba(26,29,36,0.10)');
+  fade.addColorStop(1, theme?.id === 'dark' ? 'rgba(0,0,0,0.45)' : 'rgba(40,24,8,0.10)');
   ctx.fillStyle = fade;
   ctx.fillRect(0, g.labelY - g.gap, width, height - (g.labelY - g.gap));
 
@@ -193,7 +193,7 @@ export function drawProgressChrome(
   // Filled progress
   const p = Math.max(0, Math.min(1, Number(progress) || 0));
   if (p > 0.001) {
-    ctx.fillStyle = theme?.accent || '#2f6fed';
+    ctx.fillStyle = theme?.accent || '#d89612';
     roundRectPath(ctx, g.x, g.barY, Math.max(g.barH, g.w * p), g.barH, g.barH / 2);
     ctx.fill();
   }
@@ -217,7 +217,7 @@ export function drawProgressChrome(
     ctx.textBaseline = 'alphabetic';
     const text =
       items.length > 1 ? `${current.label}  ·  ${chapterIndex + 1}/${items.length}` : current.label;
-    ctx.fillStyle = theme?.muted || '#5c6570';
+    ctx.fillStyle = theme?.muted || '#564c3f';
     ctx.fillText(text, g.x, g.labelY + g.labelH * 0.8);
     els.push({
       kind: 'text',

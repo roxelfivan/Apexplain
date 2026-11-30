@@ -3,8 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#f4efe4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14110c" media="(prefers-color-scheme: dark)" />
     <title>Apexplain</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@500;600&display=swap"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -30,11 +37,12 @@
         </svg>
       </button>
       <div class="brand-compact">
+        <p class="eyebrow">Explainer videos</p>
         <h1>Apexplain</h1>
         <p class="muted" id="version">…</p>
       </div>
       <p class="muted llm-chip" id="llmStatus">LLM: …</p>
-      <button id="settingsBtn" type="button" class="icon-btn" title="Settings (LLM and TTS models)" aria-label="Settings">
+      <button id="settingsBtn" type="button" class="settings-btn" title="Settings (LLM and TTS models)" aria-label="Settings">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
           <path
             fill="none"
@@ -53,6 +61,7 @@
             d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
           />
         </svg>
+        <span class="settings-label">Settings</span>
       </button>
     </header>
 
@@ -119,7 +128,8 @@
         <div id="empty" class="empty">
           <div>
             <p>
-              Create a project, then edit <code>video.json</code>, <code>script.md</code>, and
+              <span class="empty-lead">No project yet</span>
+              Create one, then edit <code>video.json</code>, <code>script.md</code>, and
               <code>scenes.json</code> here.
             </p>
             <p class="muted">After Create, the editor opens automatically.</p>
@@ -237,7 +247,10 @@
     <div id="settingsModal" class="modal hidden" role="dialog" aria-labelledby="settingsTitle" aria-modal="true">
       <div class="modal-card">
         <div class="modal-head">
-          <h2 id="settingsTitle">Settings</h2>
+          <div>
+            <p class="eyebrow">This device</p>
+            <h2 id="settingsTitle">Settings</h2>
+          </div>
           <button id="settingsClose" type="button" class="icon-btn" aria-label="Close">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6 6 18M6 6l12 12" />
