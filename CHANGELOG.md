@@ -5,6 +5,11 @@
 ### Changed
 - Local UI and video themes share the **Apehealth** tone: parchment cream, gold accent, Fraunces + DM Sans, large rounded cards, and `prefers-color-scheme` dark
 
+### Fixed
+- Compact topbar so the project list no longer collides with the header
+- Hide the LLM chip until desktop width; use short tab labels on small screens
+- Pin Settings footer while paths wrap; keep Create visible at the bottom of the sidebar
+
 ## 0.0.7 — 2026-11-25
 
 ### Added

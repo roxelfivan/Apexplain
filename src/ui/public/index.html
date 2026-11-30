@@ -6,6 +6,10 @@
     <meta name="theme-color" content="#f4efe4" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14110c" media="(prefers-color-scheme: dark)" />
     <title>Apexplain</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f4efe4'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23d89612'/%3E%3C/svg%3E"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -37,7 +41,6 @@
         </svg>
       </button>
       <div class="brand-compact">
-        <p class="eyebrow">Explainer videos</p>
         <h1>Apexplain</h1>
         <p class="muted" id="version">…</p>
       </div>
@@ -164,13 +167,13 @@
               Project
             </button>
             <button type="button" class="tab" role="tab" id="tab-storyboard" data-tab="storyboard" aria-controls="panel-storyboard" aria-selected="false" tabindex="-1">
-              storyboard.md
+              <span class="tab-long">storyboard.md</span><span class="tab-short">Board</span>
             </button>
             <button type="button" class="tab" role="tab" id="tab-script" data-tab="script" aria-controls="panel-script" aria-selected="false" tabindex="-1">
-              script.md
+              <span class="tab-long">script.md</span><span class="tab-short">Script</span>
             </button>
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
-              scenes.json
+              <span class="tab-long">scenes.json</span><span class="tab-short">Scenes</span>
             </button>
           </div>
 
