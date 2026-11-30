@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.0** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.1** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -26,7 +26,7 @@ Kokoro and Vocello need no Python. Drama uses **mlx-audio** on Apple Silicon (`p
 npm install
 ```
 
-Runtime packages: `kokoro-js`, `@huggingface/transformers`, `@napi-rs/canvas`, `ffmpeg-static`, `lucide-static`, `opencc-js` (Simplified → Traditional HK for zh-HK content).
+Runtime packages: `kokoro-js`, `@huggingface/transformers`, `@napi-rs/canvas`, `ffmpeg-static`, `lucide-static`, `opencc-js` (Simplified → Traditional HK for zh-HK content), `@twemoji/svg` + `unicode-emoji-json` (optional Twemoji illustrations).
 
 ### TTS models (on demand — not in this GitHub repo)
 
@@ -57,6 +57,7 @@ After setup, **make / UI / preview / voice** use only on-disk assets — no Hugg
 | `npm run setup:vocello` | **Once** — Vocello downloads ~2.23 GB Voice Design weights |
 | `npm run drama:serve` | Local only — serves cached Drama checkpoint (no HF if already downloaded) |
 | First use of **MTR Cantonese** clone | **Once** — fetches the public Fish sample into `~/.cache/apexplain/voices/mtr-cantonese/` (then offline) |
+| `npm run setup:twemoji` or UI Setup Twemoji | **Once** — copies Twemoji SVG (~8 MB) into `~/.cache/apexplain/twemoji/` |
 
 Env knobs:
 
@@ -68,6 +69,7 @@ Env knobs:
 | `APEXPLAIN_TTS=mock` | No TTS models (tests) |
 | `APEXPLAIN_DRAMA_VOICE` | Drama voice preset (`none`, `mtr-cantonese`) |
 | `APEXPLAIN_DRAMA_BACKEND=http` | Force Drama HTTP server (skip in-process MLX) |
+| `APEXPLAIN_TWEMOJI` | Override Twemoji cache root (default `~/.cache/apexplain/twemoji`) |
 
 Full env list: [docs/settings.md](docs/settings.md#environment).
 
@@ -113,7 +115,14 @@ npm run drama:serve
 node bin/apexplain.js doctor --lang zh-CN
 ```
 
-### 5. Verify
+### 5. Twemoji illustrations (optional)
+
+```bash
+npm run setup:twemoji   # ~8 MB once → ~/.cache/apexplain/twemoji
+# then in scenes.json: "image": "emoji:rocket"  (or emoji:1f680 / assets/photo.jpg)
+```
+
+### 6. Verify
 
 ```bash
 node bin/apexplain.js doctor              # English / Kokoro
@@ -145,6 +154,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
 - **Narration voice** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, **Drama voice clone** (none or MTR Cantonese).
 - **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` is title/lang/size/voice only.
+- **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`.
 
 ### Chinese projects
 

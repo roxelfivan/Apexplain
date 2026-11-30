@@ -1,6 +1,6 @@
 {
   "name": "apexplain",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agent-run explainer videos with a tiny skill and declarative scenes.",
   "type": "module",
   "bin": {
@@ -17,6 +17,7 @@
     "AGENTS.md",
     "README.md",
     "LICENSE",
+    "NOTICE",
     "CHANGELOG.md",
     "requirements.txt"
   ],
@@ -36,14 +37,17 @@
     "setup:kokoro": "node scripts/setup_kokoro.mjs",
     "setup:drama": "node scripts/setup_drama.mjs",
     "drama:serve": "node scripts/drama_serve.mjs",
-    "setup:gemma": "node scripts/setup_gemma.mjs"
+    "setup:gemma": "node scripts/setup_gemma.mjs",
+    "setup:twemoji": "node scripts/setup_twemoji.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
     "@napi-rs/canvas": "^1.2.0",
+    "@twemoji/svg": "^15.0.0",
     "ffmpeg-static": "^5.2.0",
     "kokoro-js": "^1.2.1",
     "lucide-static": "^0.469.0",
-    "opencc-js": "^1.4.2"
+    "opencc-js": "^1.4.2",
+    "unicode-emoji-json": "^0.9.0"
   }
 }

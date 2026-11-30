@@ -416,6 +416,185 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   refreshPlayer(!!data.hasVideo);
   revealOutput();
   await refreshProjects();
+  await refreshAssets().catch(() => {});
+}
+
+async function refreshAssets() {
+  const list = $('assetsList');
+  if (!list || !current) return;
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/assets`);
+  list.innerHTML = '';
+  if (!data.assets?.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = 'No images yet — upload jpg/png/webp.';
+    list.appendChild(li);
+    return;
+  }
+  for (const a of data.assets) {
+    const li = document.createElement('li');
+    li.className = 'asset-row';
+    const thumb = document.createElement('img');
+    thumb.src = `/api/projects/${encodeURIComponent(current)}/assets/${encodeURIComponent(a.filename)}`;
+    thumb.alt = a.filename;
+    thumb.width = 48;
+    thumb.height = 48;
+    const meta = document.createElement('div');
+    meta.className = 'asset-meta';
+    const code = document.createElement('code');
+    code.textContent = a.relative;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'secondary';
+    copy.textContent = 'Copy path';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(`"${a.relative}"`);
+        log(`copied ${a.relative}`, 'ok');
+      } catch {
+        log(a.relative, 'ok');
+      }
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'secondary';
+    del.textContent = 'Delete';
+    del.addEventListener('click', async () => {
+      if (!window.confirm(`Delete ${a.filename}?`)) return;
+      await api(`/api/projects/${encodeURIComponent(current)}/assets/${encodeURIComponent(a.filename)}`, {
+        method: 'DELETE',
+      });
+      await refreshAssets();
+      log(`deleted ${a.relative}`, 'ok');
+    });
+    meta.appendChild(code);
+    meta.appendChild(copy);
+    meta.appendChild(del);
+    li.appendChild(thumb);
+    li.appendChild(meta);
+    list.appendChild(li);
+  }
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || '');
+      const i = s.indexOf(',');
+      resolve(i >= 0 ? s.slice(i + 1) : s);
+    };
+    reader.onerror = () => reject(reader.error || new Error('read failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadAssetFiles(fileList) {
+  if (!current || !fileList?.length) return;
+  for (const file of fileList) {
+    const data = await readFileAsBase64(file);
+    await api(`/api/projects/${encodeURIComponent(current)}/assets`, {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, data }),
+    });
+    log(`uploaded assets/${file.name}`, 'ok');
+  }
+  await refreshAssets();
+}
+
+async function assignUnusedAssets() {
+  if (!current) return;
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/assets/assign`, {
+    method: 'POST',
+    body: '{}',
+  });
+  if (data.scenes) $('scenesEditor').value = data.scenes;
+  const n = data.assigned?.length || 0;
+  log(n ? `assigned ${n} image(s) into scenes.json` : 'no unused assets to assign', n ? 'ok' : '');
+  revealOutput();
+}
+
+async function refreshTwemojiStatus() {
+  const el = $('twemojiStatus');
+  if (!el) return;
+  try {
+    const data = await api('/api/twemoji');
+    el.textContent = data.ok
+      ? `Twemoji ready: ${data.count} SVG (v${data.version}). ${data.notice || ''}`
+      : data.detail || 'Twemoji not installed';
+  } catch (e) {
+    el.textContent = e.message || 'Twemoji status unavailable';
+  }
+}
+
+async function searchEmoji(q = '') {
+  const list = $('emojiResults');
+  if (!list) return;
+  const data = await api(`/api/twemoji/search?q=${encodeURIComponent(q || '')}`);
+  list.innerHTML = '';
+  if (!data.ready) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = data.detail || 'Run Setup Twemoji first.';
+    list.appendChild(li);
+    return;
+  }
+  for (const r of data.results || []) {
+    const li = document.createElement('li');
+    li.className = 'asset-row';
+    const thumb = document.createElement('img');
+    thumb.src = r.preview;
+    thumb.alt = r.slug;
+    thumb.width = 40;
+    thumb.height = 40;
+    const meta = document.createElement('div');
+    meta.className = 'asset-meta';
+    const code = document.createElement('code');
+    code.textContent = r.image;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'secondary';
+    copy.textContent = 'Copy';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(`"${r.image}"`);
+        log(`copied ${r.image}`, 'ok');
+      } catch {
+        log(r.image, 'ok');
+      }
+    });
+    meta.appendChild(code);
+    meta.appendChild(copy);
+    li.appendChild(thumb);
+    li.appendChild(meta);
+    list.appendChild(li);
+  }
+}
+
+async function setupTwemojiUi() {
+  const btn = $('twemojiSetupBtn');
+  if (btn) btn.disabled = true;
+  try {
+    log('Twemoji setup…');
+    const data = await api('/api/twemoji/setup', { method: 'POST', body: '{}' });
+    log(data.detail || 'Twemoji installed', 'ok');
+    await refreshTwemojiStatus();
+    await searchEmoji($('emojiSearch')?.value || '');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function assignEmojiToProject() {
+  if (!current) return;
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/emoji/assign`, {
+    method: 'POST',
+    body: '{}',
+  });
+  if (data.scenes) $('scenesEditor').value = data.scenes;
+  const n = data.assigned?.length || 0;
+  log(n ? `assigned ${n} emoji into scenes.json` : 'no emoji matches for empty slots', n ? 'ok' : '');
+  revealOutput();
 }
 
 async function createProject() {
@@ -954,6 +1133,49 @@ $('saveBtn').addEventListener('click', () => saveProject().catch((e) => log(e.me
 $('generateBtn').addEventListener('click', () => autogenerate());
 $('dryBtn').addEventListener('click', () => runMake({ dryRun: true }));
 $('makeBtn').addEventListener('click', () => runMake({ dryRun: false }));
+if ($('assetFileInput')) {
+  $('assetFileInput').addEventListener('change', (e) => {
+    const files = e.target.files;
+    uploadAssetFiles(files)
+      .catch((err) => log(err.message, 'err'))
+      .finally(() => {
+        e.target.value = '';
+      });
+  });
+}
+if ($('assignAssetsBtn')) {
+  $('assignAssetsBtn').addEventListener('click', () =>
+    assignUnusedAssets().catch((e) => log(e.message, 'err')),
+  );
+}
+if ($('twemojiSetupBtn')) {
+  $('twemojiSetupBtn').addEventListener('click', () =>
+    setupTwemojiUi().catch((e) => log(e.message, 'err')),
+  );
+}
+if ($('assignEmojiBtn')) {
+  $('assignEmojiBtn').addEventListener('click', () =>
+    assignEmojiToProject().catch((e) => log(e.message, 'err')),
+  );
+}
+let emojiSearchTimer = null;
+if ($('emojiSearch')) {
+  $('emojiSearch').addEventListener('input', () => {
+    clearTimeout(emojiSearchTimer);
+    emojiSearchTimer = setTimeout(() => {
+      searchEmoji($('emojiSearch').value).catch((e) => log(e.message, 'err'));
+    }, 200);
+  });
+}
+document.querySelectorAll('.tab').forEach((t) => {
+  if (t.dataset.tab === 'assets') {
+    t.addEventListener('click', () => {
+      refreshAssets().catch(() => {});
+      refreshTwemojiStatus().catch(() => {});
+      searchEmoji($('emojiSearch')?.value || '').catch(() => {});
+    });
+  }
+});
 $('settingsBtn').addEventListener('click', () => openSettings().catch((e) => window.alert(e.message)));
 $('settingsClose').addEventListener('click', () => closeSettings());
 $('settingsCancel').addEventListener('click', () => closeSettings());

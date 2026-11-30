@@ -12,9 +12,10 @@ import { parseLlmExplainer } from './llm/parse.js';
 import { ApexError } from './errors.js';
 import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
+import { assignEmojiToScenes } from './twemoji.js';
 import { toTradHk, zhCopy } from './zh.js';
 
-const WIKI_UA = 'Apexplain/0.1.0 (local explainer; https://github.com/roxelfivan/Apexplain)';
+const WIKI_UA = 'Apexplain/0.1.1 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
 const SKIP_SECTIONS =
   /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;
@@ -517,16 +518,24 @@ export async function generateExplainer({
         : ''),
   );
 
-  const pack = (parsed) => ({
-    script: parsed.script,
-    scenes: applyOutlineLayouts(parsed.scenes, outline),
-    source: complete ? 'injected' : settings.provider,
-    subject,
-    intent,
-    outline: outline.map((b) => ({ id: b.id, role: b.role, heading: b.heading, layout: b.layout })),
-    notes: parsed.notes,
-    storyboard: boardActive,
-  });
+  const pack = (parsed) => {
+    const laidOut = applyOutlineLayouts(parsed.scenes, outline);
+    const { scenes, assigned } = assignEmojiToScenes(laidOut);
+    if (assigned.length) {
+      log(`autogenerate: assigned ${assigned.length} emoji image(s)`);
+    }
+    return {
+      script: parsed.script,
+      scenes,
+      source: complete ? 'injected' : settings.provider,
+      subject,
+      intent,
+      outline: outline.map((b) => ({ id: b.id, role: b.role, heading: b.heading, layout: b.layout })),
+      notes: parsed.notes,
+      storyboard: boardActive,
+      emojiAssigned: assigned.length,
+    };
+  };
 
   let text = await run(messages, { log, settings, maxTokens });
   try {

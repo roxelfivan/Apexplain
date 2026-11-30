@@ -7,6 +7,7 @@ import {
   buildMeasuredTimeline,
   estimateLine,
 } from './timeline.js';
+import { checkProjectAssets } from './assets.js';
 import { checkProjectLayouts } from './engine.js';
 import { renderVideo } from './render.js';
 import { synthesize, verifyVoiceDuration } from './voice.js';
@@ -27,6 +28,7 @@ function logLine(msg) {
  */
 export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
   const { paths, video, script, scenes, notes } = loadProject(dir);
+  checkProjectAssets(paths.root, scenes);
   const timeline = buildEstimatedTimeline({ script, video, scenes });
   const timelineFile = writeTimeline(paths, timeline);
   const estimate = timeline.estimate;
@@ -165,6 +167,7 @@ export async function makeVoiceOnly(dir, { force = false, log = logLine } = {}) 
 export async function makeFull(dir, { force = false, draft = false, log = logLine } = {}) {
   const project = loadProject(dir);
   log(`make ${displayPath(project.paths.root)}`);
+  checkProjectAssets(project.paths.root, project.scenes);
 
   // Layout check on estimated timeline first (cheap fail before TTS).
   const estimated = buildEstimatedTimeline(project);

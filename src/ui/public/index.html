@@ -173,6 +173,9 @@
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
               scenes.json
             </button>
+            <button type="button" class="tab" role="tab" id="tab-assets" data-tab="assets" aria-controls="panel-assets" aria-selected="false" tabindex="-1">
+              Assets
+            </button>
           </div>
 
           <div class="panes">
@@ -231,6 +234,32 @@
             <div class="pane tab-panel" role="tabpanel" id="panel-scenes" data-panel="scenes" aria-labelledby="tab-scenes" hidden>
               <label for="scenesEditor">On-screen layouts — keys must match script scene ids</label>
               <textarea id="scenesEditor" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="pane tab-panel" role="tabpanel" id="panel-assets" data-panel="assets" aria-labelledby="tab-assets" hidden>
+              <p class="hint">
+                <strong>Twemoji</strong> (local SVG, ~8&nbsp;MB): use
+                <code>"image":"emoji:rocket"</code> in scenes. Photos: upload jpg/png/webp as
+                <code>"image":"assets/name.jpg"</code>.
+              </p>
+              <div class="assets-toolbar">
+                <button id="twemojiSetupBtn" type="button" class="secondary">Setup Twemoji</button>
+                <button id="assignEmojiBtn" type="button" class="secondary" title="Fill empty image slots from text keywords">
+                  Assign emoji
+                </button>
+                <label class="secondary assets-upload">
+                  Upload photo
+                  <input id="assetFileInput" type="file" accept="image/jpeg,image/png,image/webp,image/svg+xml" multiple hidden />
+                </label>
+                <button id="assignAssetsBtn" type="button" class="secondary" title="Fill empty slots from unused uploaded files">
+                  Assign photos
+                </button>
+              </div>
+              <p id="twemojiStatus" class="hint muted" role="status"></p>
+              <label for="emojiSearch">Search emoji shortcodes</label>
+              <input id="emojiSearch" type="search" placeholder="rocket, lock, fire…" autocomplete="off" />
+              <ul id="emojiResults" class="assets-list emoji-results" aria-label="Twemoji search"></ul>
+              <h3 class="settings-section">Uploaded photos</h3>
+              <ul id="assetsList" class="assets-list" aria-label="Project assets"></ul>
             </div>
           </div>
 

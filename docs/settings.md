@@ -53,6 +53,17 @@ Drama targets **Apple Silicon** with [`mlx-audio`](https://github.com/Blaizzy/ml
 
 `npm install` does **not** download those weights.
 
+## Twemoji + project assets
+
+Optional illustrations for `scenes.json` `"image"` fields. Not required for Make if you only use Lucide `icon` / clipart.
+
+| Source | `image` value | Setup |
+|--------|---------------|--------|
+| **Twemoji** SVG | `"emoji:rocket"` or `"emoji:1f680"` | `npm run setup:twemoji` / UI **Setup Twemoji** → `~/.cache/apexplain/twemoji/` (~8 MB) |
+| Project photo | `"assets/name.jpg"` | UI Assets panel or copy into the project `assets/` folder |
+
+Common GitHub/Slack shortcodes (`dart`, `iphone`, `mega`, …) are aliased when they differ from unicode-emoji-json CLDR slugs. Override the Twemoji cache root with `APEXPLAIN_TWEMOJI`. Attribution: see root `NOTICE` (Twemoji CC-BY 4.0).
+
 ### TTS cards
 
 | Control | Kokoro | Vocello | Drama |
@@ -72,6 +83,7 @@ Load/save use **absolute paths on this machine** (localhost Node UI). The browse
 | Variable | Effect |
 |----------|--------|
 | `APEXPLAIN_CACHE` | Override Kokoro/Gemma/Drama cache root (default `~/.cache/apexplain`) |
+| `APEXPLAIN_TWEMOJI` | Override Twemoji SVG cache root (default `~/.cache/apexplain/twemoji`) |
 | `APEXPLAIN_ALLOW_HF=1` | Allow Hugging Face during Kokoro/Gemma load (setup / Settings download) |
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests) |
 | `APEXPLAIN_MINIMAX_API_KEY` | Override the MiniMax key in `llm.json` |

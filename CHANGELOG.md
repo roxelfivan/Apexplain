@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1 — 2026-12-01
+
+### Added
+- **Twemoji** SVG art for scenes: `"image":"emoji:rocket"` or `"image":"emoji:1f680"` (offline cache via `npm run setup:twemoji` / UI **Setup Twemoji**, ~8 MB under `~/.cache/apexplain/twemoji`)
+- Project photos via `"image":"assets/name.jpg"` plus an Assets panel in the local UI
+- Common **GitHub/Slack shortcode aliases** (e.g. `dart`, `iphone`, `mega`, `checkered_flag`, `champagne`) so Autogenerate names resolve even when CLDR slugs differ
+- `NOTICE` attribution for Twemoji (CC-BY 4.0)
+
+### Changed
+- Autogenerate skill guidance expects `"image":"emoji:…"` on every visual point; post-assign fills gaps when Twemoji is installed
+- Doctor reports Twemoji cache status; `apexplain setup twemoji` installs the SVG pack
+
 ## 0.1.0 — 2026-11-30
 
 ### Added

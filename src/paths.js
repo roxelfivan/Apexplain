@@ -28,6 +28,7 @@ export function projectPaths(dir) {
     storyboard: path.join(root, 'storyboard.md'),
     script: path.join(root, 'script.md'),
     scenes: path.join(root, 'scenes.json'),
+    assets: path.join(root, 'assets'),
     build: path.join(root, 'build'),
     out: path.join(root, 'out'),
     outVideo: path.join(root, 'out', 'video.mp4'),

@@ -259,6 +259,12 @@ describe('generateExplainer LLM backend', () => {
     assert.equal(g.source, 'injected');
     assert.match(g.script, /leap years/i);
     assert.equal(g.scenes.cause.layout, 'flow');
+    // Post-assign fills emoji on every list item + title heroes when Twemoji is ready.
+    for (const it of g.scenes.cause.items) {
+      assert.match(it.image, /^emoji:/);
+    }
+    assert.match(g.scenes.open.image, /^emoji:/);
+    assert.match(g.scenes.close.image, /^emoji:/);
   });
 
   it('retries once when the first completion is not JSON', async () => {

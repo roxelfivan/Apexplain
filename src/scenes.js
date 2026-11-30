@@ -5,6 +5,12 @@ import { ApexError } from './errors.js';
 import { hasClipart, CLIPART_NAMES } from './clipart.js';
 import { validateMotion } from './motion.js';
 
+/** Project photo: assets/<file>.(jpg|png|webp|svg) */
+const IMAGE_ASSET_RE = /^assets\/[^/]+\.(jpe?g|png|webp|svg)$/i;
+/** Twemoji: emoji:rocket | emoji:1f680 | emoji/1f680.svg */
+const IMAGE_EMOJI_RE = /^emoji:([a-z0-9_]+|[0-9a-f]+(?:-[0-9a-f]+)*)$/i;
+const IMAGE_EMOJI_FILE_RE = /^emoji\/[0-9a-f]+(?:-[0-9a-f]+)*\.svg$/i;
+
 export const LAYOUTS = new Set([
   'title',
   'cards',
@@ -63,6 +69,27 @@ function optionalClipart(obj, path) {
   }
 }
 
+function optionalImage(obj, path) {
+  if (obj.image === undefined || obj.image === null) return;
+  requireString(obj, 'image', path);
+  const rel = obj.image.trim().replace(/\\/g, '/');
+  if (IMAGE_EMOJI_RE.test(rel) || IMAGE_EMOJI_FILE_RE.test(rel)) {
+    obj.image = rel.toLowerCase().startsWith('emoji:')
+      ? `emoji:${rel.slice(6).toLowerCase()}`
+      : rel.toLowerCase();
+    return;
+  }
+  if (!IMAGE_ASSET_RE.test(rel)) {
+    fail(
+      `${path}/image`,
+      'asset_path',
+      `image must be "assets/name.jpg" or "emoji:rocket" / "emoji:1f680"`,
+      'User photos go in assets/. Twemoji shortcodes need npm run setup:twemoji.',
+    );
+  }
+  obj.image = rel;
+}
+
 function validateCueFields(scene, path, { hasItems }) {
   if (scene.cue !== undefined && scene.cue !== null) {
     if (scene.cue !== 'sentence') {
@@ -100,6 +127,7 @@ function validateItem(item, path, index) {
   requireString(item, 'text', ip);
   optionalString(item, 'icon', ip);
   optionalClipart(item, ip);
+  optionalImage(item, ip);
   validateCueTarget(item, ip);
 }
 
@@ -119,6 +147,7 @@ function validateSide(side, path) {
   optionalString(side, 'title', path);
   optionalString(side, 'icon', path);
   optionalClipart(side, path);
+  optionalImage(side, path);
   validateCueTarget(side, path);
 }
 
@@ -164,6 +193,7 @@ function validateStat(scene, path) {
   optionalString(scene, 'unit', path);
   optionalString(scene, 'caption', path);
   optionalClipart(scene, path);
+  optionalImage(scene, path);
   if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `stat layout has no "items"`);
   validateCueFields(scene, path, { hasItems: false });
 }
@@ -189,6 +219,7 @@ function validateScene(id, scene) {
       requireString(scene, 'title', path);
       optionalString(scene, 'subtitle', path);
       optionalClipart(scene, path);
+      optionalImage(scene, path);
       if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `title layout has no "items"`);
       validateCueFields(scene, path, { hasItems: false });
       break;
@@ -219,6 +250,7 @@ function validateScene(id, scene) {
       requireString(scene, 'text', path);
       optionalString(scene, 'attrib', path);
       optionalClipart(scene, path);
+      optionalImage(scene, path);
       if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `quote layout has no "items"`);
       validateCueFields(scene, path, { hasItems: false });
       break;

@@ -33,8 +33,24 @@ import {
   startDramaServer,
   stopDramaServer,
 } from '../model-manager.js';
+import {
+  assignUnusedAssets,
+  deleteAssetFile,
+  listAssets,
+  resolveAssetPath,
+  writeAssetFile,
+} from '../assets.js';
 import { packageVersion, projectPaths, ROOT } from '../paths.js';
 import { loadProject } from '../project.js';
+import {
+  assignEmojiToScenes,
+  ensureTwemojiNotice,
+  loadTwemojiCatalog,
+  probeTwemoji,
+  resolveTwemojiRef,
+  setupTwemoji,
+  TWEMOJI_NOTICE,
+} from '../twemoji.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, 'public');
@@ -520,6 +536,156 @@ async function handleApi(req, res, url) {
       }
       res.end();
       return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/twemoji') {
+      return sendJson(res, 200, { ok: true, ...probeTwemoji(), notice: TWEMOJI_NOTICE });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/twemoji/setup') {
+      ensureTwemojiNotice();
+      const logs = [];
+      const probe = setupTwemoji({ log: (m) => logs.push(String(m)) });
+      return sendJson(res, 200, { ok: true, ...probe, logs });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/twemoji/search') {
+      const q = String(url.searchParams.get('q') || '')
+        .trim()
+        .toLowerCase();
+      const probe = probeTwemoji();
+      if (!probe.ok) {
+        return sendJson(res, 200, { ok: true, ready: false, results: [], detail: probe.detail });
+      }
+      const cat = loadTwemojiCatalog();
+      const slugs = Object.keys(cat.bySlug);
+      let hits = slugs;
+      if (q) {
+        hits = slugs.filter((s) => s.includes(q) || String(cat.bySlug[s]).includes(q)).slice(0, 48);
+      } else {
+        hits = ['rocket', 'fire', 'lock', 'lightbulb', 'globe', 'chart', 'gear', 'check', 'star', 'heart', 'team', 'mail']
+          .filter((s) => cat.bySlug[s])
+          .concat(slugs.filter((s) => !['rocket', 'fire', 'lock'].includes(s)))
+          .slice(0, 48);
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        ready: true,
+        results: hits.map((slug) => ({
+          slug,
+          hex: cat.bySlug[slug],
+          image: `emoji:${slug}`,
+          preview: `/api/twemoji/file/${cat.bySlug[slug]}.svg`,
+        })),
+      });
+    }
+
+    const twemojiFile = url.pathname.match(/^\/api\/twemoji\/file\/([^/]+\.svg)$/);
+    if (twemojiFile && req.method === 'GET') {
+      const hex = decodeURIComponent(twemojiFile[1]).replace(/\.svg$/i, '');
+      const resolved = resolveTwemojiRef(`emoji:${hex}`);
+      const stat = fs.statSync(resolved.abs);
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml',
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      fs.createReadStream(resolved.abs).pipe(res);
+      return;
+    }
+
+    const emojiAssign = url.pathname.match(/^\/api\/projects\/([^/]+)\/emoji\/assign$/);
+    if (emojiAssign && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(emojiAssign[1]));
+      const paths = projectPaths(dir);
+      if (!probeTwemoji().ok) {
+        throw new ApexError('Twemoji not installed', {
+          code: 'twemoji_missing',
+          rule: 'setup',
+          hint: 'Run npm run setup:twemoji or Settings → Setup Twemoji',
+        });
+      }
+      const project = loadProject(dir);
+      const { scenes, assigned } = assignEmojiToScenes(project.scenes);
+      const scenesText = JSON.stringify(scenes, null, 2) + '\n';
+      fs.writeFileSync(paths.scenes, scenesText);
+      loadProject(dir);
+      return sendJson(res, 200, { ok: true, assigned, scenes: scenesText });
+    }
+
+    const assetsList = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets$/);
+    if (assetsList && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(assetsList[1]));
+      const files = listAssets(dir);
+      return sendJson(res, 200, {
+        ok: true,
+        assets: files.map((filename) => ({
+          filename,
+          relative: `assets/${filename}`,
+        })),
+      });
+    }
+
+    if (assetsList && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(assetsList[1]));
+      const body = await readBody(req);
+      const filename = body.filename;
+      const b64 = body.data;
+      if (typeof b64 !== 'string' || !b64) {
+        throw new ApexError('upload needs filename + base64 data', {
+          code: 'bad_asset',
+          path: 'data',
+          rule: 'required',
+        });
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      const saved = writeAssetFile(dir, filename, buffer);
+      return sendJson(res, 200, { ok: true, ...saved });
+    }
+
+    const assetsAssign = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets\/assign$/);
+    if (assetsAssign && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(assetsAssign[1]));
+      const paths = projectPaths(dir);
+      const project = loadProject(dir);
+      const scriptIds = project.script.scenes.map((s) => s.id);
+      const { scenes, assigned } = assignUnusedAssets(dir, project.scenes, scriptIds);
+      const scenesText = JSON.stringify(scenes, null, 2) + '\n';
+      fs.writeFileSync(paths.scenes, scenesText);
+      loadProject(dir);
+      return sendJson(res, 200, { ok: true, assigned, scenes: scenesText });
+    }
+
+    const assetFile = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets\/([^/]+)$/);
+    if (assetFile && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(assetFile[1]));
+      const filename = decodeURIComponent(assetFile[2]);
+      const resolved = resolveAssetPath(dir, `assets/${path.basename(filename)}`);
+      if (!fs.existsSync(resolved.abs)) {
+        return sendJson(res, 404, { ok: false, error: 'asset not found' });
+      }
+      const ext = path.extname(resolved.filename).toLowerCase();
+      const type =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : 'image/jpeg';
+      const stat = fs.statSync(resolved.abs);
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(resolved.abs).pipe(res);
+      return;
+    }
+
+    if (assetFile && req.method === 'DELETE') {
+      const dir = projectDir(decodeURIComponent(assetFile[1]));
+      const filename = decodeURIComponent(assetFile[2]);
+      deleteAssetFile(dir, filename);
+      return sendJson(res, 200, { ok: true });
     }
 
     const videoMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/video\.mp4$/);

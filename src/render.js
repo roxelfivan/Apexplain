@@ -9,6 +9,7 @@ import { chapterAt, chromeGeometry, drawProgressChrome, resolveChapters } from '
 import { createFrameContext, drawSceneFrame } from './engine.js';
 import { ApexError } from './errors.js';
 import { frameEncoder, runFfmpeg } from './ffmpeg.js';
+import { preloadProjectImages } from './images.js';
 import { concatAudio, readWav, writeWav } from './wav.js';
 import { voicePaths } from './voice.js';
 
@@ -116,6 +117,7 @@ export async function renderVideo(project, timeline, { draft = false, log = () =
     );
   }
 
+  preloadProjectImages(project.paths.root, project.scenes);
   log(`render: ${frames} frames at ${fps} fps (${width}x${height})` + (draft ? ' draft' : ''));
   const enc = frameEncoder({ fps, out: videoOnly, draft });
   const t0 = Date.now();
@@ -136,6 +138,7 @@ export async function renderVideo(project, timeline, { draft = false, log = () =
         theme,
         safe,
         type,
+        projectRoot: project.paths.root,
       });
       if (chapters.enabled) {
         drawProgressChrome(ctx, {

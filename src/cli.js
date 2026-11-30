@@ -18,6 +18,7 @@ Usage:
   apexplain ui [--port 3847]
   apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
   apexplain docs [id] [--json]
+  apexplain setup twemoji
   apexplain help
   apexplain version
 
@@ -28,6 +29,7 @@ Default engines: en→Kokoro, zh-HK→Vocello, zh-CN→Drama 3 MLX. Settings can
 Drama needs local MLX weights (npm run setup:drama) + mlx-audio (Python 3.12).
 Optional Drama voice clone (e.g. MTR Cantonese) is local ref_audio — see docs/settings.md.
 TTS weights are not in git — download on demand (CLI or UI Settings).
+Twemoji SVG art: npm run setup:twemoji (or apexplain setup twemoji) → use "image":"emoji:rocket".
 APEXPLAIN_TTS=mock skips models (tests).
 See: apexplain docs overview | apexplain docs settings
 `;
@@ -144,6 +146,33 @@ export async function run(argv) {
       if (!dir) throw new ApexError('usage: apexplain preview <dir>', { code: 'usage', rule: 'args' });
       const result = previewProject(dir);
       report(json ? result : result.message, { json });
+      return;
+    }
+
+    if (cmd === 'setup') {
+      const what = positionals[1];
+      if (what !== 'twemoji') {
+        throw new ApexError('usage: apexplain setup twemoji', {
+          code: 'usage',
+          rule: 'args',
+          hint: 'Install Twemoji SVG into ~/.cache/apexplain/twemoji',
+        });
+      }
+      const { ensureTwemojiNotice, setupTwemoji } = await import('./twemoji.js');
+      ensureTwemojiNotice();
+      const logs = [];
+      const probe = setupTwemoji({
+        log: (m) => {
+          logs.push(m);
+          if (!json) process.stderr.write(`${m}\n`);
+        },
+      });
+      report(
+        json
+          ? { ok: true, ...probe, logs }
+          : `ok: ${probe.detail}\n${probe.notice}`,
+        { json },
+      );
       return;
     }
 

@@ -24,6 +24,8 @@ export function previewProject(dir) {
       layout: project.scenes[sc.id],
       sceneTimeline,
       t: sceneTimeline?.dur ?? Infinity,
+      projectRoot: project.paths.root,
+      scenes: project.scenes,
     });
     const file = path.join(stillsDir, `${sc.id}.png`);
     fs.writeFileSync(file, frame.png);

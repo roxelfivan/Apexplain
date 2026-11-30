@@ -77,6 +77,7 @@ export function initProject(dir, opts = {}) {
   }
 
   fs.mkdirSync(paths.root, { recursive: true });
+  fs.mkdirSync(paths.assets, { recursive: true });
   const vars = { title, size, theme, lang, targetSeconds: String(targetSeconds) };
 
   for (const name of ['video.json', 'script.md', 'scenes.json', 'storyboard.md']) {

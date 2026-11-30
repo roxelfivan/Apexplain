@@ -101,7 +101,7 @@ Keep values inside the ranges above. Prefer clearer motion over minimal/default;
 - `quote` — `{ "layout":"quote", "text":"Keep hot answers close", "attrib":"design rule", "clipart":"book" }`
 - `funnel` — `{ "layout":"funnel", "cue":"sentence", "items":[{ "text":"All requests" }, { "text":"Cache check" }, { "text":"Hits" }] }` (wide→narrow stages)
 
-Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` for small accents.
+Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` for small accents. Optional `"image"` draws a raster/SVG illustration instead when set: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** put `"image":"emoji:…"` on every visual point (each list item, each compare side, and title/stat/quote/chart heroes). Post-assign fills gaps when Twemoji is set up.
 
 `cue:"sentence"` reveals item/series *i* when sentence *i* starts. Optional per-item `at` or `marker`.
 

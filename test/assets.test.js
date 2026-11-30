@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, it } from 'node:test';
+import { createCanvas, Image } from '@napi-rs/canvas';
+import {
+  assignUnusedAssets,
+  checkProjectAssets,
+  ensureAssetsDir,
+  listAssets,
+  resolveAssetPath,
+  writeAssetFile,
+} from '../src/assets.js';
+import { clearImageCache, drawContainImage, loadProjectImage } from '../src/images.js';
+import { validateScenes } from '../src/scenes.js';
+import { renderSceneFrame } from '../src/engine.js';
+import { ApexError } from '../src/errors.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sample = path.join(root, 'test', 'fixtures', 'images', 'sample.png');
+
+function tempProject() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-assets-'));
+  fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+  return dir;
+}
+
+describe('phase0 canvas image', () => {
+  it('loads fixture and draws with contain fit', () => {
+    assert.ok(fs.existsSync(sample));
+    const buf = fs.readFileSync(sample);
+    const img = new Image();
+    img.src = buf;
+    assert.equal(img.width, 64);
+    const canvas = createCanvas(128, 128);
+    const ctx = canvas.getContext('2d');
+    drawContainImage(ctx, img, 0, 0, 128, 128);
+    assert.ok(canvas.toBuffer('image/png').length > 100);
+  });
+});
+
+describe('resolveAssetPath', () => {
+  it('accepts assets/foo.png under the project', () => {
+    const dir = tempProject();
+    const r = resolveAssetPath(dir, 'assets/foo.png');
+    assert.equal(r.filename, 'foo.png');
+    assert.equal(r.relative, 'assets/foo.png');
+    assert.ok(r.abs.startsWith(path.join(dir, 'assets')));
+  });
+
+  it('rejects traversal and absolute paths', () => {
+    const dir = tempProject();
+    assert.throws(() => resolveAssetPath(dir, 'assets/../secret.png'), ApexError);
+    assert.throws(() => resolveAssetPath(dir, '/tmp/x.png'), ApexError);
+    assert.throws(() => resolveAssetPath(dir, 'images/x.png'), ApexError);
+  });
+});
+
+describe('listAssets / writeAssetFile', () => {
+  it('lists only image files', () => {
+    const dir = tempProject();
+    ensureAssetsDir(dir);
+    fs.writeFileSync(path.join(dir, 'assets', 'a.png'), fs.readFileSync(sample));
+    fs.writeFileSync(path.join(dir, 'assets', 'note.txt'), 'nope');
+    assert.deepEqual(listAssets(dir), ['a.png']);
+  });
+
+  it('writes uploads under assets/', () => {
+    const dir = tempProject();
+    const out = writeAssetFile(dir, 'photo.JPG', fs.readFileSync(sample));
+    assert.equal(out.relative, 'assets/photo.JPG');
+    assert.ok(fs.existsSync(path.join(dir, 'assets', 'photo.JPG')));
+  });
+});
+
+describe('scenes image field', () => {
+  it('accepts valid image paths', () => {
+    const scenes = validateScenes({
+      intro: { layout: 'title', title: 'Hi', image: 'assets/sample.png' },
+    });
+    assert.equal(scenes.intro.image, 'assets/sample.png');
+  });
+
+  it('rejects bad image paths', () => {
+    assert.throws(
+      () =>
+        validateScenes({
+          intro: { layout: 'title', title: 'Hi', image: '../etc/passwd' },
+        }),
+      (e) => e instanceof ApexError && e.rule === 'asset_path',
+    );
+  });
+});
+
+describe('checkProjectAssets', () => {
+  it('fails when file is missing', () => {
+    const dir = tempProject();
+    assert.throws(
+      () => checkProjectAssets(dir, { intro: { layout: 'title', title: 'Hi', image: 'assets/nope.png' } }),
+      (e) => e instanceof ApexError && e.rule === 'asset_missing',
+    );
+  });
+
+  it('passes when file exists', () => {
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'sample.png'));
+    const r = checkProjectAssets(dir, {
+      intro: { layout: 'title', title: 'Hi', image: 'assets/sample.png' },
+    });
+    assert.equal(r.count, 1);
+  });
+});
+
+describe('loadProjectImage + render', () => {
+  it('draws a title scene with a user image', () => {
+    clearImageCache();
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'sample.png'));
+    const layout = { layout: 'title', title: 'Photo', image: 'assets/sample.png' };
+    const img = loadProjectImage(dir, 'assets/sample.png');
+    assert.equal(img.width, 64);
+    const frame = renderSceneFrame({
+      video: { size: '16:9', theme: 'studio' },
+      sceneId: 'intro',
+      layout,
+      projectRoot: dir,
+    });
+    assert.ok(frame.png.length > 1000);
+    assert.ok(frame.els.some((e) => e.kind === 'image'));
+  });
+});
+
+describe('assignUnusedAssets', () => {
+  it('matches basename to scene id then fills empty slots', () => {
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'intro.png'));
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'extra.png'));
+    const scenes = {
+      intro: { layout: 'title', title: 'A' },
+      body: { layout: 'cards', items: [{ text: 'One' }, { text: 'Two' }] },
+    };
+    const { assigned, scenes: next } = assignUnusedAssets(dir, scenes, ['intro', 'body']);
+    assert.equal(next.intro.image, 'assets/intro.png');
+    assert.ok(assigned.length >= 2);
+    assert.ok(next.body.items[0].image === 'assets/extra.png' || next.body.items[1].image === 'assets/extra.png');
+  });
+});

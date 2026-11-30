@@ -4,6 +4,7 @@
 import { drawClipart } from './clipart.js';
 import { drawIcon } from './icons.js';
 import { fontCss } from './fonts.js';
+import { drawContainImage, getCachedProjectImage } from './images.js';
 import {
   DEFAULT_MOTION,
   drawOnMotion,
@@ -63,7 +64,34 @@ function cueTimesFor(layout, sceneTimeline) {
   });
 }
 
-function drawGlyph(ctx, { icon, clipart }, cx, cy, size, theme, preferClipart = true) {
+function glyphKindSize(it, type, { clipartMul = 3.2, iconMul = 1.6, imageMul = 3.2 } = {}) {
+  if (it?.image) return type.body * imageMul;
+  if (it?.clipart) return type.body * clipartMul;
+  if (it?.icon) return type.body * iconMul;
+  return 0;
+}
+
+/**
+ * Prefer user image → clipart → icon. Images require projectRoot (preloaded cache).
+ */
+function drawGlyph(
+  ctx,
+  { icon, clipart, image },
+  cx,
+  cy,
+  size,
+  theme,
+  preferClipart = true,
+  { projectRoot = null, els = null, path = null, alpha = 1 } = {},
+) {
+  if (image && projectRoot) {
+    const img = getCachedProjectImage(projectRoot, image);
+    const x = cx - size / 2;
+    const y = cy - size / 2;
+    drawContainImage(ctx, img, x, y, size, size);
+    if (els && path) box(els, 'image', path, x, y, size, size, { alpha });
+    return 'image';
+  }
   if (preferClipart && clipart) {
     drawClipart(ctx, clipart, cx, cy, size, { accent: theme.accent, ink: theme.ink });
     return 'clipart';
@@ -77,6 +105,29 @@ function drawGlyph(ctx, { icon, clipart }, cx, cy, size, theme, preferClipart = 
     return 'clipart';
   }
   return null;
+}
+
+function drawSceneHero(ctx, layout, { safe, theme, sceneId, hero, cy, projectRoot, els }) {
+  const cx = safe.x + safe.w / 2;
+  if (layout.image && projectRoot) {
+    const img = getCachedProjectImage(projectRoot, layout.image);
+    const x = cx - hero / 2;
+    drawContainImage(ctx, img, x, cy, hero, hero);
+    box(els, 'image', `scenes.json/${sceneId}/image`, x, cy, hero, hero);
+    return;
+  }
+  if (layout.clipart) {
+    drawClipart(ctx, layout.clipart, cx, cy + hero / 2, hero, {
+      accent: theme.accent,
+      ink: theme.ink,
+    });
+    box(els, 'clipart', `scenes.json/${sceneId}/clipart`, cx - hero / 2, cy, hero, hero);
+  }
+}
+
+function sceneHeroSize(layout, safe, { hFrac, wFrac }) {
+  if (layout.image || layout.clipart) return Math.min(safe.h * hFrac, safe.w * wFrac);
+  return 0;
 }
 
 function withSoftIn(ctx, sceneLocalT, at, motion, draw) {
@@ -100,9 +151,22 @@ export function renderLayout(ctx, layout, {
   lang = 'en',
   motion = DEFAULT_MOTION,
   els = [],
+  projectRoot = null,
 }) {
   const cues = cueTimesFor(layout, sceneTimeline);
-  const opts = { safe, theme, type, sceneId, sceneLocalT, cues, lang, motion, els, sceneTimeline };
+  const opts = {
+    safe,
+    theme,
+    type,
+    sceneId,
+    sceneLocalT,
+    cues,
+    lang,
+    motion,
+    els,
+    sceneTimeline,
+    projectRoot,
+  };
   switch (layout.layout) {
     case 'title':
       return layoutTitle(ctx, layout, opts);
@@ -129,7 +193,7 @@ export function renderLayout(ctx, layout, {
   }
 }
 
-function layoutTitle(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline }) {
+function layoutTitle(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline, projectRoot }) {
   const at = sceneTimeline?.lead ?? 0;
   const titleFont = fontCss('700', type.title, lang);
   const subFont = fontCss('500', type.subtitle, lang);
@@ -138,20 +202,16 @@ function layoutTitle(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lan
   const sub = layout.subtitle
     ? measureBlock(ctx, layout.subtitle, { font: subFont, maxWidth: maxW })
     : null;
-  // Hero ≥ ~30% content height when clipart present
-  const hero = layout.clipart ? Math.min(safe.h * 0.36, safe.w * 0.28) : 0;
+  // Hero ≥ ~30% content height when image/clipart present
+  const hero = sceneHeroSize(layout, safe, { hFrac: 0.36, wFrac: 0.28 });
   const gap = type.subtitle * 0.6;
   const totalH = (hero ? hero + gap : 0) + title.height + (sub ? gap + sub.height : 0);
   let y = safe.y + (safe.h - totalH) / 2;
 
   withSoftIn(ctx, sceneLocalT, at, motion, () => {
     let cy = y;
-    if (layout.clipart) {
-      drawClipart(ctx, layout.clipart, safe.x + safe.w / 2, cy + hero / 2, hero, {
-        accent: theme.accent,
-        ink: theme.ink,
-      });
-      box(els, 'clipart', `scenes.json/${sceneId}/clipart`, safe.x + safe.w / 2 - hero / 2, cy, hero, hero);
+    if (hero) {
+      drawSceneHero(ctx, layout, { safe, theme, sceneId, hero, cy, projectRoot, els });
       cy += hero + gap;
     }
     const x = safe.x + (safe.w - title.width) / 2;
@@ -178,11 +238,11 @@ function layoutTitle(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lan
   });
 }
 
-function layoutSteps(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els }) {
+function layoutSteps(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els, projectRoot }) {
   const items = layout.items || [];
   const bodyFont = fontCss('500', type.body, lang);
-  const hasClip = items.some((it) => it.clipart);
-  const iconSize = hasClip ? type.body * 2.6 : type.body * 1.4;
+  const hasBig = items.some((it) => it.clipart || it.image);
+  const iconSize = hasBig ? type.body * 2.6 : type.body * 1.4;
   const rowGap = type.body * 0.85;
   const maxW = safe.w * 0.78;
   const textMax = maxW - iconSize - type.body;
@@ -198,8 +258,13 @@ function layoutSteps(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
     const rowY = y;
     y += h + rowGap;
     withSoftIn(ctx, sceneLocalT, at, motion, (alpha) => {
-      const kind = drawGlyph(ctx, it, x + iconSize / 2, rowY + h / 2, iconSize, theme);
-      if (kind) {
+      const kind = drawGlyph(ctx, it, x + iconSize / 2, rowY + h / 2, iconSize, theme, true, {
+        projectRoot,
+        els,
+        path: `scenes.json/${sceneId}/items/${i}/${it.image ? 'image' : it.clipart ? 'clipart' : 'icon'}`,
+        alpha,
+      });
+      if (kind && kind !== 'image') {
         box(els, kind, `scenes.json/${sceneId}/items/${i}/${kind}`, x, rowY, iconSize, iconSize, { alpha });
       }
       const tx = x + iconSize + type.body * 0.6;
@@ -215,12 +280,12 @@ function layoutSteps(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
   });
 }
 
-function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els }) {
+function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els, projectRoot }) {
   const items = layout.items || [];
   const bodyFont = fontCss('500', type.body, lang);
 
-  // Single clipart card → hero composition (large illustration + short text)
-  if (items.length === 1 && items[0].clipart) {
+  // Single image/clipart card → hero composition (large illustration + short text)
+  if (items.length === 1 && (items[0].clipart || items[0].image)) {
     const it = items[0];
     const at = itemAt(0, cues, motion);
     const hero = Math.min(safe.h * 0.42, safe.w * 0.34);
@@ -238,20 +303,12 @@ function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
       ctx.fill();
       ctx.stroke();
       box(els, 'card', `scenes.json/${sceneId}/items/0`, x, y, cardW, cardH, { alpha });
-      drawClipart(ctx, it.clipart, x + cardW / 2, y + pad + hero / 2, hero, {
-        accent: theme.accent,
-        ink: theme.ink,
-      });
-      box(
+      drawGlyph(ctx, it, x + cardW / 2, y + pad + hero / 2, hero, theme, true, {
+        projectRoot,
         els,
-        'clipart',
-        `scenes.json/${sceneId}/items/0/clipart`,
-        x + cardW / 2 - hero / 2,
-        y + pad,
-        hero,
-        hero,
-        { alpha },
-      );
+        path: `scenes.json/${sceneId}/items/0/${it.image ? 'image' : 'clipart'}`,
+        alpha,
+      });
       const ty = y + pad + hero + pad * 0.5;
       drawLines(ctx, m.lines, x + cardW / 2, ty, {
         font: bodyFont,
@@ -272,7 +329,7 @@ function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
   const pad = type.body * 0.7;
   const rows = Math.ceil(items.length / cols);
   const cardHeights = items.map((it) => {
-    const glyph = it.clipart ? type.body * 3.2 : it.icon ? type.body * 1.6 : 0;
+    const glyph = glyphKindSize(it, type);
     const m = measureBlock(ctx, it.text, { font: bodyFont, maxWidth: cardW - pad * 2 });
     return pad + (glyph ? glyph + pad * 0.5 : 0) + m.height + pad;
   });
@@ -307,10 +364,15 @@ function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
       box(els, 'card', `scenes.json/${sceneId}/items/${i}`, x, y, cardW, h, { alpha });
 
       let cy = y + pad;
-      const glyphSize = it.clipart ? type.body * 3.2 : it.icon ? type.body * 1.6 : 0;
+      const glyphSize = glyphKindSize(it, type);
       if (glyphSize) {
-        const kind = drawGlyph(ctx, it, x + cardW / 2, cy + glyphSize / 2, glyphSize, theme);
-        if (kind) {
+        const kind = drawGlyph(ctx, it, x + cardW / 2, cy + glyphSize / 2, glyphSize, theme, true, {
+          projectRoot,
+          els,
+          path: `scenes.json/${sceneId}/items/${i}/${it.image ? 'image' : it.clipart ? 'clipart' : 'icon'}`,
+          alpha,
+        });
+        if (kind && kind !== 'image') {
           box(
             els,
             kind,
@@ -338,7 +400,7 @@ function layoutCards(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cue
   });
 }
 
-function layoutCompare(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els }) {
+function layoutCompare(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els, projectRoot }) {
   const gap = type.body * 0.8;
   const colW = (safe.w - gap) / 2;
   const pad = type.body * 0.75;
@@ -352,7 +414,11 @@ function layoutCompare(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, c
       ? measureBlock(ctx, side.title, { font: titleFont, maxWidth: colW - pad * 2 })
       : null;
     const body = measureBlock(ctx, side.text, { font: bodyFont, maxWidth: colW - pad * 2 });
-    const glyphSize = side.clipart ? Math.min(safe.h * 0.22, type.body * 3.2) : side.icon ? type.body * 1.5 : 0;
+    const glyphSize = side.image || side.clipart
+      ? Math.min(safe.h * 0.22, type.body * 3.2)
+      : side.icon
+        ? type.body * 1.5
+        : 0;
     const h =
       pad +
       (glyphSize ? glyphSize + pad * 0.4 : 0) +
@@ -372,8 +438,13 @@ function layoutCompare(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, c
 
       let cy = y + pad;
       if (glyphSize) {
-        const kind = drawGlyph(ctx, side, x + colW / 2, cy + glyphSize / 2, glyphSize, theme);
-        if (kind) {
+        const kind = drawGlyph(ctx, side, x + colW / 2, cy + glyphSize / 2, glyphSize, theme, true, {
+          projectRoot,
+          els,
+          path: `scenes.json/${sceneId}/${key}/${side.image ? 'image' : side.clipart ? 'clipart' : 'icon'}`,
+          alpha,
+        });
+        if (kind && kind !== 'image') {
           box(
             els,
             kind,
@@ -415,15 +486,15 @@ function layoutCompare(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, c
   drawSide(layout.right, 'right', 1, safe.x + colW + gap);
 }
 
-function layoutFlow(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els }) {
+function layoutFlow(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els, projectRoot }) {
   const rawItems = layout.items || [];
-  // Dense pipelines: item clipart chips blow the safe area when stacked — icons only.
+  // Dense pipelines: item clipart/image chips blow the safe area when stacked — icons only.
   const allowItemClipart = rawItems.length <= 3;
   const items = allowItemClipart
     ? rawItems
     : rawItems.map((it) => {
-        if (!it || !it.clipart) return it;
-        const { clipart: _drop, ...rest } = it;
+        if (!it || (!it.clipart && !it.image)) return it;
+        const { clipart: _drop, image: _img, ...rest } = it;
         return rest;
       });
   const gap = type.body * 0.55;
@@ -442,7 +513,7 @@ function layoutFlow(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues
   const measureChips = () => {
     chips = items.map((it) => {
       const m = measureBlock(ctx, it.text, { font: bodyFont, maxWidth: maxChip });
-      const hasGlyph = !!(it.clipart || it.icon);
+      const hasGlyph = !!(it.clipart || it.icon || it.image);
       return {
         ...m,
         w: Math.min(maxChip, Math.max(m.width + pad * 2, hasGlyph ? glyphSize + pad * 2 : 0)),
@@ -482,8 +553,13 @@ function layoutFlow(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues
       ctx.stroke();
       let ty = y + pad;
       if (c.hasGlyph) {
-        const kind = drawGlyph(ctx, it, x + c.w / 2, ty + glyphSize / 2, glyphSize, theme, allowItemClipart);
-        if (kind) {
+        const kind = drawGlyph(ctx, it, x + c.w / 2, ty + glyphSize / 2, glyphSize, theme, allowItemClipart, {
+          projectRoot,
+          els,
+          path: `scenes.json/${sceneId}/items/${i}/${it.image ? 'image' : it.clipart ? 'clipart' : 'icon'}`,
+          alpha,
+        });
+        if (kind && kind !== 'image') {
           box(
             els,
             kind,
@@ -559,7 +635,7 @@ function layoutFlow(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues
   });
 }
 
-function layoutStat(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline }) {
+function layoutStat(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline, projectRoot }) {
   const at = sceneTimeline?.lead ?? 0;
   const valueFont = fontCss('700', type.title * 1.45, lang);
   const unitFont = fontCss('600', type.subtitle, lang);
@@ -573,7 +649,7 @@ function layoutStat(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang
   const caption = layout.caption
     ? measureBlock(ctx, layout.caption, { font: capFont, maxWidth: maxW })
     : null;
-  const hero = layout.clipart ? Math.min(safe.h * 0.38, safe.w * 0.3) : 0;
+  const hero = sceneHeroSize(layout, safe, { hFrac: 0.38, wFrac: 0.3 });
   const gap = type.body * 0.45;
   const totalH =
     (hero ? hero + gap : 0) +
@@ -584,12 +660,8 @@ function layoutStat(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang
 
   withSoftIn(ctx, sceneLocalT, at, motion, () => {
     let cy = y;
-    if (layout.clipart) {
-      drawClipart(ctx, layout.clipart, safe.x + safe.w / 2, cy + hero / 2, hero, {
-        accent: theme.accent,
-        ink: theme.ink,
-      });
-      box(els, 'clipart', `scenes.json/${sceneId}/clipart`, safe.x + safe.w / 2 - hero / 2, cy, hero, hero);
+    if (hero) {
+      drawSceneHero(ctx, layout, { safe, theme, sceneId, hero, cy, projectRoot, els });
       cy += hero + gap;
     }
 
@@ -1014,7 +1086,7 @@ function layoutTimeline(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, 
 }
 
 /** Narrowing stages (a2e Trap / filter). Top = wide intake, bottom = kept set. */
-function layoutFunnel(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els }) {
+function layoutFunnel(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cues, lang = 'en', motion, els, projectRoot }) {
   const items = layout.items || [];
   const bodyFont = fontCss('600', type.body, lang);
   const n = Math.max(2, items.length);
@@ -1048,9 +1120,14 @@ function layoutFunnel(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cu
       ctx.stroke();
       box(els, 'card', `scenes.json/${sceneId}/items/${i}`, drawX, y, drawW, stageH, { alpha });
 
-      if (it.clipart || it.icon) {
+      if (it.clipart || it.icon || it.image) {
         const g = Math.min(stageH * 0.7, type.body * 1.6);
-        drawGlyph(ctx, it, drawX + g * 0.7, y + stageH / 2, g, theme);
+        drawGlyph(ctx, it, drawX + g * 0.7, y + stageH / 2, g, theme, true, {
+          projectRoot,
+          els,
+          path: `scenes.json/${sceneId}/items/${i}/${it.image ? 'image' : it.clipart ? 'clipart' : 'icon'}`,
+          alpha,
+        });
       }
       const m = measureBlock(ctx, it.text, {
         font: bodyFont,
@@ -1071,7 +1148,7 @@ function layoutFunnel(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, cu
 }
 
 /** Single emphasized line + optional attribution (a2e source / takeaway). */
-function layoutQuote(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline }) {
+function layoutQuote(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lang = 'en', motion, els, sceneTimeline, projectRoot }) {
   const at = sceneTimeline?.lead ?? 0;
   const quoteFont = fontCss('700', type.title * 0.92, lang);
   const attribFont = fontCss('500', type.body, lang);
@@ -1080,7 +1157,7 @@ function layoutQuote(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lan
   const attrib = layout.attrib
     ? measureBlock(ctx, layout.attrib, { font: attribFont, maxWidth: maxW })
     : null;
-  const hero = layout.clipart ? Math.min(safe.h * 0.22, safe.w * 0.18) : 0;
+  const hero = sceneHeroSize(layout, safe, { hFrac: 0.22, wFrac: 0.18 });
   const gap = type.body * 0.55;
   const totalH =
     (hero ? hero + gap : 0) + quote.height + (attrib ? gap * 0.7 + attrib.height : 0) + type.body * 0.8;
@@ -1088,12 +1165,8 @@ function layoutQuote(ctx, layout, { safe, theme, type, sceneId, sceneLocalT, lan
 
   withSoftIn(ctx, sceneLocalT, at, motion, () => {
     let cy = y;
-    if (layout.clipart) {
-      drawClipart(ctx, layout.clipart, safe.x + safe.w / 2, cy + hero / 2, hero, {
-        accent: theme.accent,
-        ink: theme.ink,
-      });
-      box(els, 'clipart', `scenes.json/${sceneId}/clipart`, safe.x + safe.w / 2 - hero / 2, cy, hero, hero);
+    if (hero) {
+      drawSceneHero(ctx, layout, { safe, theme, sceneId, hero, cy, projectRoot, els });
       cy += hero + gap;
     }
     // Accent bar

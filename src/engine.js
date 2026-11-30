@@ -5,6 +5,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { ApexError } from './errors.js';
 import { CLIPART_NAMES, hasClipart } from './clipart.js';
 import { hasIcon } from './icons.js';
+import { preloadProjectImages } from './images.js';
 import { renderLayout } from './layouts.js';
 import { resolveMotion } from './motion.js';
 import { drawBackdrop, frameSize, getTheme, safeArea, typeScale } from './theme.js';
@@ -65,7 +66,19 @@ function assertClipart(sceneId, layout) {
 /**
  * Draw one scene frame onto a canvas (reused across video frames).
  */
-export function drawSceneFrame(ctx, { video, sceneId, layout, sceneTimeline = null, t = Infinity, width, height, theme, safe, type }) {
+export function drawSceneFrame(ctx, {
+  video,
+  sceneId,
+  layout,
+  sceneTimeline = null,
+  t = Infinity,
+  width,
+  height,
+  theme,
+  safe,
+  type,
+  projectRoot = null,
+}) {
   if (!layout) {
     throw new ApexError(`no layout for scene "${sceneId}"`, {
       code: 'missing_layout',
@@ -88,6 +101,7 @@ export function drawSceneFrame(ctx, { video, sceneId, layout, sceneTimeline = nu
     lang: video?.lang || 'en',
     motion,
     els,
+    projectRoot,
   });
   return els;
 }
@@ -96,7 +110,20 @@ export function drawSceneFrame(ctx, { video, sceneId, layout, sceneTimeline = nu
  * Render one frame for a scene at local time t (seconds into the scene).
  * @returns {{ png: Buffer, els: object[], width: number, height: number }}
  */
-export function renderSceneFrame({ video, sceneId, layout, sceneTimeline = null, t = Infinity }) {
+export function renderSceneFrame({
+  video,
+  sceneId,
+  layout,
+  sceneTimeline = null,
+  t = Infinity,
+  projectRoot = null,
+  scenes = null,
+}) {
+  if (projectRoot && scenes) {
+    preloadProjectImages(projectRoot, scenes);
+  } else if (projectRoot && layout) {
+    preloadProjectImages(projectRoot, { [sceneId]: layout });
+  }
   const { width, height, theme, safe, type } = createFrameContext(video);
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -111,6 +138,7 @@ export function renderSceneFrame({ video, sceneId, layout, sceneTimeline = null,
     theme,
     safe,
     type,
+    projectRoot,
   });
   return {
     png: canvas.toBuffer('image/png'),
@@ -190,7 +218,9 @@ export function checkLayout(els, { safe, type, sceneId }) {
  * Render + check every scene at full reveal (end of scene / Infinity).
  */
 export function checkProjectLayouts(project, timeline = null) {
-  const { video, script, scenes } = project;
+  const { video, script, scenes, paths } = project;
+  const projectRoot = paths?.root || null;
+  if (projectRoot) preloadProjectImages(projectRoot, scenes);
   const reports = [];
   for (const sc of script.scenes) {
     const sceneTimeline = timeline?.scenes?.find((s) => s.id === sc.id) || null;
@@ -201,6 +231,7 @@ export function checkProjectLayouts(project, timeline = null) {
       layout: scenes[sc.id],
       sceneTimeline,
       t,
+      projectRoot,
     });
     const report = checkLayout(frame.els, {
       safe: frame.safe,

@@ -11,6 +11,7 @@ import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { normalizeDramaBaseUrl, probeDrama, probeMlxAudio } from './tts/drama.js';
 import { probeVocello } from './tts/vocello.js';
 import { resolveTextFont } from './fonts.js';
+import { probeTwemoji } from './twemoji.js';
 
 function checkNode() {
   const major = Number(process.versions.node.split('.')[0]);
@@ -180,6 +181,17 @@ function checkLocalPolicy() {
   };
 }
 
+function checkTwemoji() {
+  const probe = probeTwemoji();
+  return {
+    name: 'twemoji',
+    ok: true,
+    required: false,
+    detail: probe.ok ? probe.detail : `${probe.detail} (optional — emoji: image refs)`,
+    ...(probe.ok ? {} : { fix: probe.fix }),
+  };
+}
+
 /**
  * Report local toolchain readiness for Apexplain.
  * @param {{ lang?: string }} [opts]
@@ -208,6 +220,7 @@ export function doctor(opts = {}) {
       ...(llm.ok ? {} : { fix: llm.fix }),
     },
     checkFfmpeg(),
+    checkTwemoji(),
     checkVocello({ required: needVocello }),
     checkDrama({ required: needDrama, baseUrl: tts.drama?.baseUrl }),
     checkCjkFont({ required: needCjk }),
