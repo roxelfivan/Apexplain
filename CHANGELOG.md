@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.8 — 2026-11-30
+
+### Changed
+- Local UI and video themes share the **Apehealth** tone: parchment cream, gold accent, Fraunces + DM Sans, large rounded cards, and `prefers-color-scheme` dark
+
 ## 0.0.7 — 2026-11-25
 
 ### Added

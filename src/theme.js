@@ -3,28 +3,28 @@
 export const THEMES = {
   studio: {
     id: 'studio',
-    bg: '#f4f6f8',
-    bgBottom: '#e8eef6',
-    card: '#ffffff',
-    ink: '#1a1d24',
-    muted: '#5c6570',
-    accent: '#2f6fed',
-    border: '#d8dee6',
-    shadow: 'rgba(26, 29, 36, 0.08)',
-    wash: 'rgba(47, 111, 237, 0.06)',
+    bg: '#f4efe4',
+    bgBottom: '#efe6d6',
+    card: '#fffdf8',
+    ink: '#1a1611',
+    muted: '#564c3f',
+    accent: '#d89612',
+    border: '#d7ccba',
+    shadow: 'rgba(40, 24, 8, 0.08)',
+    wash: 'rgba(216, 150, 18, 0.10)',
   },
   dark: {
     id: 'dark',
-    bg: '#12141a',
-    bgBottom: '#0c0e14',
-    card: '#1c2028',
-    ink: '#e8ebf0',
-    muted: '#9aa3b2',
-    accent: '#6b9fff',
-    border: '#2a3140',
+    bg: '#14110c',
+    bgBottom: '#0e0c09',
+    card: '#1f1a14',
+    ink: '#f6edd9',
+    muted: '#cbbca5',
+    accent: '#f0b429',
+    border: '#43392d',
     shadow: 'rgba(0, 0, 0, 0.35)',
-    wash: 'rgba(107, 159, 255, 0.08)',
-    dot: 'rgba(207, 224, 255, 0.22)',
+    wash: 'rgba(240, 180, 41, 0.10)',
+    dot: 'rgba(246, 237, 217, 0.22)',
   },
 };
 
@@ -36,7 +36,7 @@ function hash01(n) {
 
 /**
  * Soft atmosphere behind layouts: gradient wash + (dark) sparse dots.
- * Keeps apexplain themes; does not clone black/purple MG look.
+ * Warm parchment / gold (Apehealth family). Does not clone black/purple MG look.
  */
 export function drawBackdrop(ctx, width, height, theme) {
   const top = theme.bg;
