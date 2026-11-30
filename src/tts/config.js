@@ -1,11 +1,26 @@
 /**
- * TTS / narration voice settings — Kokoro (en) + Vocello Voice Design (zh-HK).
+ * TTS / narration voice settings — Kokoro (en), Vocello (zh-HK), Drama 3 (en/zh-HK/zh-CN).
  * Stored at ~/.config/apexplain/tts.json (mode 0600).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from '../errors.js';
 import { configDir } from '../llm/config.js';
+
+export const DEFAULT_DRAMA_BASE_URL = 'http://127.0.0.1:8000';
+
+export function normalizeDramaBaseUrl(raw) {
+  let s = String(raw || DEFAULT_DRAMA_BASE_URL).trim();
+  if (!s) s = DEFAULT_DRAMA_BASE_URL;
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  try {
+    const u = new URL(s);
+    if (!u.hostname) throw new Error('no host');
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return DEFAULT_DRAMA_BASE_URL;
+  }
+}
 
 /** Kokoro voice ids (rates live in timeline.js; keep the picker list here). */
 export const KOKORO_VOICES = [
@@ -37,10 +52,32 @@ export const KOKORO_VOICES = [
 
 export const VOCELLO_LANGUAGES = ['chinese', 'auto', 'english'];
 
+export const DRAMA_LANGUAGES = ['auto', 'en', 'zh-CN', 'zh-HK'];
+
+export const ENGINE_BY_LANG = {
+  en: ['kokoro', 'drama'],
+  'zh-HK': ['vocello', 'drama'],
+  'zh-CN': ['drama'],
+};
+
 export const DEFAULT_VOCELLO_BRIEF =
   'A clear adult male Hong Kong Cantonese narrator, warm and natural. Speak fluent 粵語 (Cantonese) only — never Mandarin / 普通話.';
 
 export const DEFAULT_TTS = {
+  engines: {
+    en: 'kokoro',
+    'zh-HK': 'vocello',
+    'zh-CN': 'drama',
+  },
+  drama: {
+    baseUrl: DEFAULT_DRAMA_BASE_URL,
+    language: 'auto',
+    /** none | mtr-cantonese | custom (via refAudio) */
+    voice: 'none',
+    referenceId: '',
+    refAudio: '',
+    refText: '',
+  },
   vocello: {
     voiceBrief: DEFAULT_VOCELLO_BRIEF,
     seed: 42,
@@ -60,7 +97,6 @@ export function ttsSettingsPath() {
 function clampSeed(n) {
   const x = Number(n);
   if (!Number.isFinite(x)) return DEFAULT_TTS.vocello.seed;
-  // Vocello accepts integer seeds; keep in unsigned 32-bit-ish range for UI.
   const i = Math.trunc(x);
   if (i < 0) return 0;
   if (i > Number.MAX_SAFE_INTEGER) return DEFAULT_TTS.vocello.seed;
@@ -73,9 +109,25 @@ function clampSpeed(n) {
   return Math.min(2, Math.max(0.5, Math.round(x * 100) / 100));
 }
 
+function normalizeEngine(lang, raw) {
+  const allowed = ENGINE_BY_LANG[lang] || ['kokoro'];
+  const v = String(raw || '').trim().toLowerCase();
+  if (allowed.includes(v)) return v;
+  return DEFAULT_TTS.engines[lang] || allowed[0];
+}
+
+export function resolveTtsEngine(lang, cfg = loadTtsSettings()) {
+  const l = lang || 'en';
+  if (l === 'zh-CN') return 'drama';
+  const engines = cfg.engines || DEFAULT_TTS.engines;
+  return normalizeEngine(l, engines[l]);
+}
+
 export function normalizeTtsSettings(raw = {}) {
   const vIn = raw.vocello && typeof raw.vocello === 'object' ? raw.vocello : {};
   const kIn = raw.kokoro && typeof raw.kokoro === 'object' ? raw.kokoro : {};
+  const dIn = raw.drama && typeof raw.drama === 'object' ? raw.drama : {};
+  const eIn = raw.engines && typeof raw.engines === 'object' ? raw.engines : {};
 
   let voiceBrief =
     typeof vIn.voiceBrief === 'string' && vIn.voiceBrief.trim()
@@ -93,7 +145,38 @@ export function normalizeTtsSettings(raw = {}) {
     typeof kIn.voice === 'string' && kIn.voice.trim() ? kIn.voice.trim() : DEFAULT_TTS.kokoro.voice;
   if (!KOKORO_VOICES.includes(voice)) voice = DEFAULT_TTS.kokoro.voice;
 
+  let dramaLanguage = String(dIn.language || DEFAULT_TTS.drama.language).trim();
+  if (dramaLanguage.toLowerCase() === 'auto') dramaLanguage = 'auto';
+  else if (!DRAMA_LANGUAGES.includes(dramaLanguage)) dramaLanguage = 'auto';
+
+  let dramaVoice = String(dIn.voice || DEFAULT_TTS.drama.voice).trim().toLowerCase();
+  if (!dramaVoice) dramaVoice = 'none';
+  // Allow preset ids and "custom"; unknown → none
+  const knownVoices = new Set(['none', 'mtr-cantonese', 'custom']);
+  if (!knownVoices.has(dramaVoice) && !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(dramaVoice)) {
+    dramaVoice = 'none';
+  }
+  let dramaReferenceId = typeof dIn.referenceId === 'string' ? dIn.referenceId.trim() : '';
+  if (dramaReferenceId.length > 128) dramaReferenceId = dramaReferenceId.slice(0, 128);
+  let dramaRefAudio = typeof dIn.refAudio === 'string' ? dIn.refAudio.trim() : '';
+  if (dramaRefAudio.length > 1024) dramaRefAudio = dramaRefAudio.slice(0, 1024);
+  let dramaRefText = typeof dIn.refText === 'string' ? dIn.refText.trim() : '';
+  if (dramaRefText.length > 4000) dramaRefText = dramaRefText.slice(0, 4000);
+
   return {
+    engines: {
+      en: normalizeEngine('en', eIn.en ?? DEFAULT_TTS.engines.en),
+      'zh-HK': normalizeEngine('zh-HK', eIn['zh-HK'] ?? DEFAULT_TTS.engines['zh-HK']),
+      'zh-CN': 'drama',
+    },
+    drama: {
+      baseUrl: normalizeDramaBaseUrl(dIn.baseUrl || DEFAULT_TTS.drama.baseUrl),
+      language: dramaLanguage,
+      voice: dramaVoice,
+      referenceId: dramaReferenceId,
+      refAudio: dramaRefAudio,
+      refText: dramaRefText,
+    },
     vocello: {
       voiceBrief,
       seed: clampSeed(vIn.seed ?? DEFAULT_TTS.vocello.seed),
@@ -110,6 +193,8 @@ export function normalizeTtsSettings(raw = {}) {
 /** Apply env overrides (win over file). */
 export function applyTtsEnvOverrides(cfg) {
   const next = {
+    engines: { ...cfg.engines },
+    drama: { ...cfg.drama },
     vocello: { ...cfg.vocello },
     kokoro: { ...cfg.kokoro },
   };
@@ -133,6 +218,33 @@ export function applyTtsEnvOverrides(cfg) {
   if (process.env.APEXPLAIN_KOKORO_SPEED != null && process.env.APEXPLAIN_KOKORO_SPEED !== '') {
     next.kokoro.speed = clampSpeed(process.env.APEXPLAIN_KOKORO_SPEED);
   }
+  if (process.env.APEXPLAIN_DRAMA_BASE_URL?.trim()) {
+    next.drama.baseUrl = normalizeDramaBaseUrl(process.env.APEXPLAIN_DRAMA_BASE_URL);
+  }
+  if (process.env.APEXPLAIN_DRAMA_LANGUAGE?.trim()) {
+    const lang = process.env.APEXPLAIN_DRAMA_LANGUAGE.trim();
+    if (lang.toLowerCase() === 'auto' || DRAMA_LANGUAGES.includes(lang)) {
+      next.drama.language = lang.toLowerCase() === 'auto' ? 'auto' : lang;
+    }
+  }
+  if (process.env.APEXPLAIN_DRAMA_VOICE?.trim()) {
+    next.drama.voice = process.env.APEXPLAIN_DRAMA_VOICE.trim().toLowerCase();
+  }
+  if (process.env.APEXPLAIN_DRAMA_REF_AUDIO?.trim()) {
+    next.drama.refAudio = process.env.APEXPLAIN_DRAMA_REF_AUDIO.trim();
+  }
+  if (process.env.APEXPLAIN_DRAMA_REF_TEXT != null) {
+    next.drama.refText = String(process.env.APEXPLAIN_DRAMA_REF_TEXT).trim().slice(0, 4000);
+  }
+  if (process.env.APEXPLAIN_DRAMA_REFERENCE_ID?.trim()) {
+    next.drama.referenceId = process.env.APEXPLAIN_DRAMA_REFERENCE_ID.trim().slice(0, 128);
+  }
+  if (process.env.APEXPLAIN_TTS_ENGINE_EN?.trim()) {
+    next.engines.en = normalizeEngine('en', process.env.APEXPLAIN_TTS_ENGINE_EN);
+  }
+  if (process.env.APEXPLAIN_TTS_ENGINE_ZH_HK?.trim()) {
+    next.engines['zh-HK'] = normalizeEngine('zh-HK', process.env.APEXPLAIN_TTS_ENGINE_ZH_HK);
+  }
   return next;
 }
 
@@ -154,7 +266,6 @@ export function loadTtsSettings() {
 }
 
 export function saveTtsSettings(partial = {}) {
-  // Re-read file without env so Save does not bake env overrides into disk.
   let fromFile = {};
   const file = ttsSettingsPath();
   try {
@@ -164,12 +275,16 @@ export function saveTtsSettings(partial = {}) {
   }
   const base = normalizeTtsSettings(fromFile);
   const next = normalizeTtsSettings({
+    engines: { ...base.engines, ...(partial.engines || {}) },
+    drama: { ...base.drama, ...(partial.drama || {}) },
     vocello: { ...base.vocello, ...(partial.vocello || {}) },
     kokoro: { ...base.kokoro, ...(partial.kokoro || {}) },
   });
   const dir = configDir();
   fs.mkdirSync(dir, { recursive: true });
   const body = {
+    engines: next.engines,
+    drama: next.drama,
     vocello: next.vocello,
     kokoro: next.kokoro,
   };
@@ -179,22 +294,40 @@ export function saveTtsSettings(partial = {}) {
   } catch {
     /* ignore */
   }
-  // Return effective settings (with env) so UI/API match runtime.
   return applyTtsEnvOverrides(next);
 }
 
 export function publicTtsSettings(cfg = loadTtsSettings()) {
   return {
+    engines: { ...cfg.engines },
+    drama: { ...cfg.drama },
     vocello: { ...cfg.vocello },
     kokoro: { ...cfg.kokoro },
     kokoroVoices: KOKORO_VOICES.slice(),
     vocelloLanguages: VOCELLO_LANGUAGES.slice(),
+    dramaLanguages: DRAMA_LANGUAGES.slice(),
+    dramaVoices: [
+      { id: 'none', label: 'Default (no clone)' },
+      { id: 'mtr-cantonese', label: 'MTR Cantonese' },
+    ],
+    engineOptions: {
+      en: ENGINE_BY_LANG.en.slice(),
+      'zh-HK': ENGINE_BY_LANG['zh-HK'].slice(),
+      'zh-CN': ENGINE_BY_LANG['zh-CN'].slice(),
+    },
   };
 }
 
 /** Fingerprint for voice cache invalidation when Settings change. */
 export function ttsCacheFingerprint(cfg = loadTtsSettings()) {
   return {
+    engines: { ...cfg.engines },
+    dramaBaseUrl: cfg.drama.baseUrl,
+    dramaLanguage: cfg.drama.language,
+    dramaVoice: cfg.drama.voice || 'none',
+    dramaReferenceId: cfg.drama.referenceId || '',
+    dramaRefAudio: cfg.drama.refAudio || '',
+    dramaRefText: cfg.drama.refText || '',
     vocelloBrief: cfg.vocello.voiceBrief,
     vocelloSeed: cfg.vocello.seed,
     vocelloDelivery: cfg.vocello.delivery || '',

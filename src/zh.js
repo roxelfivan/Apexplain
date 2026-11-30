@@ -1,6 +1,7 @@
 /**
- * Traditional Chinese (Hong Kong) helpers for zh-HK Autogenerate.
- * Wikipedia zh often returns Simplified; OpenCC converts to HK Traditional.
+ * Chinese helpers for Autogenerate.
+ * zh-HK: Simplified/mixed → HK Traditional + light Cantonese polish.
+ * zh-CN: leave Mandarin Simplified as-is (no HK/Cantonese transforms).
  */
 import * as OpenCC from 'opencc-js';
 
@@ -9,6 +10,11 @@ const toHk = OpenCC.Converter({ from: 'cn', to: 'hk' });
 /** Simplified / mixed → Hong Kong Traditional. */
 export function toTradHk(text) {
   return toHk(String(text || ''));
+}
+
+/** Identity for Mandarin Simplified copy. */
+export function zhCnCopy(text) {
+  return String(text || '');
 }
 
 /**
@@ -36,4 +42,10 @@ export function cantoish(text) {
 /** Full zh-HK pipeline for spoken + on-screen copy. */
 export function zhHkCopy(text) {
   return cantoish(toTradHk(text));
+}
+
+/** Language-aware Chinese copy polish. */
+export function zhCopy(text, lang = 'zh-HK') {
+  if (lang === 'zh-CN') return zhCnCopy(text);
+  return zhHkCopy(text);
 }

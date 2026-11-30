@@ -9,14 +9,14 @@ import { previewProject } from './preview.js';
 const HELP = `apexplain ${packageVersion()} — agent-run explainer videos
 
 Usage:
-  apexplain init <dir> [--title TEXT] [--lang en|zh-HK] [--size 16:9|9:16] [--theme studio|dark] [--target-seconds N]
+  apexplain init <dir> [--title TEXT] [--lang en|zh-HK|zh-CN] [--size 16:9|9:16] [--theme studio|dark] [--target-seconds N]
   apexplain make <dir> [--draft] [--force] [--json]
   apexplain make <dir> --dry-run [--json]
   apexplain make <dir> --estimate [--json]
   apexplain make <dir> --voice-only [--force] [--json]
   apexplain preview <dir> [--json]
   apexplain ui [--port 3847]
-  apexplain doctor [--lang en|zh-HK] [--json]
+  apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
   apexplain docs [id] [--json]
   apexplain help
   apexplain version
@@ -24,7 +24,8 @@ Usage:
 Full make: validate → voice (cached) → layout-check → render → MP4.
 Make/TTS are local-first (no Hugging Face unless APEXPLAIN_ALLOW_HF=1).
 Autogenerate uses the UI Settings LLM (local Gemma or MiniMax API key).
-lang=en uses local Kokoro. lang=zh-HK uses local Vocello CLI (npm run setup:vocello).
+Default engines: en→Kokoro, zh-HK→Vocello, zh-CN→Drama 3. Settings can select Drama for en/zh-HK.
+Drama needs local MLX weights (npm run setup:drama) + mlx-audio (pip install).
 TTS weights are not in git — download on demand (CLI or UI Settings).
 APEXPLAIN_TTS=mock skips models (tests).
 See: apexplain docs plan

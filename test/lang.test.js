@@ -64,6 +64,18 @@ describe('lang schema', () => {
     const script = fs.readFileSync(path.join(dir, 'script.md'), 'utf8');
     assert.match(script, /呢條短片/);
   });
+
+  it('init --lang zh-CN writes Mandarin Simplified starter', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-zhcn-'));
+    const dir = path.join(tmp, 'demo');
+    const r = run(['init', dir, '--lang', 'zh-CN', '--title', '闰年']);
+    assert.equal(r.status, 0, r.stderr);
+    const video = JSON.parse(fs.readFileSync(path.join(dir, 'video.json'), 'utf8'));
+    assert.equal(video.lang, 'zh-CN');
+    assert.equal(video.voice, 'drama');
+    const script = fs.readFileSync(path.join(dir, 'script.md'), 'utf8');
+    assert.match(script, /普通话/);
+  });
 });
 
 describe('extractSubject', () => {

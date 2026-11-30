@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { packageVersion, ROOT } from './paths.js';
@@ -5,6 +6,9 @@ import { probeKokoro } from './models.js';
 import { ffmpegVersion } from './ffmpeg.js';
 import { llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
+import { isCjkLang } from './project.js';
+import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
+import { normalizeDramaBaseUrl, probeDrama, probeMlxAudio } from './tts/drama.js';
 import { probeVocello } from './tts/vocello.js';
 import { resolveTextFont } from './fonts.js';
 
@@ -20,25 +24,27 @@ function checkNode() {
   };
 }
 
-function checkKokoro() {
+function checkKokoro({ required }) {
   const probe = probeKokoro();
   if (probe.ok) {
-    return { name: 'kokoro', ok: true, detail: probe.detail };
+    return { name: 'kokoro', ok: true, detail: probe.detail, required: !!required };
   }
   const pkg = path.join(ROOT, 'node_modules', 'kokoro-js', 'package.json');
   if (!fs.existsSync(pkg)) {
     return {
       name: 'kokoro',
-      ok: false,
-      detail: probe.detail,
-      fix: 'Run npm install in the apexplain repo.',
+      ok: !required,
+      detail: required ? probe.detail : `${probe.detail} (optional unless engine=kokoro)`,
+      required: !!required,
+      ...(required ? { fix: 'Run npm install in the apexplain repo.' } : {}),
     };
   }
   return {
     name: 'kokoro',
-    ok: false,
-    detail: probe.detail,
-    fix: probe.fix || 'npm run setup:kokoro',
+    ok: !required,
+    detail: required ? probe.detail : `${probe.detail} (optional unless engine=kokoro)`,
+    required: !!required,
+    ...(required ? { fix: probe.fix || 'npm run setup:kokoro' } : {}),
   };
 }
 
@@ -63,9 +69,74 @@ function checkVocello({ required }) {
   return {
     name: 'vocello',
     ok: !required,
-    detail: required ? probe.detail : `${probe.detail} (optional unless lang=zh-HK)`,
+    detail: required ? probe.detail : `${probe.detail} (optional unless engine=vocello)`,
     required: !!required,
     ...(required ? { fix: probe.fix || 'npm run setup:vocello' } : {}),
+  };
+}
+
+function probeHealthSync(baseUrl) {
+  const root = normalizeDramaBaseUrl(baseUrl);
+  const r = spawnSync(
+    'curl',
+    ['-sf', '-o', '/dev/null', '-w', '%{http_code}', `${root}/health`],
+    { encoding: 'utf8', timeout: 2500 },
+  );
+  const code = (r.stdout || '').trim();
+  if (!r.error && r.status === 0 && code.startsWith('2')) {
+    return { ok: true, detail: `server ready at ${root}` };
+  }
+  return { ok: false, detail: `server not reachable at ${root}` };
+}
+
+function checkDrama({ required, baseUrl }) {
+  const weights = probeDrama();
+  const mlx = probeMlxAudio();
+  if (!required) {
+    return {
+      name: 'drama',
+      ok: true,
+      required: false,
+      detail: weights.ok
+        ? `${weights.detail}; mlx-audio: ${mlx.ok ? 'ok' : 'missing'}`
+        : `${weights.detail} (optional unless engine=drama / lang=zh-CN)`,
+    };
+  }
+  if (!weights.ok) {
+    return {
+      name: 'drama',
+      ok: false,
+      required: true,
+      detail: weights.detail,
+      fix: weights.fix || 'npm run setup:drama',
+    };
+  }
+  if (process.env.APEXPLAIN_TTS === 'mock') {
+    return { name: 'drama', ok: true, required: true, detail: `${weights.detail} (mock TTS)` };
+  }
+  const server = probeHealthSync(baseUrl);
+  if (server.ok) {
+    return {
+      name: 'drama',
+      ok: true,
+      required: true,
+      detail: `${weights.detail}; ${server.detail}`,
+    };
+  }
+  if (mlx.ok) {
+    return {
+      name: 'drama',
+      ok: true,
+      required: true,
+      detail: `${weights.detail}; MLX in-process (${mlx.detail})`,
+    };
+  }
+  return {
+    name: 'drama',
+    ok: false,
+    required: true,
+    detail: `${weights.detail}; ${mlx.detail}`,
+    fix: mlx.fix || 'pip install -U "mlx-audio>=0.6.2"',
   };
 }
 
@@ -85,9 +156,9 @@ function checkCjkFont({ required }) {
     return {
       name: 'cjk-font',
       ok: !required,
-      detail: required ? e.message : 'optional unless lang=zh-HK',
+      detail: required ? e.message : 'optional unless lang=zh-HK/zh-CN',
       required: !!required,
-      ...(required ? { fix: e.hint || 'Install Noto Sans TC or set APEXPLAIN_FONT' } : {}),
+      ...(required ? { fix: e.hint || 'Install Noto Sans CJK / TC or set APEXPLAIN_FONT' } : {}),
     };
   }
 }
@@ -97,7 +168,10 @@ function checkLocalPolicy() {
   const offline = process.env.APEXPLAIN_OFFLINE === '1';
   const parts = [];
   parts.push(allowHf ? 'HF download ON' : 'TTS local-only');
-  const llm = process.env.APEXPLAIN_LLM === 'mock' ? 'autogenerate stub (LLM=mock)' : 'autogenerate uses Settings LLM';
+  const llm =
+    process.env.APEXPLAIN_LLM === 'mock'
+      ? 'autogenerate stub (LLM=mock)'
+      : 'autogenerate uses Settings LLM';
   parts.push(offline ? `${llm}; APEXPLAIN_OFFLINE=1` : llm);
   return {
     name: 'local',
@@ -112,12 +186,18 @@ function checkLocalPolicy() {
  */
 export function doctor(opts = {}) {
   const lang = opts.lang || 'en';
-  const needZh = lang === 'zh-HK';
+  const needCjk = isCjkLang(lang);
+  const tts = loadTtsSettings();
+  const engine = resolveTtsEngine(lang, tts);
+  const needKokoro = engine === 'kokoro';
+  const needVocello = engine === 'vocello';
+  const needDrama = engine === 'drama';
   const llm = llmReady(loadLlmSettings());
+
   const checks = [
     checkNode(),
     checkLocalPolicy(),
-    checkKokoro(),
+    checkKokoro({ required: needKokoro }),
     {
       name: 'llm',
       ok: true,
@@ -128,12 +208,15 @@ export function doctor(opts = {}) {
       ...(llm.ok ? {} : { fix: llm.fix }),
     },
     checkFfmpeg(),
-    checkVocello({ required: needZh }),
-    checkCjkFont({ required: needZh }),
+    checkVocello({ required: needVocello }),
+    checkDrama({ required: needDrama, baseUrl: tts.drama?.baseUrl }),
+    checkCjkFont({ required: needCjk }),
   ];
   const ok = checks.every((c) => c.ok);
+  const tag =
+    lang === 'zh-CN' ? ' (checking zh-CN)' : lang === 'zh-HK' ? ' (checking zh-HK)' : '';
   const lines = [
-    `apexplain ${packageVersion()}` + (needZh ? ' (checking zh-HK)' : ''),
+    `apexplain ${packageVersion()}${tag}`,
     ...checks.map(
       (c) => `${c.ok ? 'ok' : 'missing'}  ${c.name}: ${c.detail}${c.fix ? ` — ${c.fix}` : ''}`,
     ),
@@ -142,6 +225,7 @@ export function doctor(opts = {}) {
     ok,
     version: packageVersion(),
     lang,
+    engine,
     checks,
     message: lines.join('\n'),
   };

@@ -12,17 +12,22 @@ process.env.APEXPLAIN_VOCELLO_MODELS = vocelloModels;
 
 const {
   assertKokoroLayout,
+  clearDrama,
   clearKokoro,
   dirSizeBytes,
+  exportDrama,
   exportKokoro,
   exportVocello,
+  findDramaLayout,
   findVocelloLayout,
+  importDrama,
   importKokoro,
   importVocello,
   modelsSnapshot,
   resolveUserPath,
 } = await import('../src/model-manager.js');
 const { kokoroModelDir } = await import('../src/models.js');
+const { dramaModelDir } = await import('../src/tts/drama.js');
 const { VOCELLO_DESIGN_MODEL } = await import('../src/tts/vocello.js');
 
 function writeKokoroTree(dir) {
@@ -42,7 +47,7 @@ describe('model-manager', () => {
     assert.throws(() => resolveUserPath(''), /required/);
   });
 
-  it('validates Kokoro layout and copies import/export without Hugging Face', () => {
+  it('validates Kokoro layout and copies import/export without Hugging Face', async () => {
     const src = path.join(tmp, 'kokoro-src');
     writeKokoroTree(src);
     assert.equal(assertKokoroLayout(src), src);
@@ -62,7 +67,7 @@ describe('model-manager', () => {
 
     clearKokoro();
     assert.equal(fs.existsSync(destCache), false);
-    const snap = modelsSnapshot();
+    const snap = await modelsSnapshot();
     assert.equal(snap.kokoro.lastSave.fileName, 'kokoro-export');
   });
 
@@ -88,5 +93,36 @@ describe('model-manager', () => {
     const exported = path.join(tmp, 'vocello-export');
     exportVocello(exported);
     assert.ok(dirSizeBytes(exported) > 1024 * 1024);
+  });
+
+  it('validates Drama layout and copies import/export without Hugging Face', async () => {
+    const { dramaRequiredFiles } = await import('../src/tts/drama.js');
+    const writeDramaTree = (dir) => {
+      fs.mkdirSync(dir, { recursive: true });
+      for (const name of dramaRequiredFiles()) {
+        fs.writeFileSync(path.join(dir, name), name.endsWith('.json') ? '{}\n' : Buffer.alloc(64, 3));
+      }
+    };
+
+    const src = path.join(tmp, 'drama-src');
+    writeDramaTree(src);
+    assert.equal(findDramaLayout(src), src);
+
+    const nested = path.join(tmp, 'drama-nested');
+    const nestedModel = path.join(nested, 'mlx-community', 'fish-audio-drama-3-4bit');
+    writeDramaTree(nestedModel);
+    assert.match(findDramaLayout(nested), /fish-audio-drama-3-4bit$/);
+
+    importDrama(src);
+    assert.ok(fs.existsSync(path.join(dramaModelDir(), 'config.json')));
+    assert.ok(fs.existsSync(path.join(dramaModelDir(), 'codec.safetensors')));
+
+    const out = path.join(tmp, 'drama-export');
+    const saved = exportDrama(out);
+    assert.equal(saved.path, out);
+    assert.ok(fs.existsSync(path.join(out, 'config.json')));
+
+    clearDrama();
+    assert.equal(fs.existsSync(dramaModelDir()), false);
   });
 });

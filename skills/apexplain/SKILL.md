@@ -10,7 +10,7 @@ Use when the user wants a short explainer video. Prefer this over a full studio.
 ## Commands
 
 ```bash
-npx --yes apexplain init videos/<name> --title "..." --lang en|zh-HK --size 16:9
+npx --yes apexplain init videos/<name> --title "..." --lang en|zh-HK|zh-CN --size 16:9
 # edit script.md + scenes.json
 npx --yes apexplain make videos/<name> --dry-run
 npx --yes apexplain make videos/<name>
@@ -22,15 +22,14 @@ In a checkout: `node bin/apexplain.js …`.
 
 ## Language
 
-- `video.json` → `"lang": "en"` (default) or `"zh-HK"`
-- **en:** Kokoro English voice (`voice`: e.g. `af_heart`)
-- **zh-HK:** Traditional Chinese on-screen; narration via external **Vocello** CLI (`voice`: `vocello`)
-  - MVP only: Voice Design + Cantonese brief (no cloud speakers, no custom-mode surface)
-  - Needs: Apple Silicon, Vocello CLI + `pro_design_speed` (~2.23 GB), TC font or `APEXPLAIN_FONT`
-  - English Kokoro weights: ~88 MB via `npm run setup:kokoro` or UI **Settings** (not stored in git)
-  - Weights are on-demand: install Kokoro, Vocello, both, or neither
-  - Settings **Narration voice**: Kokoro voice/speed (en); Vocello brief/seed/delivery/language (zh-HK) — fixed seed keeps one speaker across chunks
-  - Settings can Save to Disk / Load from a local copy — see `docs/settings.md`
+- `video.json` → `"lang": "en"` (default), `"zh-HK"`, or `"zh-CN"`
+- **en:** Kokoro by default (`voice`: e.g. `af_heart`); Settings can select **Drama**
+- **zh-HK:** Traditional Chinese on-screen; **Vocello** by default (`voice`: `vocello`); Settings can select **Drama**
+  - Vocello MVP: Voice Design + Cantonese brief (Apple Silicon + `pro_design_speed` ~2.23 GB)
+- **zh-CN:** Mandarin Simplified on-screen; **Drama** only (`voice`: `drama`)
+- **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
+  - Settings: engine pickers, Drama base URL, Download / Save / Load / Start·Stop server — see `docs/settings.md`
+  - Weights on-demand: install Kokoro, Vocello, Drama, or any combination
 
 ## Files
 

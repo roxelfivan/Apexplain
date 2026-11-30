@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0 — 2026-11-30
+
+### Added
+- **Drama 3 MLX 4-bit** local TTS ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit)): download / Save / Load / Clear; Make runs **mlx-audio in-process** on Apple Silicon
+- Project lang **`zh-CN`** (Mandarin Simplified) with starter template; Settings engine pickers (`en`: Kokoro|Drama, `zh-HK`: Vocello|Drama, `zh-CN`: Drama)
+- `npm run setup:drama`, optional `npm run drama:serve` (MLX HTTP helper), and Settings **Start / Stop local server**
+- Drama download **progress bar + pace/ETA**, plus **Continue** / **Cancel** that resume Hugging Face `.incomplete` shards
+
+### Changed
+- `tts.json` gains `engines` + `drama.baseUrl` / `drama.language` / **`drama.voice`** (MTR Cantonese local clone); doctor checks Drama weights + mlx-audio (HTTP server optional)
+- Replaced NVIDIA `fishaudio/drama-3-int4` + SGLang Omni with the Apple Silicon MLX checkpoint
+
 ## 0.0.8 — 2026-11-30
 
 ### Changed

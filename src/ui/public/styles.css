@@ -973,6 +973,26 @@ button:disabled {
   animation: pulse-bar 1.2s ease-in-out infinite;
 }
 
+.progress-bar.determinate span {
+  width: 0%;
+  animation: none;
+  transition: width 0.35s ease;
+}
+
+.download-meter {
+  margin-bottom: 0.45rem;
+}
+
+.download-pace {
+  margin: 0.35rem 0 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.download-pace.warn {
+  color: var(--danger, #b45309);
+}
+
 @keyframes pulse-bar {
   0%,
   100% {

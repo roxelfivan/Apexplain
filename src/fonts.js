@@ -72,7 +72,7 @@ function findOnDisk() {
  * @returns {{ family: string, path?: string }}
  */
 export function resolveTextFont(lang = 'en') {
-  if (lang !== 'zh-HK') {
+  if (lang !== 'zh-HK' && lang !== 'zh-CN') {
     return { family: 'sans-serif' };
   }
   if (cached) return cached;

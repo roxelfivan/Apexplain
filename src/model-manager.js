@@ -1,5 +1,5 @@
 /**
- * On-demand TTS weights: Hugging Face Kokoro + Vocello CLI.
+ * On-demand TTS weights: Hugging Face Kokoro + Vocello CLI + Drama 3 MLX.
  * Never bundled in git — copy/import local trees, or download once.
  */
 import fs from 'node:fs';
@@ -16,6 +16,23 @@ import {
   ttsDtype,
   TTS_MODEL,
 } from './models.js';
+import { loadTtsSettings } from './tts/config.js';
+import {
+  cancelDramaDownload,
+  downloadDramaModel,
+  dramaModelDir,
+  DRAMA_HF_PAGE,
+  DRAMA_MODEL,
+  DRAMA_SIZE_LABEL,
+  getDramaDownloadStats,
+  getDramaServePid,
+  hasDramaWeights,
+  probeDrama,
+  probeDramaServer,
+  probeMlxAudio,
+  startDramaServer,
+  stopDramaServer,
+} from './tts/drama.js';
 import {
   installVocelloDesignModel,
   probeVocello,
@@ -29,6 +46,7 @@ export const KOKORO_HF_PAGE = `https://huggingface.co/${TTS_MODEL}`;
 export const VOCELLO_RELEASES = 'https://github.com/PowerBeef/Vocello/releases';
 export const KOKORO_SIZE_LABEL = '~88 MB';
 export const VOCELLO_SIZE_LABEL = '~2.23 GB';
+export { DRAMA_HF_PAGE, DRAMA_SIZE_LABEL, DRAMA_MODEL };
 
 export function modelsMetaPath() {
   return path.join(cacheRoot(), 'models-meta.json');
@@ -37,14 +55,15 @@ export function modelsMetaPath() {
 export function readModelsMeta() {
   const file = modelsMetaPath();
   try {
-    if (!fs.existsSync(file)) return { kokoro: null, vocello: null };
+    if (!fs.existsSync(file)) return { kokoro: null, vocello: null, drama: null };
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {
       kokoro: raw.kokoro || null,
       vocello: raw.vocello || null,
+      drama: raw.drama || null,
     };
   } catch {
-    return { kokoro: null, vocello: null };
+    return { kokoro: null, vocello: null, drama: null };
   }
 }
 
@@ -312,12 +331,115 @@ export async function clearVocello({ log = () => {} } = {}) {
   return uninstallVocelloDesignModel({ log });
 }
 
-export function modelsSnapshot() {
+/**
+ * A Drama export is the MLX checkpoint folder (config + codec + model-0000N)
+ * or a parent that contains mlx-community/fish-audio-drama-3-4bit.
+ */
+export function findDramaLayout(dir) {
+  const abs = resolveUserPath(dir, { mustExist: true });
+  if (!fs.statSync(abs).isDirectory()) {
+    throw new ApexError('Drama import path must be a directory', {
+      code: 'bad_path',
+      rule: 'directory',
+      path: abs,
+    });
+  }
+  const candidates = [
+    abs,
+    path.join(abs, ...DRAMA_MODEL.split('/')),
+    path.join(abs, 'models', ...DRAMA_MODEL.split('/')),
+    path.join(abs, DRAMA_MODEL.split('/')[1]),
+  ];
+  for (const c of candidates) {
+    if (hasDramaWeights(c)) return c;
+  }
+  throw new ApexError(
+    `No Drama 3 MLX checkpoint at ${abs} (need config.json, codec.safetensors, model-00001..00006.safetensors)`,
+    {
+      code: 'drama_import',
+      rule: 'layout',
+      path: abs,
+      hint: 'Export from Settings after download, or copy the Hugging Face MLX model folder.',
+    },
+  );
+}
+
+export async function setupDrama({ log = () => {} } = {}) {
+  return downloadDramaModel({
+    log,
+    onProgress: (p) => {
+      if (typeof log.download === 'function') log.download(p);
+    },
+  });
+}
+
+export { cancelDramaDownload, getDramaDownloadStats };
+
+export function exportDrama(destPath) {
+  const src = dramaModelDir();
+  if (!hasDramaWeights(src)) {
+    throw new ApexError(`Drama weights missing at ${src}`, {
+      code: 'drama_export',
+      rule: 'layout',
+      hint: 'Download from Hugging Face first, or Load from disk…',
+      path: src,
+    });
+  }
+  const dest = resolveUserPath(destPath);
+  copyTree(src, dest);
+  return writeLastSave('drama', lastSaveRecord(dest));
+}
+
+export function importDrama(srcPath) {
+  const src = findDramaLayout(srcPath);
+  const dest = dramaModelDir();
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (path.resolve(src) !== path.resolve(dest)) {
+    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+    copyTree(src, dest);
+  }
+  if (!hasDramaWeights(dest)) {
+    throw new ApexError(`Import did not produce a usable Drama cache at ${dest}`, {
+      code: 'drama_import',
+      rule: 'layout',
+      path: dest,
+    });
+  }
+  writeLastSave('drama', lastSaveRecord(src));
+  return probeDrama();
+}
+
+export function clearDrama() {
+  const dir = dramaModelDir();
+  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  return probeDrama();
+}
+
+export { startDramaServer, stopDramaServer };
+
+export async function modelsSnapshot() {
   const kokoro = probeKokoro();
   const vocello = probeVocello();
+  const drama = probeDrama();
   const meta = readModelsMeta();
   const onnx = kokoroOnnxPath();
   const tokenizer = path.join(kokoroModelDir(), 'tokenizer.json');
+  const tts = loadTtsSettings();
+  const baseUrl = tts.drama?.baseUrl;
+  let server = { ok: false, detail: 'not checked', baseUrl };
+  try {
+    server = await probeDramaServer(baseUrl, { timeoutMs: 1500 });
+  } catch {
+    server = { ok: false, detail: 'health check failed', baseUrl };
+  }
+  const mlx = probeMlxAudio();
+  const port = (() => {
+    try {
+      return new URL(baseUrl || 'http://127.0.0.1:8000').port || '8000';
+    } catch {
+      return '8000';
+    }
+  })();
   return {
     ok: true,
     cacheRoot: cacheRoot(),
@@ -348,6 +470,39 @@ export function modelsSnapshot() {
       lastSave: meta.vocello,
       releasesPage: VOCELLO_RELEASES,
       sizeLabel: VOCELLO_SIZE_LABEL,
+    },
+    drama: {
+      ok: drama.ok,
+      detail: drama.detail,
+      fix: drama.fix,
+      model: DRAMA_MODEL,
+      dir: dramaModelDir(),
+      bytes: dirSizeBytes(dramaModelDir()),
+      lastSave: meta.drama,
+      hfPage: DRAMA_HF_PAGE,
+      sizeLabel: DRAMA_SIZE_LABEL,
+      baseUrl,
+      server: {
+        ok: !!server.ok,
+        detail: server.detail,
+        baseUrl: server.baseUrl || baseUrl,
+      },
+      mlxAudio: {
+        ok: !!mlx.ok,
+        detail: mlx.detail,
+        fix: mlx.fix,
+        bin: mlx.bin || null,
+      },
+      /** @deprecated alias for UI that still reads sglOmni */
+      sglOmni: {
+        ok: !!mlx.ok,
+        detail: mlx.detail,
+        fix: mlx.fix,
+        bin: mlx.bin || null,
+      },
+      servePid: getDramaServePid(),
+      serveHint: `python ${path.join('scripts', 'drama_mlx_tts.py')} --mode serve --model-path ${dramaModelDir()} --port ${port}`,
+      download: getDramaDownloadStats(),
     },
   };
 }

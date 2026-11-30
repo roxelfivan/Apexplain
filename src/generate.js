@@ -3,14 +3,16 @@
  * Outline is chosen from title intent (not a fixed Wikipedia TOC).
  * Copy comes from the Settings LLM (local Gemma or MiniMax). Stubs only when
  * APEXPLAIN_LLM=mock. Layout pick follows explainroo `docs pictures`.
- * zh-HK: Traditional Chinese (HK) on-screen and in the prompt.
+ * zh-HK: Traditional Chinese (HK) + Cantonese polish.
+ * zh-CN: Mandarin Simplified (no HK/Cantonese transforms).
  */
 import { completeChat, llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
 import { parseLlmExplainer } from './llm/parse.js';
 import { ApexError } from './errors.js';
+import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
-import { toTradHk, zhHkCopy } from './zh.js';
+import { toTradHk, zhCopy } from './zh.js';
 
 const WIKI_UA = 'Apexplain/0.0.1 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
@@ -195,7 +197,7 @@ export function contentQuota(targetSeconds, lang = 'en', { middleCount = null } 
       perMiddle: 2,
       words: null,
       chars: null,
-      unit: lang === 'zh-HK' ? 'chars' : 'words',
+      unit: isCjkLang(lang) ? 'chars' : 'words',
       amount: null,
     };
   }
@@ -223,8 +225,8 @@ export function contentQuota(targetSeconds, lang = 'en', { middleCount = null } 
     perMiddle,
     words,
     chars,
-    unit: lang === 'zh-HK' ? 'chars' : 'words',
-    amount: lang === 'zh-HK' ? chars : words,
+    unit: isCjkLang(lang) ? 'chars' : 'words',
+    amount: isCjkLang(lang) ? chars : words,
   };
 }
 
@@ -258,7 +260,7 @@ export function lengthGuidance(targetSeconds, lang = 'en', { middleCount = null 
       'Each middle scene needs at least 2–3 full spoken sentences with substance — not one-liners.'
     );
   }
-  if (lang === 'zh-HK') {
+  if (isCjkLang(lang)) {
     return (
       `HARD length requirement：finished video ≈${q.target}s（接受 ${q.lo}–${q.hi}s）。` +
       `必須寫齊 outline 全部 ## scenes。Open ≥${q.openSentences} 句，每個 middle ≥${q.perMiddle} 句，close ≥${q.closeSentences} 句。` +
@@ -276,7 +278,7 @@ export function lengthGuidance(targetSeconds, lang = 'en', { middleCount = null 
 
 /** Fill-in skeleton so the model expands every beat instead of skipping. */
 export function scriptSkeleton(outline, quota, lang = 'en') {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const lines = ['# {{title}}', ''];
   for (const beat of outline || []) {
     const n = minSentencesForBeat(beat.role, quota);
@@ -308,13 +310,13 @@ export function scaleMiddles(middles, count, { intent, name, lang } = {}) {
   let i = 0;
   while (out.length < want) {
     const tmpl = extras[i % Math.max(1, extras.length)] || {
-      heading: lang === 'zh-HK' ? `重點 ${out.length}` : `Key point ${out.length}`,
+      heading: isCjkLang(lang) ? `重點 ${out.length}` : `Key point ${out.length}`,
       hints: ['key', 'detail'],
     };
     let heading = tmpl.heading;
     let n = 2;
     while (used.has(String(heading).toLowerCase())) {
-      heading = lang === 'zh-HK' ? `${tmpl.heading}（${n}）` : `${tmpl.heading} (${n})`;
+      heading = isCjkLang(lang) ? `${tmpl.heading}（${n}）` : `${tmpl.heading} (${n})`;
       n += 1;
     }
     used.add(String(heading).toLowerCase());
@@ -325,7 +327,7 @@ export function scaleMiddles(middles, count, { intent, name, lang } = {}) {
 }
 
 function extraMiddleTemplates(intent, name, lang) {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const n = String(name || (zh ? '呢個主題' : 'this topic')).trim();
   if (zh) {
     return [
@@ -390,7 +392,7 @@ export function buildExplainerMessages({
   storyboard = '',
   targetSeconds = null,
 }) {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
   const boardText = boardActive ? normalizeStoryboard(storyboard) : '';
   const middleCount = (outline || []).filter((b) => b.role === 'middle').length;
@@ -422,7 +424,7 @@ export function buildExplainerMessages({
     title: topic,
     subject,
     intent,
-    lang: zh ? 'zh-HK' : 'en',
+    lang: isCjkLang(lang) ? lang : 'en',
     targetSeconds: target,
     length,
     contentQuota: {
@@ -599,18 +601,19 @@ export function applyOutlineLayouts(scenes, outline) {
 async function lookupTopic(subject, lang) {
   // Unused by Autogenerate (LLM backend). Kept for stub/fact helpers and tests.
   if (process.env.APEXPLAIN_OFFLINE === '1') return null;
-  if (lang === 'zh-HK') {
+  if (isCjkLang(lang)) {
+    const tradHk = lang === 'zh-HK';
     const zhTitle = await resolveZhTitle(subject);
     if (zhTitle) {
-      const hit = await wikiBundle('zh', zhTitle, subject);
+      const hit = await wikiBundle('zh', zhTitle, subject, { tradHk });
       if (hit?.sentences?.length) return hit;
     }
-    for (const q of uniqueQueries(subject, 'zh-HK')) {
-      const hit = await wikiBundle('zh', q, subject);
+    for (const q of uniqueQueries(subject, lang)) {
+      const hit = await wikiBundle('zh', q, subject, { tradHk });
       if (hit?.sentences?.length && !/^[A-Za-z0-9]/.test(hit.extract || '')) return hit;
     }
     for (const q of uniqueQueries(subject, 'en')) {
-      const hit = await wikiBundle('en', q, subject);
+      const hit = await wikiBundle('en', q, subject, { tradHk: false });
       if (hit?.sentences?.length) return hit;
     }
     return null;
@@ -687,7 +690,7 @@ function uniqueQueries(subject, lang) {
     if (v && !out.includes(v)) out.push(v);
   };
   push(subject);
-  if (lang !== 'zh-HK') {
+  if (!isCjkLang(lang)) {
     const bare = subject.replace(/^(an?|the)\s+/i, '');
     push(bare);
     push(bare.replace(/\s+/g, '_'));
@@ -699,13 +702,13 @@ function uniqueQueries(subject, lang) {
   return out;
 }
 
-async function wikiBundle(wiki, title, subjectForFilter = title) {
-  const candidates = await wikiSearchCandidates(wiki, title, 5);
+async function wikiBundle(wiki, title, subjectForFilter = title, { tradHk = true } = {}) {
+  const candidates = await wikiSearchCandidates(wiki, title, 5, { tradHk });
   const tryTitles = candidates.length ? candidates : [title];
   let summary = null;
   let pageTitle = title;
   for (const cand of tryTitles) {
-    const hit = await wikiSummary(wiki, cand);
+    const hit = await wikiSummary(wiki, cand, { tradHk });
     if (!hit?.sentences?.length) continue;
     if (!pageRelevant(hit.pageTitle || cand, subjectForFilter)) continue;
     summary = hit;
@@ -713,8 +716,8 @@ async function wikiBundle(wiki, title, subjectForFilter = title) {
     break;
   }
   if (!summary) return null;
-  const sections = await wikiSections(wiki, pageTitle);
-  const sectionFacts = await wikiSectionFacts(wiki, pageTitle, sections.slice(0, 6));
+  const sections = await wikiSections(wiki, pageTitle, { tradHk });
+  const sectionFacts = await wikiSectionFacts(wiki, pageTitle, sections.slice(0, 6), { tradHk });
   // Prefer lead + section sentences so middle beats have real topic copy.
   const merged = dedupe([
     ...(summary.sentences || []),
@@ -732,7 +735,7 @@ async function wikiBundle(wiki, title, subjectForFilter = title) {
 /**
  * Plain-text extracts for top sections (for beat-matched narration).
  */
-async function wikiSectionFacts(wiki, title, headings) {
+async function wikiSectionFacts(wiki, title, headings, { tradHk = true } = {}) {
   if (!headings?.length) return [];
   const params = {
     action: 'query',
@@ -743,14 +746,15 @@ async function wikiSectionFacts(wiki, title, headings) {
     titles: title,
     format: 'json',
   };
-  if (wiki === 'zh') params.variant = 'zh-hk';
+  if (wiki === 'zh' && tradHk) params.variant = 'zh-hk';
+  const acceptLang = wiki === 'zh' ? (tradHk ? 'zh-HK' : 'zh-CN') : undefined;
   const url = `https://${wiki}.wikipedia.org/w/api.php?` + new URLSearchParams(params);
   try {
     const res = await fetch(url, {
       headers: {
         'user-agent': WIKI_UA,
         accept: 'application/json',
-        ...(wiki === 'zh' ? { 'accept-language': 'zh-HK' } : {}),
+        ...(acceptLang ? { 'accept-language': acceptLang } : {}),
       },
       signal: AbortSignal.timeout(12000),
     });
@@ -759,7 +763,7 @@ async function wikiSectionFacts(wiki, title, headings) {
     const page = Object.values(data?.query?.pages || {})[0];
     let extract = String(page?.extract || '');
     if (!extract) return [];
-    if (wiki === 'zh') extract = toTradHk(extract);
+    if (wiki === 'zh' && tradHk) extract = toTradHk(extract);
     const lang = wiki === 'zh' ? 'zh' : 'en';
     const blocks = splitWikiSections(extract);
     const want = new Set(headings.map((h) => normalizeHeading(h)));
@@ -772,7 +776,7 @@ async function wikiSectionFacts(wiki, title, headings) {
       const sentences = splitSentences(block.text, lang).slice(0, 4);
       if (!sentences.length) continue;
       out.push({
-        heading: wiki === 'zh' ? toTradHk(block.heading) : block.heading,
+        heading: wiki === 'zh' && tradHk ? toTradHk(block.heading) : block.heading,
         sentences,
       });
     }
@@ -812,9 +816,9 @@ function splitWikiSections(extract) {
   return blocks;
 }
 
-async function wikiSummary(wiki, title) {
-  // zh: MediaWiki extracts with variant=zh-hk → Traditional HK (REST is often Simplified).
-  if (wiki === 'zh') {
+async function wikiSummary(wiki, title, { tradHk = true } = {}) {
+  // zh-HK: MediaWiki extracts with variant=zh-hk → Traditional HK (REST is often Simplified).
+  if (wiki === 'zh' && tradHk) {
     const hk = await wikiExtractZhHk(title);
     if (hk) return hk;
   }
@@ -823,7 +827,9 @@ async function wikiSummary(wiki, title) {
     headers: {
       'user-agent': WIKI_UA,
       accept: 'application/json',
-      ...(wiki === 'zh' ? { 'accept-language': 'zh-HK,zh-Hant;q=0.9' } : {}),
+      ...(wiki === 'zh'
+        ? { 'accept-language': tradHk ? 'zh-HK,zh-Hant;q=0.9' : 'zh-CN,zh-Hans;q=0.9' }
+        : {}),
     },
     signal: AbortSignal.timeout(8000),
   });
@@ -833,7 +839,7 @@ async function wikiSummary(wiki, title) {
   let extract = String(data.extract || '').replace(/\s+/g, ' ').trim();
   let pageTitle = String(data.title || title);
   let description = String(data.description || '').trim();
-  if (wiki === 'zh') {
+  if (wiki === 'zh' && tradHk) {
     extract = toTradHk(extract);
     pageTitle = toTradHk(pageTitle);
     description = toTradHk(description);
@@ -896,7 +902,7 @@ async function wikiSearch(wiki, query) {
   return hits[0] || null;
 }
 
-async function wikiSearchCandidates(wiki, query, limit = 5) {
+async function wikiSearchCandidates(wiki, query, limit = 5, _opts = {}) {
   const url =
     `https://${wiki}.wikipedia.org/w/api.php?` +
     new URLSearchParams({
@@ -915,21 +921,21 @@ async function wikiSearchCandidates(wiki, query, limit = 5) {
   return (data?.[1] || []).map((h) => String(h)).filter(Boolean);
 }
 
-async function wikiSections(wiki, title) {
+async function wikiSections(wiki, title, { tradHk = true } = {}) {
   const params = {
     action: 'parse',
     page: title,
     prop: 'sections',
     format: 'json',
   };
-  if (wiki === 'zh') params.variant = 'zh-hk';
+  if (wiki === 'zh' && tradHk) params.variant = 'zh-hk';
   const url = `https://${wiki}.wikipedia.org/w/api.php?` + new URLSearchParams(params);
   try {
     const res = await fetch(url, {
       headers: {
         'user-agent': WIKI_UA,
         accept: 'application/json',
-        ...(wiki === 'zh' ? { 'accept-language': 'zh-HK' } : {}),
+        ...(wiki === 'zh' ? { 'accept-language': tradHk ? 'zh-HK' : 'zh-CN' } : {}),
       },
       signal: AbortSignal.timeout(8000),
     });
@@ -940,7 +946,7 @@ async function wikiSections(wiki, title) {
       .filter((s) => Number(s.toclevel) === 1 || Number(s.toclevel) === 2)
       .map((s) => {
         const line = String(s.line || '').replace(/<[^>]+>/g, '').trim();
-        return wiki === 'zh' ? toTradHk(line) : line;
+        return wiki === 'zh' && tradHk ? toTradHk(line) : line;
       })
       .filter((line) => line && !SKIP_SECTIONS.test(line))
       .slice(0, 12);
@@ -1035,7 +1041,7 @@ function ensureStop(s, lang) {
   const t = String(s || '').trim();
   if (!t) return t;
   if (/[。！？.!?]$/u.test(t)) return t;
-  return lang === 'zh-HK' || /[\u3400-\u9FFF]/.test(t) ? `${t}。` : `${t}.`;
+  return isCjkLang(lang) || /[\u3400-\u9FFF]/.test(t) ? `${t}。` : `${t}.`;
 }
 
 function slugSceneId(label, used) {
@@ -1109,7 +1115,7 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
     {
       id: 'close',
       role: 'close',
-      heading: lang === 'zh-HK' ? '總結' : 'Takeaway',
+      heading: isCjkLang(lang) ? '總結' : 'Takeaway',
       relation: 'hook',
       layoutHints: ['title', 'quote'],
       layout: 'title',
@@ -1119,7 +1125,7 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
 
 /** Natural noun phrase for scene headings ("a cat", "leap years", "vaccines"). */
 function headingPhrase(subject, pageTitle, lang) {
-  if (lang === 'zh-HK') return pageTitle || subject;
+  if (isCjkLang(lang)) return pageTitle || subject;
   const s = String(subject || pageTitle || 'this topic').trim();
   if (!s) return 'this topic';
   const lower = s.toLowerCase();
@@ -1147,7 +1153,7 @@ function verbAgree(name, singular, plural) {
 
 /** Topic-shaped middle scenes for a ~1 min explainer. */
 export function topicMiddles(intent, name, lang) {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const n = String(name || (zh ? '呢個主題' : 'this topic')).trim();
   switch (intent) {
     case 'definition':
@@ -1346,21 +1352,21 @@ export function sceneRelation(intent, headingLower) {
 function durationPhrase(targetSeconds, lang) {
   const t = Number(targetSeconds);
   if (!Number.isFinite(t) || t < 15) {
-    return lang === 'zh-HK' ? '大概一分鐘' : 'about a minute';
+    return isCjkLang(lang) ? '大概一分鐘' : 'about a minute';
   }
-  if (t < 45) return lang === 'zh-HK' ? `大概 ${Math.round(t)} 秒` : `about ${Math.round(t)} seconds`;
+  if (t < 45) return isCjkLang(lang) ? `大概 ${Math.round(t)} 秒` : `about ${Math.round(t)} seconds`;
   const mins = Math.round(t / 60);
-  if (mins <= 1) return lang === 'zh-HK' ? '大概一分鐘' : 'about a minute';
-  return lang === 'zh-HK' ? `大概 ${mins} 分鐘` : `about ${mins} minutes`;
+  if (mins <= 1) return isCjkLang(lang) ? '大概一分鐘' : 'about a minute';
+  return isCjkLang(lang) ? `大概 ${mins} 分鐘` : `about ${mins} minutes`;
 }
 
 function buildFromOutline({ topic, subject, intent, facts, outline, lang, targetSeconds = null }) {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const perMiddle = sentencesPerMiddle(targetSeconds);
   const dur = durationPhrase(targetSeconds, lang);
   const rawName =
     facts?.pageTitle && pageRelevant(facts.pageTitle, subject) ? facts.pageTitle : subject;
-  const name = zh ? zhHkCopy(rawName) : rawName;
+  const name = zh ? zhCopy(rawName, lang) : rawName;
   // Short spoken subject ("cat", "leap years") — not the full question title.
   const core = zh ? name : String(subject || name).trim();
   const spoken = !zh && /^[A-Z][a-z]+$/.test(core) ? core.toLowerCase() : core;
@@ -1370,11 +1376,11 @@ function buildFromOutline({ topic, subject, intent, facts, outline, lang, target
       : spoken;
 
   const sectionFacts = (facts?.sectionFacts || []).map((sf) => ({
-    heading: zh ? zhHkCopy(sf.heading) : sf.heading,
-    sentences: dedupe((sf.sentences || []).map((s) => (zh ? zhHkCopy(s) : s))),
+    heading: zh ? zhCopy(sf.heading, lang) : sf.heading,
+    sentences: dedupe((sf.sentences || []).map((s) => (zh ? zhCopy(s, lang) : s))),
   }));
   const leadSentences = dedupe(
-    (facts?.sentences || []).map((s) => (zh ? zhHkCopy(s) : s)),
+    (facts?.sentences || []).map((s) => (zh ? zhCopy(s, lang) : s)),
   );
   const allFacts = dedupe([
     ...leadSentences,
@@ -1385,11 +1391,11 @@ function buildFromOutline({ topic, subject, intent, facts, outline, lang, target
     facts?.description ||
     leadSentences[0] ||
     (zh ? `${name}嘅簡介` : `what ${spokenHook} is and why it matters`);
-  const desc = zh ? zhHkCopy(rawDesc) : rawDesc;
+  const desc = zh ? zhCopy(rawDesc, lang) : rawDesc;
 
   if (zh) {
     for (const beat of outline) {
-      beat.heading = zhHkCopy(beat.heading);
+      beat.heading = zhCopy(beat.heading, lang);
     }
   }
 
@@ -1438,7 +1444,7 @@ function buildFromOutline({ topic, subject, intent, facts, outline, lang, target
     return bits.slice(0, need);
   };
 
-  const topicTitle = zh ? zhHkCopy(topic) : topic;
+  const topicTitle = zh ? zhCopy(topic, lang) : topic;
   const scriptParts = [`# ${topicTitle}`, ''];
   const scenes = {};
 
@@ -1528,7 +1534,7 @@ function scoreFactForBeat(sentence, hints) {
 
 /** Offline / thin-wiki fallback that still talks about the subject. */
 function stubLinesForBeat({ beat, name, spoken, intent, lang, count = 2 }) {
-  const zh = lang === 'zh-HK';
+  const zh = isCjkLang(lang);
   const n = zh ? name : spoken;
   const h = String(beat.heading || '').trim();
   const need = Math.max(2, Number(count) || 2);

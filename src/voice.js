@@ -9,7 +9,8 @@ import { ApexError } from './errors.js';
 import { joinSpoken, speechChunks } from './script.js';
 import { estimateLength, estimateLine } from './timeline.js';
 import { loadSpeechEngine } from './tts/index.js';
-import { loadTtsSettings, ttsCacheFingerprint } from './tts/config.js';
+import { loadTtsSettings, resolveTtsEngine, ttsCacheFingerprint } from './tts/config.js';
+import { DRAMA_MODEL } from './tts/drama.js';
 import { concatAudio, trimSilence, writeWav, readWav } from './wav.js';
 import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
 
@@ -38,12 +39,17 @@ export function sceneVoiceChunks(scene, video) {
 export function speechHash(scene, chunks, video, engineMeta = {}) {
   const ttsFp = engineMeta.ttsFingerprint || ttsCacheFingerprint(loadTtsSettings());
   const lang = video.lang || 'en';
+  const engine =
+    engineMeta.engine ||
+    (lang === 'zh-CN' ? 'drama' : lang === 'zh-HK' ? 'vocello' : 'kokoro');
   const effectiveVoice =
-    lang === 'zh-HK'
-      ? video.voice || 'vocello'
-      : video.voice || ttsFp.kokoroVoice || 'af_heart';
+    engine === 'drama'
+      ? video.voice || 'drama'
+      : lang === 'zh-HK'
+        ? video.voice || 'vocello'
+        : video.voice || ttsFp.kokoroVoice || 'af_heart';
   const effectiveSpeed =
-    lang === 'zh-HK'
+    engine === 'drama' || lang === 'zh-HK' || lang === 'zh-CN'
       ? (video.speed || 1) * (video.pace || 1)
       : (video.speed || ttsFp.kokoroSpeed || 1) * (video.pace || 1);
   return crypto
@@ -52,9 +58,10 @@ export function speechHash(scene, chunks, video, engineMeta = {}) {
       JSON.stringify({
         PIPELINE,
         lang,
-        engine: engineMeta.engine || (lang === 'zh-HK' ? 'vocello' : 'kokoro'),
+        engine,
         model: engineMeta.model || null,
         dtype: process.env.APEXPLAIN_TTS === 'mock' ? 'mock' : engineMeta.dtype || null,
+        baseUrl: engineMeta.baseUrl || ttsFp.dramaBaseUrl || null,
         voice: effectiveVoice,
         speed: effectiveSpeed,
         tts: ttsFp,
@@ -95,12 +102,17 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
   const sr = TTS_SAMPLE_RATE;
   const ttsCfg = tts?.ttsSettings || loadTtsSettings();
   const lang = video.lang || 'en';
+  const engine = tts?.engine || resolveTtsEngine(lang, ttsCfg);
   const speed =
-    lang === 'zh-HK'
-      ? (video.speed || 1) * (video.pace || 1)
-      : (video.speed || ttsCfg.kokoro.speed || 1) * (video.pace || 1);
+    engine === 'kokoro'
+      ? (video.speed || ttsCfg.kokoro.speed || 1) * (video.pace || 1)
+      : (video.speed || 1) * (video.pace || 1);
   const voice =
-    lang === 'zh-HK' ? video.voice || 'vocello' : video.voice || ttsCfg.kokoro.voice || 'af_heart';
+    engine === 'drama'
+      ? video.voice || 'drama'
+      : engine === 'vocello'
+        ? video.voice || 'vocello'
+        : video.voice || ttsCfg.kokoro.voice || 'af_heart';
   const pieces = [];
   let cursor = 0;
   const chunkInfo = [];
@@ -118,7 +130,7 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
   const audioByCi = new Map();
   if (speakIdx.length && tts) {
     const texts = speakIdx.map((i) => chunks[i].text);
-    if (lang === 'zh-HK' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
+    if (engine === 'vocello' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
       log(`voice ${scene.id}: generating ${speakIdx.length} chunks (shared Vocello seed)…`);
       await new Promise((r) => setImmediate(r));
       const audios = await tts.generateMany(texts, { voice, speed });
@@ -214,15 +226,19 @@ export async function synthesize(project, { force = false, log = () => {} } = {}
   if (estimate) log(`voice: ${estimateLine(estimate)}`);
 
   const ttsCfg = loadTtsSettings();
+  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
   const engineMeta = {
-    engine: video.lang === 'zh-HK' ? 'vocello' : 'kokoro',
-    model: video.lang === 'zh-HK' ? 'vocello' : TTS_MODEL,
+    engine,
+    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
     dtype:
       process.env.APEXPLAIN_TTS === 'mock'
         ? 'mock'
-        : video.lang === 'zh-HK'
-          ? 'mlx'
-          : ttsDtype(),
+        : engine === 'drama'
+          ? 'int4'
+          : engine === 'vocello'
+            ? 'mlx'
+            : ttsDtype(),
+    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
     ttsFingerprint: ttsCacheFingerprint(ttsCfg),
   };
 

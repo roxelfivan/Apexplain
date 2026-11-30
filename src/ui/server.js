@@ -15,15 +15,23 @@ import { loadGemma, probeGemma } from '../llm/gemma.js';
 import { publicTtsSettings, saveTtsSettings } from '../tts/config.js';
 import { make } from '../make.js';
 import {
+  cancelDramaDownload,
+  clearDrama,
   clearKokoro,
   clearVocello,
+  exportDrama,
   exportKokoro,
   exportVocello,
+  getDramaDownloadStats,
+  importDrama,
   importKokoro,
   importVocello,
   modelsSnapshot,
+  setupDrama,
   setupKokoro,
   setupVocello,
+  startDramaServer,
+  stopDramaServer,
 } from '../model-manager.js';
 import { packageVersion, projectPaths, ROOT } from '../paths.js';
 import { loadProject } from '../project.js';
@@ -141,6 +149,9 @@ function startSse(res) {
   log.update = (msg) => {
     send('progress', { line: String(msg) });
   };
+  log.download = (payload) => {
+    send('download', payload && typeof payload === 'object' ? payload : { label: String(payload) });
+  };
   return { send, log };
 }
 
@@ -150,7 +161,7 @@ async function streamApiJob(res, fn) {
   try {
     const result = await fn(log);
     send('status', { state: 'done' });
-    send('done', { ok: true, result: result || null, models: modelsSnapshot() });
+    send('done', { ok: true, result: result || null, models: await modelsSnapshot() });
   } catch (err) {
     send('status', { state: 'error' });
     send('error', {
@@ -173,12 +184,13 @@ async function handleApi(req, res, url) {
         videosRoot: videosRoot(),
         doctor: doctor({ lang: 'en' }),
         doctorZh: doctor({ lang: 'zh-HK' }),
+        doctorZhCn: doctor({ lang: 'zh-CN' }),
         llm: { ...publicLlmSettings(), ready: llmReady(), gemma: probeGemma() },
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/models') {
-      return sendJson(res, 200, modelsSnapshot());
+      return sendJson(res, 200, await modelsSnapshot());
     }
 
     if (req.method === 'POST' && url.pathname === '/api/models/kokoro/setup') {
@@ -187,14 +199,32 @@ async function handleApi(req, res, url) {
     if (req.method === 'POST' && url.pathname === '/api/models/vocello/setup') {
       return streamApiJob(res, (log) => setupVocello({ log }));
     }
+    if (req.method === 'POST' && url.pathname === '/api/models/drama/setup') {
+      return streamApiJob(res, (log) => setupDrama({ log }));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/models/drama/download') {
+      return sendJson(res, 200, { ok: true, download: getDramaDownloadStats() });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/models/drama/download/cancel') {
+      return streamApiJob(res, (log) => cancelDramaDownload({ log }));
+    }
     if (req.method === 'POST' && url.pathname === '/api/models/kokoro/clear') {
-      return sendJson(res, 200, { ok: true, probe: clearKokoro(), models: modelsSnapshot() });
+      return sendJson(res, 200, { ok: true, probe: clearKokoro(), models: await modelsSnapshot() });
     }
     if (req.method === 'POST' && url.pathname === '/api/models/vocello/clear') {
       return streamApiJob(res, (log) => clearVocello({ log }));
     }
+    if (req.method === 'POST' && url.pathname === '/api/models/drama/clear') {
+      return sendJson(res, 200, { ok: true, probe: clearDrama(), models: await modelsSnapshot() });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/models/drama/serve/start') {
+      return streamApiJob(res, (log) => startDramaServer({ log, waitHealth: true }));
+    }
+    if (req.method === 'POST' && url.pathname === '/api/models/drama/serve/stop') {
+      return streamApiJob(res, (log) => stopDramaServer({ log }));
+    }
 
-    const modelIo = url.pathname.match(/^\/api\/models\/(kokoro|vocello)\/(export|import)$/);
+    const modelIo = url.pathname.match(/^\/api\/models\/(kokoro|vocello|drama)\/(export|import)$/);
     if (modelIo && req.method === 'POST') {
       const [, engine, action] = modelIo;
       const body = await readBody(req);
@@ -204,12 +234,14 @@ async function handleApi(req, res, url) {
       if (engine === 'kokoro' && action === 'export') lastSave = exportKokoro(dest);
       else if (engine === 'kokoro' && action === 'import') probe = importKokoro(dest);
       else if (engine === 'vocello' && action === 'export') lastSave = exportVocello(dest);
-      else probe = importVocello(dest);
+      else if (engine === 'vocello' && action === 'import') probe = importVocello(dest);
+      else if (engine === 'drama' && action === 'export') lastSave = exportDrama(dest);
+      else probe = importDrama(dest);
       return sendJson(res, 200, {
         ok: true,
         lastSave: lastSave || null,
         probe: probe || null,
-        models: modelsSnapshot(),
+        models: await modelsSnapshot(),
       });
     }
 
@@ -337,7 +369,8 @@ async function handleApi(req, res, url) {
       const lang = body.lang || video.lang || 'en';
       video.title = title;
       video.lang = lang;
-      if (lang === 'zh-HK') video.voice = video.voice || 'vocello';
+      if (lang === 'zh-CN') video.voice = video.voice || 'drama';
+      else if (lang === 'zh-HK') video.voice = video.voice || 'vocello';
       // Prefer body (UI Target length box); fall back to video.json; default 60.
       const rawTarget =
         body.targetSeconds !== undefined && body.targetSeconds !== null && body.targetSeconds !== ''

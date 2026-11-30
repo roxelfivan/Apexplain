@@ -24,10 +24,11 @@ export function writeWav(file, samples, sampleRate) {
   fs.writeFileSync(file, Buffer.concat([head, data]));
 }
 
-export function readWav(file) {
-  const buf = fs.readFileSync(file);
+/** Parse a mono/stereo PCM or float WAV from a Buffer. */
+export function readWavBuffer(buf, label = 'audio') {
+  if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
   if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
-    throw new Error(`${file} is not a WAV file`);
+    throw new Error(`${label} is not a WAV file`);
   }
   let off = 12;
   let fmt = null;
@@ -43,7 +44,7 @@ export function readWav(file) {
         bits: buf.readUInt16LE(body + 14),
       };
     } else if (id === 'data') {
-      if (!fmt) throw new Error(`${file}: data before fmt`);
+      if (!fmt) throw new Error(`${label}: data before fmt`);
       const bytes = fmt.bits / 8;
       const frames = Math.floor(size / (bytes * fmt.channels));
       const out = new Float32Array(frames);
@@ -53,7 +54,7 @@ export function readWav(file) {
           const p = body + (i * fmt.channels + c) * bytes;
           if (fmt.bits === 16) sum += buf.readInt16LE(p) / 32768;
           else if (fmt.format === 3 && fmt.bits === 32) sum += buf.readFloatLE(p);
-          else throw new Error(`${file}: unsupported WAV format`);
+          else throw new Error(`${label}: unsupported WAV format`);
         }
         out[i] = sum / fmt.channels;
       }
@@ -61,7 +62,11 @@ export function readWav(file) {
     }
     off = body + size + (size % 2);
   }
-  throw new Error(`${file}: no audio data`);
+  throw new Error(`${label}: no audio data`);
+}
+
+export function readWav(file) {
+  return readWavBuffer(fs.readFileSync(file), file);
 }
 
 export function trimSilence(samples, sampleRate, { threshold = 0.004, keep = 0.04 } = {}) {

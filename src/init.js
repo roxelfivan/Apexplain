@@ -50,7 +50,7 @@ export function initProject(dir, opts = {}) {
     });
   }
   if (!LANGS.has(lang)) {
-    throw new ApexError(`lang must be en or zh-HK, not "${lang}"`, {
+    throw new ApexError(`lang must be en, zh-HK, or zh-CN, not "${lang}"`, {
       code: 'bad_flag',
       path: '--lang',
       rule: 'enum',

@@ -19,39 +19,42 @@ Same provider choice as [apeditor](https://github.com/roxelfivan/apeditor):
 
 Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes both LLM and TTS prefs.
 
-| Field | Engine | Purpose |
-|-------|--------|---------|
-| **Kokoro voice** + **speed** | English | Fixed speaker id across chunks (`af_heart`, …). Project `video.json` `voice` still overrides when set. |
-| **Voice Design brief** | zh-HK Vocello | Describe one speaker; lock gender and require 粵語 (not Mandarin). |
-| **seed** | zh-HK Vocello | Fixed integer reused on every chunk / batch so Voice Design does not re-roll gender. |
-| **language** | zh-HK Vocello | Usually `chinese` (Vocello has no separate Cantonese code — Cantonese comes from the brief). |
-| **delivery** | zh-HK Vocello | Optional delivery instruction (e.g. “Speak 粵語 only”). |
+| Field | Purpose |
+|-------|---------|
+| **English / zh-HK engine** | `kokoro` or `drama` (en); `vocello` or `drama` (zh-HK). **zh-CN** always uses Drama. |
+| **Kokoro voice** + **speed** | Fixed speaker id across chunks when engine is Kokoro. |
+| **Vocello brief / seed / language / delivery** | Voice Design when engine is Vocello (Cantonese brief + fixed seed). |
+| **Drama voice clone** | `none` (default voice) or **MTR Cantonese** (local clone from Fish sample `cd860b06748049c190fd0a6d2d92aeb6`). Cached under `~/.cache/apexplain/voices/mtr-cantonese/`. |
+| **Drama base URL** | Optional MLX HTTP server (default `http://127.0.0.1:8000`). Make prefers in-process MLX; if this URL is healthy, Make uses it and passes `ref_audio` / `ref_text` for cloning. |
+| **Drama language hint** | `auto` (from project lang) or `en` / `zh-CN` / `zh-HK`. |
 
-Changing seed/brief invalidates voice cache on the next Make.
+Changing engine, seed/brief, Drama voice, or Drama URL invalidates voice cache on the next Make.
 
 ## TTS engines (on demand)
 
-English and zh-HK are independent: install either, both, or neither. `make` stays local after setup.
+Install any combination. `make` stays local after setup.
 
 | Engine | Source | Size | Runtime cache | CLI |
 |--------|--------|------|---------------|-----|
 | **Kokoro-82M** (English) | [Hugging Face](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (`q8`) | ~88 MB | `~/.cache/apexplain/models/…` | `npm run setup:kokoro` |
 | **Vocello** `pro_design_speed` (zh-HK) | [Vocello releases](https://github.com/PowerBeef/Vocello/releases) CLI | ~2.23 GB | `~/Library/Application Support/QwenVoice/models/` | `npm run setup:vocello` |
+| **Drama 3 MLX 4-bit** (en / zh-CN / zh-HK) | [mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) | ~22 GB | `~/.cache/apexplain/models/mlx-community/fish-audio-drama-3-4bit/` | `npm run setup:drama` + `mlx-audio` |
 
-`npm install` does **not** download those weights. (kokoro-js ships small voice `.bin` files in `node_modules`; that is not the ONNX model.)
+Drama targets **Apple Silicon** with [`mlx-audio`](https://github.com/Blaizzy/mlx-audio) (`pip install -U "mlx-audio>=0.6.2"`, Python 3.12 recommended). Expect ~**30 GB** peak unified memory. Make loads MLX in-process by default; **Start local server** / `npm run drama:serve` is optional HTTP (`scripts/drama_mlx_tts.py`).
+
+`npm install` does **not** download those weights.
 
 ### TTS cards
 
-| Control | Kokoro | Vocello |
-|---------|--------|---------|
-| **Status** | Ready / Not downloaded | Ready / CLI missing / Not downloaded |
-| **Last saved** | Last folder you exported | Same |
-| **Download from Hugging Face** | Pull ONNX + tokenizer into the cache | — |
-| **Download Vocello model** | — | `vocello models install pro_design_speed` (CLI must exist) |
-| **Save to Disk** | Copy cache to an absolute folder | Copy the model folder to an absolute path |
-| **Load from disk…** | Import a previously saved Kokoro folder (`tokenizer.json` + `onnx/*.onnx`) | Import a saved `pro_design_speed` folder |
-| **Clear cached model** | Deletes Apexplain’s Kokoro cache only | Tries `vocello models uninstall`; if that fails, shows the folder to delete yourself |
-| External link | Hugging Face model page | Vocello GitHub releases |
+| Control | Kokoro | Vocello | Drama |
+|---------|--------|---------|-------|
+| **Status** | Ready / Not downloaded | Ready / CLI missing / Not downloaded | Weights (+ mlx-audio / optional server) |
+| **Download** | Hugging Face ONNX | `vocello models install` | Hugging Face MLX checkpoint (~22 GB) |
+| **Save / Load** | Absolute folder paths | Same | Same (`config.json` + shards) |
+| **Start / Stop server** | — | — | Optional MLX HTTP helper |
+| **Progress / pace** | Indeterminate spinner | Same | Determinate bar + MB/s + ETA while downloading |
+| **Continue / Cancel download** | — | — | Cancel keeps `.incomplete` shards; Continue resumes them |
+| **Clear** | Deletes Apexplain cache | Uninstall / show path | Deletes Apexplain Drama cache |
 
 Load/save use **absolute paths on this machine** (localhost Node UI). The browser does not upload multi-gigabyte files.
 
@@ -59,7 +62,7 @@ Load/save use **absolute paths on this machine** (localhost Node UI). The browse
 
 | Variable | Effect |
 |----------|--------|
-| `APEXPLAIN_CACHE` | Override Kokoro/Gemma cache root (default `~/.cache/apexplain`) |
+| `APEXPLAIN_CACHE` | Override Kokoro/Gemma/Drama cache root (default `~/.cache/apexplain`) |
 | `APEXPLAIN_ALLOW_HF=1` | Allow Hugging Face during Kokoro/Gemma load (setup / Settings download) |
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests) |
 | `APEXPLAIN_MINIMAX_API_KEY` | Override the MiniMax key in `llm.json` |
@@ -71,4 +74,13 @@ Load/save use **absolute paths on this machine** (localhost Node UI). The browse
 | `APEXPLAIN_VOCELLO_LANGUAGE` | Override Vocello language (`chinese` / `auto` / `english`) |
 | `APEXPLAIN_KOKORO_VOICE` | Override default Kokoro voice id |
 | `APEXPLAIN_KOKORO_SPEED` | Override default Kokoro speed |
+| `APEXPLAIN_DRAMA_BASE_URL` | Override Drama HTTP base URL |
+| `APEXPLAIN_DRAMA_LANGUAGE` | Override Drama language hint |
+| `APEXPLAIN_DRAMA_VOICE` | Override Drama voice preset (`none`, `mtr-cantonese`) |
+| `APEXPLAIN_DRAMA_REF_AUDIO` | Absolute path to a custom clone WAV |
+| `APEXPLAIN_DRAMA_REF_TEXT` | Transcript of the custom clone WAV |
+| `APEXPLAIN_DRAMA_BACKEND=http` | Force HTTP server (skip in-process MLX) |
+| `APEXPLAIN_TTS_ENGINE_EN` | Override English engine (`kokoro` / `drama`) |
+| `APEXPLAIN_TTS_ENGINE_ZH_HK` | Override zh-HK engine (`vocello` / `drama`) |
+| `APEXPLAIN_PYTHON` | Python binary for mlx-audio / Drama helper |
 | `APEXPLAIN_TTS=mock` | Skip real TTS weights (tests) |

@@ -6,11 +6,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(here, '..');
 export const TEMPLATES = path.join(ROOT, 'templates', 'starter');
 export const TEMPLATES_ZH_HK = path.join(ROOT, 'templates', 'starter-zh-HK');
+export const TEMPLATES_ZH_CN = path.join(ROOT, 'templates', 'starter-zh-CN');
 export const DOCS_DIR = path.join(ROOT, 'docs');
 export const SCRIPTS_DIR = path.join(ROOT, 'scripts');
 
 export function templateDirForLang(lang) {
-  return lang === 'zh-HK' ? TEMPLATES_ZH_HK : TEMPLATES;
+  if (lang === 'zh-HK') return TEMPLATES_ZH_HK;
+  if (lang === 'zh-CN') return TEMPLATES_ZH_CN;
+  return TEMPLATES;
 }
 
 export function packageVersion() {

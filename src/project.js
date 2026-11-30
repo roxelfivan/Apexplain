@@ -11,9 +11,14 @@ import { crossCheck, validateScenes } from './scenes.js';
 
 const SIZES = new Set(['16:9', '9:16']);
 const THEMES = new Set(['studio', 'dark']);
-const LANGS = new Set(['en', 'zh-HK']);
+const LANGS = new Set(['en', 'zh-HK', 'zh-CN']);
 
 export { LANGS };
+
+/** Traditional/Simplified Chinese project langs (CJK timing + fonts). */
+export function isCjkLang(lang) {
+  return lang === 'zh-HK' || lang === 'zh-CN';
+}
 
 function readJson(file, label) {
   let raw;
@@ -61,7 +66,7 @@ function validateVideo(video) {
     });
   }
   if (video.lang != null && !LANGS.has(video.lang)) {
-    throw new ApexError(`lang must be en or zh-HK, not "${video.lang}"`, {
+    throw new ApexError(`lang must be en, zh-HK, or zh-CN, not "${video.lang}"`, {
       code: 'bad_video',
       path: 'video.json/lang',
       rule: 'enum',
@@ -82,7 +87,7 @@ function validateVideo(video) {
     targetSeconds = Math.round(n);
   }
   const lang = video.lang || 'en';
-  const defaultVoice = lang === 'zh-HK' ? 'vocello' : 'af_heart';
+  const defaultVoice = lang === 'zh-CN' ? 'drama' : lang === 'zh-HK' ? 'vocello' : 'af_heart';
   if (video.progress !== undefined && typeof video.progress !== 'boolean') {
     throw new ApexError('video.json/progress must be true or false', {
       code: 'bad_video',

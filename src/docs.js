@@ -10,7 +10,7 @@ const TOPICS = {
   },
   settings: {
     file: 'settings.md',
-    summary: 'Settings: Autogenerate LLM (Gemma/MiniMax) and on-demand TTS (Kokoro/Vocello)',
+    summary: 'Settings: Autogenerate LLM (Gemma/MiniMax) and on-demand TTS (Kokoro/Vocello/Drama)',
   },
   overview: {
     file: null,
@@ -20,12 +20,12 @@ const TOPICS = {
 Apexplain turns \`script.md\` + \`scenes.json\` into a narrated MP4.
 
 1. Read \`skills/apexplain/SKILL.md\` (or \`apexplain docs overview\`).
-2. \`apexplain init videos/<name> --title "..." --lang en|zh-HK\`
+2. \`apexplain init videos/<name> --title "..." --lang en|zh-HK|zh-CN\`
 3. Edit \`script.md\` (45–90s) and \`scenes.json\` (layouts).
 4. \`apexplain make videos/<name> --dry-run\` then \`apexplain make videos/<name>\`.
 5. Or open the UI: \`apexplain ui --port 3847\`. Settings (gear) chooses **Local Gemma** or a **MiniMax API key** for Autogenerate.
 
-\`lang=en\` → local Kokoro. \`lang=zh-HK\` → local Vocello CLI (Voice Design + Cantonese brief; \`npm run setup:vocello\` or UI Settings).
+Default TTS: \`en\` → Kokoro; \`zh-HK\` → Vocello; \`zh-CN\` → Drama 3 MLX. Settings can select Drama for en/zh-HK. Drama: \`npm run setup:drama\` + mlx-audio on Apple Silicon.
 TTS/LLM weights are **not in git** — download on demand. Make/TTS are local-first (HF only with \`APEXPLAIN_ALLOW_HF=1\`). Autogenerate uses the Settings LLM (local Gemma or MiniMax) and **injects \`skills/apexplain/SKILL.md\` into the model system prompt** when writing script + scenes.
 
 Layouts: \`title\`, \`cards\`, \`steps\`, \`compare\`, \`flow\`, \`stat\`, \`chart\`, \`timeline\`, \`quote\`, \`funnel\` (optional \`clipart\` on items). Output: \`out/video.mp4\`.

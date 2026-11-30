@@ -2,6 +2,7 @@
  * Duration estimates and synthetic timelines (no TTS yet).
  * Letter rate and spread follow explainroo's Kokoro-tuned constants.
  */
+import { isCjkLang } from './project.js';
 import { speechChunks } from './script.js';
 import { cueTargets } from './scenes.js';
 
@@ -67,7 +68,7 @@ function buildItemCues(layout, { marks, sentences, lead, sentenceStartsAreAbsolu
 }
 
 function spokenWordCount(text, lang = 'en') {
-  if (lang === 'zh-HK') {
+  if (isCjkLang(lang)) {
     return (String(text).match(/[\p{L}\p{N}]/gu) || []).length;
   }
   return String(text)
@@ -91,7 +92,7 @@ function cjkWeight(text) {
 }
 
 function talkSeconds(text, factor, lang = 'en') {
-  if (lang === 'zh-HK') {
+  if (isCjkLang(lang)) {
     return cjkWeight(text) / (CJK_CHARS_A_SECOND * factor);
   }
   return letterWeight(text) / (LETTERS_A_SECOND * factor);
@@ -100,7 +101,7 @@ function talkSeconds(text, factor, lang = 'en') {
 function voiceFactor(video) {
   const pace = video.pace || 1;
   const speed = video.speed || 1;
-  if (video.lang === 'zh-HK') {
+  if (isCjkLang(video.lang)) {
     return Math.max(0.5, speed * pace);
   }
   // Kokoro default speed is 0.9; match explainroo's scaling.
@@ -166,7 +167,7 @@ export function estimateLength({ script, video }) {
     low: tenth(total - speech + speech / (1 + SPREAD)),
     high: tenth(total - speech + speech / (1 - SPREAD)),
     words,
-    unitLabel: lang === 'zh-HK' ? 'chars' : 'words',
+    unitLabel: isCjkLang(lang) ? 'chars' : 'words',
     perMinute: Math.round((words / speech) * 60),
     speechSeconds: tenth(speech),
     perScene: Math.round((leads / narrated) * 100) / 100,
@@ -214,7 +215,7 @@ export function buildEstimatedTimeline({ script, video, scenes: layouts }) {
   const pace = video.pace || 1;
   const factor = voiceFactor(video);
   const lang = video.lang || 'en';
-  const weightFn = lang === 'zh-HK' ? cjkWeight : letterWeight;
+  const weightFn = isCjkLang(lang) ? cjkWeight : letterWeight;
   const fps = video.fps || 30;
   const snap = (t) => Math.round(t * fps) / fps;
 

@@ -95,7 +95,8 @@
             >Language
             <select id="newLang">
               <option value="en">English</option>
-              <option value="zh-HK">Chinese (繁體 / Vocello)</option>
+              <option value="zh-HK">Chinese (繁體 / Cantonese)</option>
+              <option value="zh-CN">Chinese (简体 / Mandarin)</option>
             </select>
           </label>
           <label for="newSize"
@@ -307,28 +308,43 @@
 
           <h3 class="settings-section">Narration voice</h3>
           <p class="hint">
-            English uses Kokoro (fixed speaker id). zh-HK uses Vocello Voice Design — keep a fixed
-            <strong>seed</strong> and a Cantonese-only brief so every chunk sounds like the same person.
+            Pick the TTS engine per language. Defaults: English→Kokoro, zh-HK→Vocello, zh-CN→Drama.
+            Drama 3 (MLX) covers English, Mandarin, and Cantonese on Apple Silicon.
             Stored in <code>~/.config/apexplain/tts.json</code>.
           </p>
+          <label for="engineEn"
+            >English — engine
+            <select id="engineEn">
+              <option value="kokoro">kokoro</option>
+              <option value="drama">drama</option>
+            </select>
+          </label>
+          <label for="engineZhHk"
+            >zh-HK — engine
+            <select id="engineZhHk">
+              <option value="vocello">vocello</option>
+              <option value="drama">drama</option>
+            </select>
+          </label>
+          <p class="muted">zh-CN always uses Drama.</p>
           <label for="kokoroVoice"
-            >English — Kokoro voice
+            >Kokoro — voice
             <select id="kokoroVoice"></select>
           </label>
           <label for="kokoroSpeed"
-            >English — speed
+            >Kokoro — speed
             <input id="kokoroSpeed" type="number" min="0.5" max="2" step="0.05" />
           </label>
           <label for="vocelloBrief"
-            >zh-HK — Voice Design brief
+            >Vocello — Voice Design brief
             <textarea id="vocelloBrief" rows="3" spellcheck="true"></textarea>
           </label>
           <label for="vocelloSeed"
-            >zh-HK — seed (fixed for consistent voice)
+            >Vocello — seed (fixed for consistent voice)
             <input id="vocelloSeed" type="number" min="0" step="1" />
           </label>
           <label for="vocelloLanguage"
-            >zh-HK — language
+            >Vocello — language
             <select id="vocelloLanguage">
               <option value="chinese">chinese</option>
               <option value="auto">auto</option>
@@ -336,8 +352,36 @@
             </select>
           </label>
           <label for="vocelloDelivery"
-            >zh-HK — delivery (optional)
+            >Vocello — delivery (optional)
             <textarea id="vocelloDelivery" rows="2" spellcheck="true" placeholder="e.g. Speak 粵語 only, clear explainer pacing"></textarea>
+          </label>
+          <label for="dramaVoice"
+            >Drama — voice clone
+            <select id="dramaVoice">
+              <option value="none">Default (no clone)</option>
+              <option value="mtr-cantonese">MTR Cantonese</option>
+            </select>
+          </label>
+          <p class="muted">
+            MTR Cantonese clones
+            <a href="https://fish.audio/m/cd860b06748049c190fd0a6d2d92aeb6/" target="_blank" rel="noopener noreferrer"
+              >Fish library sample</a
+            >
+            via local <code>ref_audio</code> + transcript (cached under
+            <code>~/.cache/apexplain/voices/</code>).
+          </p>
+          <label for="dramaBaseUrl"
+            >Drama — local server URL
+            <input id="dramaBaseUrl" type="url" placeholder="http://127.0.0.1:8000" autocomplete="off" />
+          </label>
+          <label for="dramaLanguage"
+            >Drama — language hint
+            <select id="dramaLanguage">
+              <option value="auto">auto (from project lang)</option>
+              <option value="en">en</option>
+              <option value="zh-CN">zh-CN</option>
+              <option value="zh-HK">zh-HK</option>
+            </select>
           </label>
 
           <h3 class="settings-section">TTS models</h3>
@@ -406,6 +450,49 @@
               Load from folder (saved pro_design_speed copy)
               <input data-input="vocello-import" placeholder="/absolute/path/to/saved/pro_design_speed" />
               <button type="button" class="primary" data-act="vocello-import-go">Load</button>
+            </label>
+          </section>
+
+          <section class="model-card" data-engine="drama">
+            <h3>Drama 3 (MLX 4-bit) — en / zh-CN / zh-HK</h3>
+            <p class="muted">
+              Apple Silicon checkpoint <code>mlx-community/fish-audio-drama-3-4bit</code>
+              (<span data-size="drama">~22 GB</span>). Download once; Make runs MLX in-process
+              (~30 GB RAM peak). Optional: Start local server for HTTP <code>/v1/audio/speech</code>.
+            </p>
+            <p>Status: <strong data-status="drama">checking…</strong></p>
+            <p class="muted">Last saved: <span data-lastsave="drama">Not saved to disk yet.</span></p>
+            <p class="muted" data-path="drama"></p>
+            <div class="progress hidden" data-progress="drama">
+              <div class="download-meter">
+                <div class="progress-bar determinate" data-bar="drama">
+                  <span data-bar-fill="drama" style="width: 0%"></span>
+                </div>
+                <p class="download-pace muted" data-pace="drama">0 B / ~22 GB · 0 B/s · ETA —</p>
+              </div>
+              <pre class="job-log" data-log="drama"></pre>
+            </div>
+            <p class="err hidden" data-error="drama"></p>
+            <div class="model-actions">
+              <button type="button" class="primary" data-act="drama-download">Download from Hugging Face</button>
+              <button type="button" class="secondary" data-act="drama-resume">Continue download</button>
+              <button type="button" class="secondary" data-act="drama-download-cancel">Cancel download</button>
+              <button type="button" class="secondary" data-act="drama-serve-start">Start local server</button>
+              <button type="button" class="secondary" data-act="drama-serve-stop">Stop server</button>
+              <button type="button" class="secondary" data-act="drama-export">Save to Disk</button>
+              <button type="button" class="secondary" data-act="drama-import">Load from disk…</button>
+              <button type="button" class="secondary" data-act="drama-clear">Clear cached model</button>
+              <a class="btn-link" href="https://huggingface.co/mlx-community/fish-audio-drama-3-4bit" target="_blank" rel="noopener noreferrer">Open on Hugging Face</a>
+            </div>
+            <label class="path-field hidden" data-pathfield="drama-export">
+              Save copy to folder
+              <input data-input="drama-export" placeholder="/absolute/path/to/drama-3-mlx-copy" />
+              <button type="button" class="primary" data-act="drama-export-go">Save</button>
+            </label>
+            <label class="path-field hidden" data-pathfield="drama-import">
+              Load from folder (config.json + weights)
+              <input data-input="drama-import" placeholder="/absolute/path/to/saved/fish-audio-drama-3-4bit" />
+              <button type="button" class="primary" data-act="drama-import-go">Load</button>
             </label>
           </section>
         </div>

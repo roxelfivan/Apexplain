@@ -787,9 +787,11 @@ async function openSettings() {
   settingsLastFocus = document.activeElement;
   setEngineError('kokoro', '');
   setEngineError('vocello', '');
+  setEngineError('drama', '');
   refreshModels().catch((e) => {
     setEngineError('kokoro', e.message);
     setEngineError('vocello', e.message);
+    setEngineError('drama', e.message);
   });
   $('settingsModal').classList.remove('hidden');
   $('settingsClose').focus();
@@ -799,6 +801,10 @@ function fillTtsSettings(tts) {
   const t = tts || {};
   const kokoro = t.kokoro || {};
   const vocello = t.vocello || {};
+  const drama = t.drama || {};
+  const engines = t.engines || {};
+  if ($('engineEn')) $('engineEn').value = engines.en || 'kokoro';
+  if ($('engineZhHk')) $('engineZhHk').value = engines['zh-HK'] || 'vocello';
   const sel = $('kokoroVoice');
   if (sel) {
     sel.innerHTML = '';
@@ -815,10 +821,37 @@ function fillTtsSettings(tts) {
   if ($('vocelloSeed')) $('vocelloSeed').value = vocello.seed != null ? vocello.seed : 42;
   if ($('vocelloLanguage')) $('vocelloLanguage').value = vocello.language || 'chinese';
   if ($('vocelloDelivery')) $('vocelloDelivery').value = vocello.delivery || '';
+  if ($('dramaBaseUrl')) $('dramaBaseUrl').value = drama.baseUrl || 'http://127.0.0.1:8000';
+  if ($('dramaLanguage')) $('dramaLanguage').value = drama.language || 'auto';
+  const dramaVoiceSel = $('dramaVoice');
+  if (dramaVoiceSel) {
+    const voices = t.dramaVoices || [
+      { id: 'none', label: 'Default (no clone)' },
+      { id: 'mtr-cantonese', label: 'MTR Cantonese' },
+    ];
+    dramaVoiceSel.innerHTML = '';
+    for (const v of voices) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.label || v.id;
+      dramaVoiceSel.appendChild(opt);
+    }
+    dramaVoiceSel.value = drama.voice || 'none';
+  }
 }
 
 function readTtsSettingsFromForm() {
   return {
+    engines: {
+      en: $('engineEn')?.value || 'kokoro',
+      'zh-HK': $('engineZhHk')?.value || 'vocello',
+      'zh-CN': 'drama',
+    },
+    drama: {
+      baseUrl: $('dramaBaseUrl')?.value || 'http://127.0.0.1:8000',
+      language: $('dramaLanguage')?.value || 'auto',
+      voice: $('dramaVoice')?.value || 'none',
+    },
     kokoro: {
       voice: $('kokoroVoice')?.value || 'af_heart',
       speed: Number($('kokoroSpeed')?.value || 1),
@@ -833,6 +866,7 @@ function readTtsSettingsFromForm() {
 }
 
 function closeSettings() {
+  stopDramaDownloadPoll();
   $('settingsModal').classList.add('hidden');
   if (settingsLastFocus && typeof settingsLastFocus.focus === 'function') {
     settingsLastFocus.focus();
@@ -1041,6 +1075,102 @@ function vocelloStatusText(v) {
   return 'Not downloaded';
 }
 
+function dramaStatusText(d) {
+  if (!d) return 'checking…';
+  if (d.download?.downloading) return 'Downloading…';
+  if (d.download?.resumable && !d.ok) return 'Incomplete — Continue download to resume';
+  if (!d.ok) return 'Not downloaded';
+  if (d.server?.ok) return 'Ready (weights + HTTP server)';
+  if (d.mlxAudio?.ok || d.sglOmni?.ok) return 'Weights ready — Make uses MLX in-process';
+  return 'Weights ready — install mlx-audio for Make';
+}
+
+function formatDramaBytes(n) {
+  const x = Number(n) || 0;
+  if (x >= 1024 * 1024 * 1024) return `${(x / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (x >= 1024 * 1024) return `${(x / (1024 * 1024)).toFixed(1)} MB`;
+  if (x >= 1024) return `${(x / 1024).toFixed(0)} KB`;
+  return `${Math.round(x)} B`;
+}
+
+function formatDramaRate(bps) {
+  const x = Number(bps) || 0;
+  if (x >= 1024 * 1024) return `${(x / (1024 * 1024)).toFixed(2)} MB/s`;
+  if (x >= 1024) return `${(x / 1024).toFixed(1)} KB/s`;
+  if (x > 0) return `${Math.round(x)} B/s`;
+  return '0 B/s';
+}
+
+let dramaDownloadPollTimer = null;
+let dramaPollBytes = null;
+let dramaPollAt = 0;
+
+function stopDramaDownloadPoll() {
+  if (dramaDownloadPollTimer) {
+    clearInterval(dramaDownloadPollTimer);
+    dramaDownloadPollTimer = null;
+  }
+  dramaPollBytes = null;
+  dramaPollAt = 0;
+}
+
+function startDramaDownloadPoll() {
+  if (dramaDownloadPollTimer) return;
+  dramaDownloadPollTimer = setInterval(() => {
+    pollDramaDownloadOnce().catch(() => {});
+  }, 2000);
+  pollDramaDownloadOnce().catch(() => {});
+}
+
+async function pollDramaDownloadOnce() {
+  const body = await api('/api/models/drama/download');
+  const d = body?.download;
+  if (!d) return;
+  const now = Date.now();
+  let rateBps = 0;
+  if (dramaPollBytes != null && dramaPollAt > 0) {
+    const dt = Math.max(0.001, (now - dramaPollAt) / 1000);
+    rateBps = (Number(d.bytes) - dramaPollBytes) / dt;
+  }
+  dramaPollBytes = Number(d.bytes) || 0;
+  dramaPollAt = now;
+  const label =
+    d.label ||
+    `${formatDramaBytes(d.bytes)} / ${formatDramaBytes(d.expectedBytes)} · ${formatDramaRate(rateBps)}`;
+  applyDramaDownloadProgress({ ...d, rateBps, label });
+  const status = document.querySelector('[data-status="drama"]');
+  if (status) status.textContent = dramaStatusText({ ok: !!d.ready, download: d });
+  if (!d.downloading) {
+    stopDramaDownloadPoll();
+    refreshModels().catch(() => {});
+  }
+}
+
+function applyDramaDownloadProgress(payload) {
+  if (!payload) return;
+  const box = document.querySelector('[data-progress="drama"]');
+  if (box) box.classList.remove('hidden');
+  const fill = document.querySelector('[data-bar-fill="drama"]');
+  const pace = document.querySelector('[data-pace="drama"]');
+  const logEl = document.querySelector('[data-log="drama"]');
+  // Empty log after refresh is normal (SSE log only fills during Download/Continue).
+  if (logEl) logEl.classList.toggle('hidden', !String(logEl.textContent || '').trim());
+  const expected = Number(payload.expectedBytes) || 22.1 * 1024 ** 3;
+  // Prefer byte ratio while incomplete/downloading — server used to report pct=100 too early.
+  let pct = Number(payload.pct) || 0;
+  if (payload.downloading || payload.incomplete > 0 || payload.ready === false) {
+    pct = Math.min(99.9, Math.max(0, (Number(payload.bytes) / expected) * 100));
+  }
+  pct = Math.max(0, Math.min(100, pct));
+  if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+  if (pace) {
+    pace.textContent =
+      payload.label ||
+      `${formatDramaBytes(payload.bytes)} / ${formatDramaBytes(expected)}`;
+    pace.classList.toggle('warn', !!payload.stagnant);
+  }
+}
+
 function setEngineError(engine, msg) {
   const el = document.querySelector(`[data-error="${engine}"]`);
   if (!el) return;
@@ -1058,6 +1188,7 @@ function appendJobLog(engine, line) {
   const logEl = document.querySelector(`[data-log="${engine}"]`);
   if (box) box.classList.remove('hidden');
   if (logEl && line) {
+    logEl.classList.remove('hidden');
     logEl.textContent += (logEl.textContent ? '\n' : '') + line;
     logEl.scrollTop = logEl.scrollHeight;
   }
@@ -1100,6 +1231,39 @@ function applyModels(models) {
     }
     const size = document.querySelector('[data-size="vocello"]');
     if (size && v.sizeLabel) size.textContent = v.sizeLabel;
+  }
+  const d = models.drama;
+  if (d) {
+    const status = document.querySelector('[data-status="drama"]');
+    if (status) status.textContent = dramaStatusText(d);
+    const last = document.querySelector('[data-lastsave="drama"]');
+    if (last) last.textContent = formatSaved(d.lastSave);
+    const pathEl = document.querySelector('[data-path="drama"]');
+    if (pathEl) {
+      const parts = [];
+      if (d.dir) parts.push(`Cache: ${d.dir}`);
+      if (d.server?.detail) parts.push(d.server.detail);
+      else if (d.serveHint) parts.push(d.serveHint);
+      if (d.mlxAudio && !d.mlxAudio.ok && d.sglOmni && !d.sglOmni.ok) {
+        parts.push('Install mlx-audio (Python 3.12): pip install -U "mlx-audio>=0.6.2"');
+      } else if (d.mlxAudio && !d.mlxAudio.ok) {
+        parts.push(d.mlxAudio.fix || 'Install mlx-audio for Drama');
+      }
+      if (d.download?.resumable && !d.download?.ready) {
+        parts.push(
+          `${formatDramaBytes(d.download.bytes)} cached` +
+            (d.download.incomplete ? ` · ${d.download.incomplete} incomplete` : ''),
+        );
+      }
+      pathEl.textContent = parts.join(' · ') || '';
+    }
+    const size = document.querySelector('[data-size="drama"]');
+    if (size && d.sizeLabel) size.textContent = d.sizeLabel;
+    if (d.download && (d.download.downloading || d.download.resumable || !d.ok)) {
+      applyDramaDownloadProgress(d.download);
+    }
+    if (d.download?.downloading) startDramaDownloadPoll();
+    else if (!d.download?.downloading) stopDramaDownloadPoll();
   }
 }
 
@@ -1144,7 +1308,13 @@ function consumeSseBuffer(buffer, onEvent) {
 
 async function runModelSse(engine, path) {
   setEngineError(engine, '');
-  resetJobLog(engine);
+  if (engine !== 'drama') resetJobLog(engine);
+  else {
+    const box = document.querySelector('[data-progress="drama"]');
+    if (box) box.classList.remove('hidden');
+    const logEl = document.querySelector('[data-log="drama"]');
+    if (logEl) logEl.textContent = '';
+  }
   appendJobLog(engine, 'starting…');
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
   if (!res.ok || !res.body) {
@@ -1163,9 +1333,12 @@ async function runModelSse(engine, path) {
     buffer = consumeSseBuffer(buffer, (event, payload) => {
       if (event === 'log' || event === 'progress') {
         appendJobLog(engine, payload.line || '');
+      } else if (event === 'download') {
+        applyDramaDownloadProgress(payload);
       } else if (event === 'done') {
         donePayload = payload;
         if (payload.models) applyModels(payload.models);
+        if (payload.result?.stats) applyDramaDownloadProgress(payload.result.stats);
       } else if (event === 'error') {
         errPayload = payload;
       }
@@ -1216,15 +1389,41 @@ function wireTtsSettings() {
   document.querySelectorAll('[data-act]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const act = btn.dataset.act;
-      const engine = act.startsWith('vocello') ? 'vocello' : 'kokoro';
+      const engine = act.startsWith('vocello')
+        ? 'vocello'
+        : act.startsWith('drama')
+          ? 'drama'
+          : 'kokoro';
       btn.disabled = true;
       try {
-        if (act === 'kokoro-download' || act === 'vocello-download') {
-          await runModelSse(engine, `/api/models/${engine}/setup`);
+        if (
+          act === 'kokoro-download' ||
+          act === 'vocello-download' ||
+          act === 'drama-download' ||
+          act === 'drama-resume'
+        ) {
+          await runModelSse(engine, `/api/models/${engine === 'drama' ? 'drama' : engine}/setup`);
+          return;
+        }
+        if (act === 'drama-download-cancel') {
+          await runModelSse('drama', '/api/models/drama/download/cancel');
+          return;
+        }
+        if (act === 'drama-serve-start') {
+          await runModelSse('drama', '/api/models/drama/serve/start');
+          return;
+        }
+        if (act === 'drama-serve-stop') {
+          await runModelSse('drama', '/api/models/drama/serve/stop');
           return;
         }
         if (act === 'kokoro-clear') {
           const body = await api('/api/models/kokoro/clear', { method: 'POST', body: '{}' });
+          if (body.models) applyModels(body.models);
+          return;
+        }
+        if (act === 'drama-clear') {
+          const body = await api('/api/models/drama/clear', { method: 'POST', body: '{}' });
           if (body.models) applyModels(body.models);
           return;
         }
