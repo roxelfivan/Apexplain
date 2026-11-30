@@ -8,3 +8,4 @@ out/
 .cache/
 *.mp4
 *.wav
+.cursor/
