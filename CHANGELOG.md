@@ -11,6 +11,7 @@
 ### Changed
 - `tts.json` gains `engines` + `drama.baseUrl` / `drama.language` / **`drama.voice`** (MTR Cantonese local clone); doctor checks Drama weights + mlx-audio (HTTP server optional)
 - Replaced NVIDIA `fishaudio/drama-3-int4` + SGLang Omni with the Apple Silicon MLX checkpoint
+- Docs/README/skill cover Drama MLX setup, optional `drama:serve`, and MTR Cantonese local clone
 
 ## 0.0.8 — 2026-11-30
 

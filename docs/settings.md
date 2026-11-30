@@ -30,6 +30,15 @@ Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes bo
 
 Changing engine, seed/brief, Drama voice, or Drama URL invalidates voice cache on the next Make.
 
+### MTR Cantonese (local Drama clone)
+
+1. Install Drama weights + mlx-audio (`npm run setup:drama`, Python 3.12).
+2. Settings → **zh-HK — engine** → `drama` (or use Drama for en / zh-CN).
+3. **Drama — voice clone** → `MTR Cantonese` → Save.
+4. Make a project. Apexplain passes local `ref_audio` + `ref_text` to mlx-audio (in-process or via `npm run drama:serve` if that URL is healthy).
+
+The first run may fetch the public Fish library sample once into `~/.cache/apexplain/voices/mtr-cantonese/`; afterward cloning is offline. Override with `APEXPLAIN_DRAMA_REF_AUDIO` / `APEXPLAIN_DRAMA_REF_TEXT` for a custom WAV + transcript.
+
 ## TTS engines (on demand)
 
 Install any combination. `make` stays local after setup.

@@ -27,8 +27,9 @@ In a checkout: `node bin/apexplain.js …`.
 - **zh-HK:** Traditional Chinese on-screen; **Vocello** by default (`voice`: `vocello`); Settings can select **Drama**
   - Vocello MVP: Voice Design + Cantonese brief (Apple Silicon + `pro_design_speed` ~2.23 GB)
 - **zh-CN:** Mandarin Simplified on-screen; **Drama** only (`voice`: `drama`)
-- **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
-  - Settings: engine pickers, Drama base URL, Download / Save / Load / Start·Stop server — see `docs/settings.md`
+- **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Python 3.12, Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
+  - Settings: engine pickers, Drama base URL, **voice clone** (`none` or **MTR Cantonese**), Download / Save / Load / Start·Stop server — see `docs/settings.md`
+  - **MTR Cantonese:** local clone via cached `ref_audio` + transcript under `~/.cache/apexplain/voices/mtr-cantonese/` (no cloud TTS)
   - Weights on-demand: install Kokoro, Vocello, Drama, or any combination
 
 ## Files

@@ -2,21 +2,21 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-One small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.0** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
 
-Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · [Changelog](CHANGELOG.md)
+Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
 ## Requirements
 
 | Need | Notes |
 |------|--------|
 | **Node.js** | `>= 20.11` |
-| **macOS Apple Silicon** | Required for default zh-HK (Vocello). English Kokoro works on any platform Node supports. |
-| **RAM (Drama)** | ~**30 GB** peak unified memory for Drama 3 MLX on Apple Silicon. |
+| **macOS Apple Silicon** | Required for Vocello (default zh-HK) and **Drama 3 MLX**. English Kokoro works on any platform Node supports. |
+| **RAM (Drama)** | ~**30 GB** peak unified memory for Drama 3 MLX. |
 | **Disk (models)** | **Not in git.** Kokoro ~88 MB; Vocello ~2.2 GB; Drama ~22 GB — all on demand. |
 | **CJK font** | For zh-HK / zh-CN on-screen text (PingFang / Noto Sans CJK / TC), or set `APEXPLAIN_FONT=/path/to/font.otf` |
 
-Kokoro and Vocello need no Python. Drama uses **mlx-audio** on Apple Silicon (`pip install -U "mlx-audio>=0.6.2"`). FFmpeg ships via `ffmpeg-static` (npm).
+Kokoro and Vocello need no Python. Drama uses **mlx-audio** on Apple Silicon (`pip install -U "mlx-audio>=0.6.2"`, **Python 3.12** recommended). FFmpeg ships via `ffmpeg-static` (npm).
 
 ## Dependencies
 
@@ -30,7 +30,7 @@ Runtime packages: `kokoro-js`, `@huggingface/transformers`, `@napi-rs/canvas`, `
 
 ### TTS models (on demand — not in this GitHub repo)
 
-Clone / `npm install` does **not** download full TTS weights. English and zh-HK are independent: install either, both, or neither.
+Clone / `npm install` does **not** download full TTS weights. Install any combination.
 
 | Lang | Default engine | What to install | Approx. size | Where it lands |
 |------|----------------|-----------------|--------------|----------------|
@@ -38,9 +38,11 @@ Clone / `npm install` does **not** download full TTS weights. English and zh-HK 
 | **zh-HK** | [Vocello](https://github.com/PowerBeef/Vocello) CLI | Vocello `.pkg` + `npm run setup:vocello` **or UI Settings** | **~2.23 GB** | `~/Library/Application Support/QwenVoice/models/…` |
 | **zh-CN** (or Drama for en/zh-HK) | [Drama 3 MLX 4-bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) | `npm run setup:drama` + `mlx-audio` | **~22 GB** | `~/.cache/apexplain/models/mlx-community/fish-audio-drama-3-4bit/` |
 
-Save/load local copies from **Settings** (gear). See [docs/settings.md](docs/settings.md).
+Settings can switch **en** → Drama and **zh-HK** → Drama. **zh-CN** always uses Drama.
 
-Vocello is an **external Mac CLI**. Drama runs **in-process via mlx-audio** (optional HTTP: `npm run drama:serve`).
+Vocello is an **external Mac CLI**. Drama runs **in-process via mlx-audio** (optional HTTP: `npm run drama:serve`). Voice-clone presets (e.g. **MTR Cantonese**) cache a short reference WAV under `~/.cache/apexplain/voices/` — still fully local.
+
+Save/load local copies from **Settings** (gear). See [docs/settings.md](docs/settings.md).
 
 ## Local-first runtime
 
@@ -48,12 +50,13 @@ After setup, **make / UI / preview / voice** use only on-disk assets — no Hugg
 
 | Path | Network? |
 |------|----------|
-| `make`, `preview`, `ui` Make video | **No HF** — Kokoro/Vocello/Drama weights from disk; Drama uses mlx-audio in-process |
+| `make`, `preview`, `ui` Make video | **No HF** — Kokoro/Vocello/Drama weights from disk; Drama uses mlx-audio in-process (or local HTTP if `drama:serve` is up) |
 | Autogenerate | **Local Gemma** (after `npm run setup:gemma` / Settings download) or **MiniMax** HTTPS if you pasted a key. `APEXPLAIN_LLM=mock` forces stubs |
 | `npm run setup:kokoro` / `setup:drama` or Settings download | **Once** — pulls weights into `~/.cache/apexplain` |
 | `npm run setup:gemma` | **Once** — Gemma 2 2B Instruct ONNX (~2 GB) for Autogenerate |
 | `npm run setup:vocello` | **Once** — Vocello downloads ~2.23 GB Voice Design weights |
 | `npm run drama:serve` | Local only — serves cached Drama checkpoint (no HF if already downloaded) |
+| First use of **MTR Cantonese** clone | **Once** — fetches the public Fish sample into `~/.cache/apexplain/voices/mtr-cantonese/` (then offline) |
 
 Env knobs:
 
@@ -63,6 +66,10 @@ Env knobs:
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests); no Gemma/MiniMax |
 | `APEXPLAIN_MINIMAX_API_KEY` | Overrides the MiniMax key stored in `~/.config/apexplain/llm.json` |
 | `APEXPLAIN_TTS=mock` | No TTS models (tests) |
+| `APEXPLAIN_DRAMA_VOICE` | Drama voice preset (`none`, `mtr-cantonese`) |
+| `APEXPLAIN_DRAMA_BACKEND=http` | Force Drama HTTP server (skip in-process MLX) |
+
+Full env list: [docs/settings.md](docs/settings.md#environment).
 
 ## Installation
 
@@ -90,13 +97,19 @@ npm run setup:vocello   # runs: vocello models install pro_design_speed
 node bin/apexplain.js doctor --lang zh-HK
 ```
 
+Or use **Drama** for zh-HK instead (Settings → zh-HK engine → drama), with optional **MTR Cantonese** voice clone.
+
 ### 4. Drama 3 MLX (optional — required for `lang=zh-CN`, or when Settings engine is Drama)
 
 ```bash
-# Python 3.12 recommended (Apple Silicon)
-python3.12 -m pip install -U "mlx-audio>=0.6.2"
+# Python 3.12 recommended (Apple Silicon). Prefer a dedicated venv:
+brew install python@3.12   # if needed
+python3.12 -m venv ~/.cache/apexplain/venvs/drama-mlx
+~/.cache/apexplain/venvs/drama-mlx/bin/pip install -U "mlx-audio>=0.6.2" soundfile
+
 npm run setup:drama     # ~22 GB once into ~/.cache/apexplain
-# optional HTTP: npm run drama:serve
+# optional HTTP helper (same weights):
+npm run drama:serve
 node bin/apexplain.js doctor --lang zh-CN
 ```
 
@@ -128,16 +141,24 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 **Settings** (gear) — same idea as [apeditor](https://github.com/roxelfivan/apeditor). Full reference: [docs/settings.md](docs/settings.md).
 
-- **Local Model (require around 2gb disk space)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
+- **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
-- **TTS** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local Omni server. Project `video.json` is title/lang/size/voice only.
+- **Narration voice** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, **Drama voice clone** (none or MTR Cantonese).
+- **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` is title/lang/size/voice only.
 
-### Chinese project
+### Chinese projects
 
 ```bash
+# Traditional Chinese + Vocello (default) or Drama
 node bin/apexplain.js init videos/demo-zh --lang zh-HK --title "閏年"
 node bin/apexplain.js make videos/demo-zh
+
+# Mandarin Simplified — always Drama
+node bin/apexplain.js init videos/demo-cn --lang zh-CN --title "闰年"
+node bin/apexplain.js make videos/demo-cn
 ```
+
+**MTR Cantonese (local Drama clone):** Settings → zh-HK engine **drama** → Drama voice clone **MTR Cantonese** → Save. Make uses a cached reference WAV + transcript under `~/.cache/apexplain/voices/mtr-cantonese/` (no Fish cloud TTS).
 
 ### Useful flags
 

@@ -12,10 +12,13 @@
 #              Requires Vocello Mac CLI first:
 #              https://github.com/PowerBeef/Vocello/releases
 #   Drama 3  — npm run setup:drama   (~22 GB mlx-community/fish-audio-drama-3-4bit)
-#              Apple Silicon runtime:
-#                python3.12 -m pip install -U "mlx-audio>=0.6.2"
+#              Apple Silicon runtime (Python 3.12 venv recommended):
+#                python3.12 -m venv ~/.cache/apexplain/venvs/drama-mlx
+#                ~/.cache/apexplain/venvs/drama-mlx/bin/pip install -U "mlx-audio>=0.6.2" soundfile
 #              Make uses MLX in-process (~30 GB peak RAM). Optional HTTP:
 #                npm run drama:serve
+#              Voice clone presets (e.g. MTR Cantonese) cache under:
+#                ~/.cache/apexplain/voices/
 #   Save/load copies: see docs/settings.md
 #
 # Network:
