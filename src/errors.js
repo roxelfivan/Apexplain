@@ -28,6 +28,19 @@ export function fail(message, opts) {
   throw new ApexError(message, opts);
 }
 
+/** User/client cancelled Make (or another long job). */
+export function cancelledError(message = 'Make stopped.') {
+  return new ApexError(message, {
+    code: 'cancelled',
+    rule: 'abort',
+    hint: 'Stopped from the UI (or the connection closed).',
+  });
+}
+
+export function throwIfAborted(signal) {
+  if (signal?.aborted) throw cancelledError();
+}
+
 /** Print a result or error; exit accordingly. */
 export function report(result, { json = false, exitCode = 0 } = {}) {
   if (json) {

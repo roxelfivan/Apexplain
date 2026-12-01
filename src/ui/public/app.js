@@ -1,6 +1,17 @@
 const $ = (id) => document.getElementById(id);
 
 let current = null;
+/** @type {Map<string, true>} sceneId:index keys with a ready preview */
+const chunkPreviewReady = new Map();
+/** @type {AbortController | null} */
+let makeAbort = null;
+
+function setMakeRunning(running) {
+  if ($('makeBtn')) $('makeBtn').disabled = running;
+  if ($('dryBtn')) $('dryBtn').disabled = running;
+  if ($('generateBtn')) $('generateBtn').disabled = running;
+  if ($('stopMakeBtn')) $('stopMakeBtn').disabled = !running;
+}
 
 function slugify(input) {
   const s = String(input || '')
@@ -417,6 +428,8 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   revealOutput();
   await refreshProjects();
   await refreshAssets().catch(() => {});
+  chunkPreviewReady.clear();
+  await refreshChunks().catch(() => {});
 }
 
 async function refreshAssets() {
@@ -476,6 +489,207 @@ async function refreshAssets() {
   }
 }
 
+function chunkKey(sceneId, index) {
+  return `${sceneId}:${index}`;
+}
+
+function chunkAudioUrl(sceneId, index, kind = 'audio') {
+  const base = `/api/projects/${encodeURIComponent(current)}/chunks/${encodeURIComponent(sceneId)}/${index}/${kind}`;
+  return `${base}?t=${Date.now()}`;
+}
+
+function playChunkUrl(url) {
+  const player = $('chunkPlayer');
+  if (!player) return;
+  player.src = url;
+  player.play().catch(() => {});
+}
+
+async function refreshChunks() {
+  const body = $('chunksBody');
+  const status = $('chunksStatus');
+  if (!body || !current) return;
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/chunks`);
+  body.innerHTML = '';
+  const rows = data.chunks || [];
+  if (!rows.length) {
+    if (status) {
+      status.textContent = 'No voice chunks yet — run Make (or voice) first.';
+    }
+    return;
+  }
+  if (status) {
+    const nScenes = data.scenes?.length || 0;
+    status.textContent = `${rows.length} chunk${rows.length === 1 ? '' : 's'} across ${nScenes} scene${nScenes === 1 ? '' : 's'}.`;
+  }
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    tr.dataset.sceneId = row.sceneId;
+    tr.dataset.index = String(row.index);
+    const key = chunkKey(row.sceneId, row.index);
+    if (chunkPreviewReady.has(key)) tr.classList.add('has-preview');
+
+    const tdScene = document.createElement('td');
+    tdScene.className = 'chunk-scene';
+    tdScene.textContent = row.sceneId;
+
+    const tdIdx = document.createElement('td');
+    tdIdx.className = 'chunk-idx';
+    tdIdx.textContent = String(row.index + 1);
+
+    const tdText = document.createElement('td');
+    const ta = document.createElement('textarea');
+    ta.className = 'chunk-text';
+    ta.rows = 2;
+    ta.value = row.text || '';
+    ta.setAttribute('aria-label', `Text for ${row.sceneId} chunk ${row.index + 1}`);
+    tdText.appendChild(ta);
+
+    const tdDur = document.createElement('td');
+    tdDur.className = 'chunk-dur';
+    tdDur.textContent = `${Number(row.dur || 0).toFixed(2)}s`;
+
+    const tdAct = document.createElement('td');
+    const actions = document.createElement('div');
+    actions.className = 'chunk-actions';
+
+    const listenBtn = document.createElement('button');
+    listenBtn.type = 'button';
+    listenBtn.className = 'secondary';
+    listenBtn.textContent = 'Listen';
+    listenBtn.addEventListener('click', () => {
+      playChunkUrl(chunkAudioUrl(row.sceneId, row.index, 'audio'));
+    });
+
+    const previewBtn = document.createElement('button');
+    previewBtn.type = 'button';
+    previewBtn.className = 'secondary';
+    previewBtn.textContent = 'Preview';
+    previewBtn.disabled = !chunkPreviewReady.has(key);
+    previewBtn.addEventListener('click', () => {
+      playChunkUrl(chunkAudioUrl(row.sceneId, row.index, 'preview'));
+    });
+
+    const replaceBtn = document.createElement('button');
+    replaceBtn.type = 'button';
+    replaceBtn.className = 'secondary';
+    replaceBtn.textContent = 'Replace';
+    replaceBtn.disabled = !chunkPreviewReady.has(key);
+    replaceBtn.addEventListener('click', () => {
+      replaceChunkRow(row.sceneId, row.index, replaceBtn).catch((e) => {
+        log(e.message || 'replace failed', 'err');
+        revealOutput();
+      });
+    });
+
+    const recreateBtn = document.createElement('button');
+    recreateBtn.type = 'button';
+    recreateBtn.className = 'secondary';
+    recreateBtn.textContent = 'Recreate';
+    recreateBtn.addEventListener('click', () => {
+      recreateChunkRow(tr, row.sceneId, row.index, ta, recreateBtn, replaceBtn, previewBtn).catch(
+        (e) => {
+          log(e.message || 'recreate failed', 'err');
+          revealOutput();
+        },
+      );
+    });
+
+    actions.appendChild(listenBtn);
+    actions.appendChild(recreateBtn);
+    actions.appendChild(previewBtn);
+    actions.appendChild(replaceBtn);
+    tdAct.appendChild(actions);
+
+    tr.appendChild(tdScene);
+    tr.appendChild(tdIdx);
+    tr.appendChild(tdText);
+    tr.appendChild(tdDur);
+    tr.appendChild(tdAct);
+    body.appendChild(tr);
+  }
+}
+
+function chunkRecreateOptions() {
+  return {
+    language: $('chunkDramaLanguage')?.value || 'auto',
+    emotion: $('chunkEmotion')?.value || '',
+  };
+}
+
+async function recreateChunkRow(tr, sceneId, index, ta, recreateBtn, replaceBtn, previewBtn) {
+  if (!current) return;
+  const text = ta.value;
+  const { language, emotion } = chunkRecreateOptions();
+  recreateBtn.disabled = true;
+  replaceBtn.disabled = true;
+  previewBtn.disabled = true;
+  setOutputStatus('recreating…', 'busy');
+  revealOutput();
+  const optNote = [
+    language && language !== 'auto' ? `lang=${language}` : null,
+    emotion ? `emotion=${emotion}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  log(`Recreating ${sceneId} chunk ${index + 1}${optNote ? ` (${optNote})` : ''}…`);
+  try {
+    const data = await api(
+      `/api/projects/${encodeURIComponent(current)}/chunks/${encodeURIComponent(sceneId)}/${index}/recreate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ text, language, emotion: emotion || undefined }),
+      },
+    );
+    const key = chunkKey(sceneId, index);
+    chunkPreviewReady.set(key, true);
+    tr.classList.add('has-preview');
+    replaceBtn.disabled = false;
+    previewBtn.disabled = false;
+    if (data.preview?.text != null) ta.value = data.preview.text;
+    const dur = data.preview?.duration;
+    setOutputStatus('preview ready', 'ok');
+    log(
+      `Preview ready for ${sceneId} #${index + 1}` +
+        (dur != null ? ` (${dur}s)` : '') +
+        ' — listen, then Replace.',
+      'ok',
+    );
+    playChunkUrl(chunkAudioUrl(sceneId, index, 'preview'));
+  } finally {
+    recreateBtn.disabled = false;
+  }
+}
+
+async function replaceChunkRow(sceneId, index, replaceBtn) {
+  if (!current) return;
+  replaceBtn.disabled = true;
+  setOutputStatus('replacing…', 'busy');
+  revealOutput();
+  log(`Replacing ${sceneId} chunk ${index + 1}…`);
+  try {
+    const data = await api(
+      `/api/projects/${encodeURIComponent(current)}/chunks/${encodeURIComponent(sceneId)}/${index}/replace`,
+      { method: 'POST', body: '{}' },
+    );
+    chunkPreviewReady.delete(chunkKey(sceneId, index));
+    if (data.script != null) {
+      $('scriptEditor').value = data.script;
+    }
+    setOutputStatus('chunk replaced', 'ok');
+    log(
+      data.textChanged
+        ? `Replaced ${sceneId} #${index + 1} and updated script.md. Make video will use this take.`
+        : `Replaced ${sceneId} #${index + 1}. Make video will use this take.`,
+      'ok',
+    );
+    await refreshChunks();
+  } catch (e) {
+    replaceBtn.disabled = false;
+    throw e;
+  }
+}
+
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -529,9 +743,13 @@ async function refreshTwemojiStatus() {
   }
 }
 
+function emojiBrowseOpen() {
+  return !!$('emojiBrowse')?.open;
+}
+
 async function searchEmoji(q = '') {
   const list = $('emojiResults');
-  if (!list) return;
+  if (!list || !emojiBrowseOpen()) return;
   const data = await api(`/api/twemoji/search?q=${encodeURIComponent(q || '')}`);
   list.innerHTML = '';
   if (!data.ready) {
@@ -651,7 +869,7 @@ async function saveProject() {
   if (!current) return;
   syncTargetSecondsToEditor();
   syncChromeToEditor();
-  await api(`/api/projects/${encodeURIComponent(current)}/files`, {
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/files`, {
     method: 'PUT',
     body: JSON.stringify({
       video: $('videoEditor').value,
@@ -660,6 +878,15 @@ async function saveProject() {
       scenes: $('scenesEditor').value,
     }),
   });
+  if (data?.scenes != null) {
+    $('scenesEditor').value = data.scenes;
+    if (data.photoFirstFilled) {
+      log(
+        `filled ${data.photoFirstFilled} photo-first scene(s) with emoji:camera (split/figure/bleed need image)`,
+        'ok',
+      );
+    }
+  }
   setOutputStatus('saved', 'ok');
   log('saved', 'ok');
   revealOutput();
@@ -674,12 +901,126 @@ async function saveProject() {
   }
 }
 
+function runGenerateStream({ title, lang, storyboard, targetSeconds, signal }) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(current)}/generate-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, lang, storyboard, targetSeconds }),
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        try {
+          const body = JSON.parse(text);
+          reject(Object.assign(new Error(body.error || body.message || text), { body }));
+        } catch {
+          reject(new Error(text || res.statusText));
+        }
+        return;
+      }
+      const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(
+            Object.assign(new Error('Autogenerate stopped.'), {
+              name: 'AbortError',
+              body: { code: 'cancelled' },
+            }),
+          );
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload = null;
+      let errPayload = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const lines = part.split('\n');
+          let event = 'message';
+          let data = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (event === 'status') {
+            if (payload.state === 'started') setOutputStatus('generating…', 'busy');
+            else if (payload.state === 'done') setOutputStatus('generated', 'ok');
+            else if (payload.state === 'cancelled') setOutputStatus('stopped', '');
+            else if (payload.state === 'error') setOutputStatus('error', 'err');
+          } else if (event === 'log') {
+            const line = payload.line || '';
+            const cls = line.startsWith('thinking:') || line.includes('model thinking')
+              ? 'muted'
+              : '';
+            log(line, cls);
+            setOutputStatus('generating…', 'busy');
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            errPayload = payload;
+          }
+        }
+      }
+      signal?.removeEventListener?.('abort', onAbort);
+      if (errPayload) {
+        const err = new Error(errPayload.message || 'generate failed');
+        err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(
+          Object.assign(new Error('Autogenerate stopped.'), {
+            name: 'AbortError',
+            body: { code: 'cancelled' },
+          }),
+        );
+        return;
+      }
+      resolve(donePayload || { ok: true });
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
+      reject(e);
+    }
+  });
+}
+
 async function autogenerate() {
   if (!current) return;
+  if (makeAbort) {
+    makeAbort.abort();
+    makeAbort = null;
+  }
   clearLog();
   setOutputStatus('generating…', 'busy');
   revealOutput();
   log('Autogenerating via Settings LLM (local Gemma or MiniMax)…');
+  makeAbort = new AbortController();
+  setMakeRunning(true);
   try {
     let video;
     try {
@@ -698,9 +1039,12 @@ async function autogenerate() {
     const lang = video.lang || 'en';
     const storyboard = $('storyboardEditor') ? $('storyboardEditor').value : '';
     log(`Target length ${targetSeconds}s (Project tab)…`);
-    const data = await api(`/api/projects/${encodeURIComponent(current)}/generate`, {
-      method: 'POST',
-      body: JSON.stringify({ title, lang, storyboard, targetSeconds }),
+    const data = await runGenerateStream({
+      title,
+      lang,
+      storyboard,
+      targetSeconds,
+      signal: makeAbort.signal,
     });
     $('videoEditor').value = data.video;
     ensureTargetSeconds(targetSeconds);
@@ -730,25 +1074,98 @@ async function autogenerate() {
     );
     revealOutput();
   } catch (e) {
+    if (e?.name === 'AbortError' || e?.body?.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      log('Autogenerate stopped.', '');
+      revealOutput();
+      return;
+    }
     setOutputStatus('error', 'err');
     const hint = e.body?.hint ? `\n${e.body.hint}` : '';
     log((e.message || 'generate failed') + hint, 'err');
     revealOutput();
+  } finally {
+    makeAbort = null;
+    setMakeRunning(false);
   }
+}
+
+async function projectHasVoiceChunks() {
+  if (!current) return false;
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(current)}/chunks`);
+    return (data.chunks?.length || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Ask whether to reuse on-disk voice or force full TTS. null = cancelled. */
+function askMakeVoiceMode() {
+  return new Promise((resolve) => {
+    const modal = $('makeVoiceModal');
+    if (!modal) {
+      resolve('reuse');
+      return;
+    }
+    const finish = (choice) => {
+      modal.classList.add('hidden');
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(choice);
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      }
+    };
+    $('makeVoiceReuse').onclick = () => finish('reuse');
+    $('makeVoiceRecreate').onclick = () => finish('recreate');
+    $('makeVoiceCancel').onclick = () => finish(null);
+    $('makeVoiceClose').onclick = () => finish(null);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+    modal.classList.remove('hidden');
+    $('makeVoiceReuse')?.focus();
+  });
 }
 
 async function runMake({ dryRun = false } = {}) {
   if (!current) return;
+  if (makeAbort) {
+    makeAbort.abort();
+    makeAbort = null;
+  }
+
+  let force = false;
+  if (!dryRun) {
+    const hasVoice = await projectHasVoiceChunks();
+    if (hasVoice) {
+      const choice = await askMakeVoiceMode();
+      if (choice == null) return;
+      force = choice === 'recreate';
+    }
+  }
+
   await saveProject();
   clearLog();
   setOutputStatus(dryRun ? 'dry-run…' : 'making…', 'busy');
   revealOutput();
-  log(dryRun ? 'dry-run…' : 'make… (this can take a while)');
-  $('makeBtn').disabled = true;
-  $('dryBtn').disabled = true;
-  $('generateBtn').disabled = true;
+  if (dryRun) {
+    log('dry-run…');
+  } else if (force) {
+    log('make… recreating all voice chunks, then render (this can take a while)');
+  } else {
+    log('make… reusing existing voice chunks where present (this can take a while)');
+  }
+  makeAbort = new AbortController();
+  setMakeRunning(true);
   try {
-    const result = await runMakeStream({ dryRun });
+    const result = await runMakeStream({ dryRun, force, signal: makeAbort.signal });
     if (result.out) refreshPlayer(true);
     setOutputStatus(dryRun ? 'dry-run ok' : 'ready', 'ok');
     const summary = String(result.message || '')
@@ -758,8 +1175,18 @@ async function runMake({ dryRun = false } = {}) {
     log(summary || (dryRun ? 'dry-run complete' : 'done'), 'ok');
     revealOutput();
     await refreshProjects();
+    if (!dryRun) {
+      chunkPreviewReady.clear();
+      await refreshChunks().catch(() => {});
+    }
   } catch (err) {
     const b = err.body || {};
+    if (err.name === 'AbortError' || b.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      log('Make stopped.', '');
+      revealOutput();
+      return;
+    }
     setOutputStatus('error', 'err');
     log(
       [err.message, b.path && `path: ${b.path}`, b.rule && `rule: ${b.rule}`, b.hint && `hint: ${b.hint}`]
@@ -769,19 +1196,26 @@ async function runMake({ dryRun = false } = {}) {
     );
     revealOutput();
   } finally {
-    $('makeBtn').disabled = false;
-    $('dryBtn').disabled = false;
-    $('generateBtn').disabled = false;
+    makeAbort = null;
+    setMakeRunning(false);
   }
 }
 
-function runMakeStream({ dryRun }) {
+function stopMake() {
+  if (!makeAbort) return;
+  log('Stopping…');
+  setOutputStatus('stopping…', 'busy');
+  makeAbort.abort();
+}
+
+function runMakeStream({ dryRun, force = false, signal }) {
   return new Promise(async (resolve, reject) => {
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(current)}/make-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dryRun, draft: true }),
+        body: JSON.stringify({ dryRun, draft: true, force: !!force }),
+        signal,
       });
       if (!res.ok || !res.body) {
         const text = await res.text();
@@ -794,6 +1228,17 @@ function runMakeStream({ dryRun }) {
         return;
       }
       const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(Object.assign(new Error('Make stopped.'), { name: 'AbortError', body: { code: 'cancelled' } }));
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
       const decoder = new TextDecoder();
       let buffer = '';
       let donePayload = null;
@@ -825,6 +1270,8 @@ function runMakeStream({ dryRun }) {
               setOutputStatus(payload.dryRun ? 'dry-run…' : 'making…', 'busy');
             } else if (state === 'done') {
               setOutputStatus(dryRun ? 'dry-run ok' : 'ready', 'ok');
+            } else if (state === 'cancelled') {
+              setOutputStatus('stopped', '');
             } else if (state === 'error') {
               setOutputStatus('error', 'err');
             }
@@ -839,14 +1286,24 @@ function runMakeStream({ dryRun }) {
           }
         }
       }
+      signal?.removeEventListener?.('abort', onAbort);
       if (errPayload) {
         const err = new Error(errPayload.message || 'make failed');
         err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
         reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(Object.assign(new Error('Make stopped.'), { name: 'AbortError', body: { code: 'cancelled' } }));
         return;
       }
       resolve(donePayload || { ok: true, message: 'done' });
     } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
       reject(e);
     }
   });
@@ -1137,6 +1594,9 @@ $('saveBtn').addEventListener('click', () => saveProject().catch((e) => log(e.me
 $('generateBtn').addEventListener('click', () => autogenerate());
 $('dryBtn').addEventListener('click', () => runMake({ dryRun: true }));
 $('makeBtn').addEventListener('click', () => runMake({ dryRun: false }));
+if ($('stopMakeBtn')) {
+  $('stopMakeBtn').addEventListener('click', () => stopMake());
+}
 if ($('assetFileInput')) {
   $('assetFileInput').addEventListener('change', (e) => {
     const files = e.target.files;
@@ -1171,12 +1631,26 @@ if ($('emojiSearch')) {
     }, 200);
   });
 }
+if ($('emojiBrowse')) {
+  $('emojiBrowse').addEventListener('toggle', () => {
+    if (emojiBrowseOpen()) {
+      searchEmoji($('emojiSearch')?.value || '').catch((e) => log(e.message, 'err'));
+    }
+  });
+}
 document.querySelectorAll('.tab').forEach((t) => {
   if (t.dataset.tab === 'assets') {
     t.addEventListener('click', () => {
       refreshAssets().catch(() => {});
       refreshTwemojiStatus().catch(() => {});
-      searchEmoji($('emojiSearch')?.value || '').catch(() => {});
+      if (emojiBrowseOpen()) {
+        searchEmoji($('emojiSearch')?.value || '').catch(() => {});
+      }
+    });
+  }
+  if (t.dataset.tab === 'chunks') {
+    t.addEventListener('click', () => {
+      refreshChunks().catch((e) => log(e.message, 'err'));
     });
   }
 });

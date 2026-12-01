@@ -475,6 +475,15 @@ button:disabled {
   justify-content: flex-end;
 }
 
+.make-voice-card {
+  max-width: 32rem;
+}
+
+.make-voice-actions {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .modal-head h2 {
   margin: 0;
   font-family: var(--font-display);
@@ -800,17 +809,98 @@ button:disabled {
   align-items: center;
 }
 
-.assets-upload {
+.emoji-browse {
+  margin: 0.35rem 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.emoji-browse > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 0.7rem 1rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+  user-select: none;
+}
+
+.emoji-browse > summary::-webkit-details-marker {
+  display: none;
+}
+
+.emoji-browse > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1rem;
+  color: var(--muted);
+  transition: transform var(--duration) var(--ease);
+}
+
+.emoji-browse[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.emoji-browse > summary:hover {
+  background: var(--chip);
+}
+
+.emoji-browse-body {
+  padding: 0 1rem 0.85rem;
+  border-top: 1px solid var(--line);
+}
+
+.emoji-browse-body label {
+  margin-top: 0.65rem;
+}
+
+.emoji-browse .emoji-results {
+  max-height: min(40vh, 18rem);
+  overflow: auto;
+  margin-top: 0.5rem;
+}
+
+/* Match toolbar <button.secondary> (override .pane label column/uppercase). */
+.assets-toolbar .assets-upload {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
   cursor: pointer;
   margin: 0;
-  padding: 0.45rem 0.9rem;
-  border-radius: 0.85rem;
+  box-sizing: border-box;
+  min-height: var(--touch);
+  padding: 0.55rem 1.1rem;
+  border-radius: 999px;
   border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  transition:
+    background var(--duration) var(--ease),
+    border-color var(--duration) var(--ease),
+    color var(--duration) var(--ease),
+    filter var(--duration) var(--ease),
+    transform 150ms var(--ease),
+    opacity var(--duration) var(--ease);
+}
+
+.assets-toolbar .assets-upload:hover {
   background: var(--chip);
-  font-size: 0.875rem;
-  font-weight: 500;
+}
+
+.assets-toolbar .assets-upload:active {
+  transform: scale(0.98);
 }
 
 .assets-list {
@@ -850,6 +940,123 @@ button:disabled {
 .asset-meta code {
   font-size: 0.8rem;
   word-break: break-all;
+}
+
+.chunks-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: flex-end;
+  margin: 0.65rem 0 0.35rem;
+}
+
+.chunks-toolbar label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+
+.chunks-toolbar select {
+  min-width: 11rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  padding: 0.4rem 0.55rem;
+}
+
+.chunk-player {
+  width: 100%;
+  max-width: 28rem;
+  margin: 0.5rem 0 0.85rem;
+  height: 2.25rem;
+}
+
+.chunks-table-wrap {
+  overflow: auto;
+  max-height: min(60vh, 32rem);
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--card);
+}
+
+.chunks-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.chunks-table th,
+.chunks-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.chunks-table th {
+  position: sticky;
+  top: 0;
+  background: var(--chip);
+  font-weight: 600;
+  z-index: 1;
+}
+
+.chunks-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.chunks-table .chunk-scene {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.chunks-table .chunk-idx {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  width: 2rem;
+}
+
+.chunks-table .chunk-dur {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.chunks-table .chunk-text {
+  width: 100%;
+  min-width: 12rem;
+  min-height: 2.75rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.35;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--field);
+  color: var(--ink);
+}
+
+.chunks-table .chunk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-width: 11rem;
+}
+
+.chunks-table .chunk-actions button {
+  font-size: 0.8rem;
+  padding: 0.35rem 0.55rem;
+}
+
+.chunks-table tr.has-preview {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .empty code,

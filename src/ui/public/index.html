@@ -151,6 +151,15 @@
               <button id="saveBtn" type="button">Save</button>
               <button id="dryBtn" type="button" class="secondary">Dry-run</button>
               <button id="makeBtn" type="button" class="primary">Make video</button>
+              <button
+                id="stopMakeBtn"
+                type="button"
+                class="secondary"
+                disabled
+                title="Stop Make, Dry-run, or Autogenerate"
+              >
+                Stop
+              </button>
             </div>
           </header>
 
@@ -175,6 +184,9 @@
             </button>
             <button type="button" class="tab" role="tab" id="tab-assets" data-tab="assets" aria-controls="panel-assets" aria-selected="false" tabindex="-1">
               Assets
+            </button>
+            <button type="button" class="tab" role="tab" id="tab-chunks" data-tab="chunks" aria-controls="panel-chunks" aria-selected="false" tabindex="-1">
+              Chunks
             </button>
           </div>
 
@@ -255,11 +267,66 @@
                 </button>
               </div>
               <p id="twemojiStatus" class="hint muted" role="status"></p>
-              <label for="emojiSearch">Search emoji shortcodes</label>
-              <input id="emojiSearch" type="search" placeholder="rocket, lock, fire…" autocomplete="off" />
-              <ul id="emojiResults" class="assets-list emoji-results" aria-label="Twemoji search"></ul>
+              <details id="emojiBrowse" class="emoji-browse">
+                <summary>Browse emoji shortcodes</summary>
+                <div class="emoji-browse-body">
+                  <label for="emojiSearch">Search</label>
+                  <input id="emojiSearch" type="search" placeholder="rocket, lock, fire…" autocomplete="off" />
+                  <ul id="emojiResults" class="assets-list emoji-results" aria-label="Twemoji search"></ul>
+                </div>
+              </details>
               <h3 class="settings-section">Uploaded photos</h3>
               <ul id="assetsList" class="assets-list" aria-label="Project assets"></ul>
+            </div>
+            <div class="pane tab-panel" role="tabpanel" id="panel-chunks" data-panel="chunks" aria-labelledby="tab-chunks" hidden>
+              <p class="hint">
+                After Make (or voice), listen to each TTS chunk. Recreate for a new take (optionally edit
+                the text first), then Replace. Make video reuses the latest scene audio.
+              </p>
+              <div class="chunks-toolbar" aria-label="Recreate options">
+                <label for="chunkDramaLanguage"
+                  >Drama language
+                  <select id="chunkDramaLanguage" title="Per-take Drama language hint">
+                    <option value="auto">auto (from Settings)</option>
+                    <option value="en">en</option>
+                    <option value="zh-CN">zh-CN</option>
+                    <option value="zh-HK">zh-HK</option>
+                  </select>
+                </label>
+                <label for="chunkEmotion"
+                  >Emotion
+                  <select id="chunkEmotion" title="Inject a Drama direction for this take">
+                    <option value="">Keep text (no change)</option>
+                    <option value="calm, clear explainer">Calm / clear</option>
+                    <option value="warm, friendly">Warm / friendly</option>
+                    <option value="serious, measured">Serious / measured</option>
+                    <option value="soft, gentle">Soft / gentle</option>
+                    <option value="energetic, bright">Energetic</option>
+                    <option value="emphatic">Emphatic</option>
+                    <option value="whisper">Whisper</option>
+                  </select>
+                </label>
+              </div>
+              <p class="hint muted">
+                Language hint and emotion apply on <strong>Recreate</strong> (Drama). Emotion prepends a
+                <code>[direction]</code>; Replace writes it into the chunk text / script.
+              </p>
+              <p id="chunksStatus" class="hint muted" role="status"></p>
+              <audio id="chunkPlayer" controls class="chunk-player" preload="none"></audio>
+              <div class="chunks-table-wrap">
+                <table class="chunks-table" aria-label="Voice chunks">
+                  <thead>
+                    <tr>
+                      <th scope="col">Scene</th>
+                      <th scope="col">#</th>
+                      <th scope="col">Text</th>
+                      <th scope="col">Dur</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="chunksBody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -273,6 +340,36 @@
           </section>
         </div>
       </main>
+    </div>
+    <div id="makeVoiceModal" class="modal hidden" role="dialog" aria-labelledby="makeVoiceTitle" aria-modal="true">
+      <div class="modal-card make-voice-card">
+        <div class="modal-head">
+          <div>
+            <p class="eyebrow">Make video</p>
+            <h2 id="makeVoiceTitle">Voice chunks</h2>
+          </div>
+          <button id="makeVoiceClose" type="button" class="icon-btn" aria-label="Cancel">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="makeVoiceHint">
+            This project already has voice chunks (including any Chunks-tab replaces). Choose whether Make
+            should keep them or synthesize everything again.
+          </p>
+        </div>
+        <div class="modal-foot make-voice-actions">
+          <button id="makeVoiceCancel" type="button" class="secondary">Cancel</button>
+          <button id="makeVoiceRecreate" type="button" class="secondary" title="Ignore on-disk voice and run TTS for every scene">
+            Recreate all chunks
+          </button>
+          <button id="makeVoiceReuse" type="button" class="primary" title="Keep existing scene audio; only synth missing scenes">
+            Reuse existing chunks
+          </button>
+        </div>
+      </div>
     </div>
     <div id="settingsModal" class="modal hidden" role="dialog" aria-labelledby="settingsTitle" aria-modal="true">
       <div class="modal-card">

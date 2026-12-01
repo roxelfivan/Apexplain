@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.5 — 2026-12-01
+
+### Added
+- **Chunks** tab: list TTS takes per scene, listen, **Recreate** (new take; optional Drama language + emotion), and **Replace** (new take and/or edit spoken text synced into `script.md`)
+- Make **voice reuse** by default (keep on-disk / cache hits); UI modal to reuse vs recreate-all (`--force`); **Stop** cancels in-flight Make
+- Autogenerate **live model thinking** in the Output pane (MiniMax / tagged reasoning stream)
+- Photo-first safety net: `split` / `figure` / `bleed` missing `"image"` get `emoji:camera` on normalize, finalize, and Save so Make no longer fails `requireImage`
+
+### Changed
+- Drama recreate path accepts language override + emotion presets; Make/ffmpeg/render honor abort signals more cleanly
+- Assets upload / emoji browser polish in the local UI (aligned Upload Photo, collapsible emoji picker)
+
 ## 0.1.4 — 2026-12-01
 
 ### Added

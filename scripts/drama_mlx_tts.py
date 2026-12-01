@@ -39,6 +39,7 @@ def synthesize(
     text: str,
     out_path: str,
     *,
+    language: str | None = None,
     ref_audio: str | None = None,
     ref_text: str | None = None,
 ) -> dict:
@@ -50,6 +51,10 @@ def synthesize(
         raise ValueError("empty text")
 
     kwargs = {"text": text, "stream": False}
+    language = (language or "").strip() or None
+    if language:
+        # Fish / Drama APIs accept language; ignore if this mlx-audio build rejects it.
+        kwargs["language"] = language
     ref_audio = (ref_audio or "").strip() or None
     ref_text = (ref_text or "").strip() or None
     if ref_audio:
@@ -63,7 +68,12 @@ def synthesize(
 
     chunks = []
     sample_rate = 44100
-    for result in model.generate(**kwargs):
+    try:
+        gen = model.generate(**kwargs)
+    except TypeError:
+        kwargs.pop("language", None)
+        gen = model.generate(**kwargs)
+    for result in gen:
         audio = getattr(result, "audio", None)
         if audio is None:
             continue
@@ -114,6 +124,7 @@ def run_worker(model_path: str):
                 model,
                 req.get("text") or "",
                 out,
+                language=req.get("language"),
                 ref_audio=req.get("ref_audio") or req.get("refAudio"),
                 ref_text=req.get("ref_text") or req.get("refText"),
             )
@@ -166,12 +177,20 @@ def make_handler(model, model_path: str):
                 self._send(400, b'{"ok":false,"error":"invalid json"}', "application/json")
                 return
             text = body.get("input") or body.get("text") or ""
+            language = body.get("language")
             ref_audio = body.get("ref_audio") or body.get("refAudio")
             ref_text = body.get("ref_text") or body.get("refText")
             try:
                 fd, out = tempfile.mkstemp(suffix=".wav", prefix="apexplain-drama-http-")
                 os.close(fd)
-                synthesize(model, text, out, ref_audio=ref_audio, ref_text=ref_text)
+                synthesize(
+                    model,
+                    text,
+                    out,
+                    language=language,
+                    ref_audio=ref_audio,
+                    ref_text=ref_text,
+                )
                 data = Path(out).read_bytes()
                 try:
                     os.unlink(out)

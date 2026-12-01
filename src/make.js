@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ApexError } from './errors.js';
+import { ApexError, throwIfAborted } from './errors.js';
 import { displayPath, loadProject } from './project.js';
 import {
   buildEstimatedTimeline,
@@ -115,9 +115,10 @@ export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
 /**
  * Run Kokoro TTS (cached), write measured timeline.
  */
-export async function makeVoiceOnly(dir, { force = false, log = logLine } = {}) {
+export async function makeVoiceOnly(dir, { force = false, log = logLine, signal } = {}) {
+  throwIfAborted(signal);
   const project = loadProject(dir);
-  const voices = await synthesize(project, { force, log });
+  const voices = await synthesize(project, { force, log, signal });
   const timeline = buildMeasuredTimeline(project, voices);
   const timelineFile = writeTimeline(project.paths, timeline);
 
@@ -164,7 +165,8 @@ export async function makeVoiceOnly(dir, { force = false, log = logLine } = {}) 
 /**
  * Full pipeline: validate → voice → layout-check → render → mux.
  */
-export async function makeFull(dir, { force = false, draft = false, log = logLine } = {}) {
+export async function makeFull(dir, { force = false, draft = false, log = logLine, signal } = {}) {
+  throwIfAborted(signal);
   const project = loadProject(dir);
   log(`make ${displayPath(project.paths.root)}`);
   checkProjectAssets(project.paths.root, project.scenes);
@@ -172,8 +174,10 @@ export async function makeFull(dir, { force = false, draft = false, log = logLin
   // Layout check on estimated timeline first (cheap fail before TTS).
   const estimated = buildEstimatedTimeline(project);
   checkProjectLayouts(project, estimated);
+  throwIfAborted(signal);
 
-  const voices = await synthesize(project, { force, log });
+  const voices = await synthesize(project, { force, log, signal });
+  throwIfAborted(signal);
   const timeline = buildMeasuredTimeline(project, voices);
   writeTimeline(project.paths, timeline);
 
@@ -189,8 +193,9 @@ export async function makeFull(dir, { force = false, draft = false, log = logLin
 
   // Re-check layouts against measured cue times.
   checkProjectLayouts(project, timeline);
+  throwIfAborted(signal);
 
-  const rendered = await renderVideo(project, timeline, { draft, log });
+  const rendered = await renderVideo(project, timeline, { draft, log, signal });
 
   const lines = [
     `make ${displayPath(project.paths.root)}`,
@@ -220,12 +225,14 @@ export async function makeFull(dir, { force = false, draft = false, log = logLin
 
 export async function make(dir, opts = {}) {
   const log = opts.log || logLine;
-  if (opts.voiceOnly) return makeVoiceOnly(dir, { force: !!opts.force, log });
+  const signal = opts.signal;
+  throwIfAborted(signal);
+  if (opts.voiceOnly) return makeVoiceOnly(dir, { force: !!opts.force, log, signal });
   if (opts.dryRun || opts.estimate) {
     return makeDryRun(dir, {
       estimateOnly: !!opts.estimate && !opts.dryRun,
       log,
     });
   }
-  return makeFull(dir, { force: !!opts.force, draft: !!opts.draft, log });
+  return makeFull(dir, { force: !!opts.force, draft: !!opts.draft, log, signal });
 }

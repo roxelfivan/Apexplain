@@ -3,7 +3,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { ApexError } from './errors.js';
+import { ApexError, cancelledError, throwIfAborted } from './errors.js';
 
 const require = createRequire(import.meta.url);
 
@@ -40,25 +40,55 @@ export function ffmpegVersion() {
   }
 }
 
-export function runFfmpeg(args, { input } = {}) {
+export function runFfmpeg(args, { input, signal } = {}) {
+  throwIfAborted(signal);
   const bin = ffmpegPath();
   return new Promise((resolve, reject) => {
     const p = spawn(bin, ['-hide_banner', '-y', ...args], {
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let err = '';
+    let settled = false;
+    const onAbort = () => {
+      try {
+        p.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+      if (!settled) {
+        settled = true;
+        reject(cancelledError());
+      }
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     p.stderr.on('data', (d) => {
       err += d;
     });
-    p.on('error', (e) =>
+    p.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener?.('abort', onAbort);
       reject(
         new ApexError(`ffmpeg could not start: ${e.message}`, {
           code: 'ffmpeg',
           rule: 'spawn',
         }),
-      ),
-    );
+      );
+    });
     p.on('close', (code) => {
+      signal?.removeEventListener?.('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      if (signal?.aborted) {
+        reject(cancelledError());
+        return;
+      }
       if (code === 0) resolve({ stderr: err });
       else {
         reject(

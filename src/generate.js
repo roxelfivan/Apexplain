@@ -8,17 +8,22 @@
  */
 import { assignAssetsWithLlm, tagProjectAssets } from './asset-tags.js';
 import { assignUnusedAssets } from './assets.js';
-import { ApexError } from './errors.js';
+import { ApexError, throwIfAborted } from './errors.js';
 import { completeChat, llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
-import { parseLlmExplainer } from './llm/parse.js';
+import {
+  ensurePhotoFirstImages,
+  extractReasoning,
+  logModelThinking,
+  parseLlmExplainer,
+} from './llm/parse.js';
 import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
 import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { assignEmojiToScenes } from './twemoji.js';
 import { toTradHk, zhCopy } from './zh.js';
 
-const WIKI_UA = 'Apexplain/0.1.4 (local explainer; https://github.com/roxelfivan/Apexplain)';
+const WIKI_UA = 'Apexplain/0.1.5 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
 const SKIP_SECTIONS =
   /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;
@@ -523,6 +528,13 @@ export async function finalizeGeneratedScenes(
   if (emojiAssigned) {
     log(`autogenerate: assigned ${emojiAssigned} emoji image(s)`);
   }
+  // Last line of defense: photo-first layouts must never ship without image.
+  const filled = ensurePhotoFirstImages(next);
+  next = filled.scenes;
+  if (filled.filled) {
+    log(`autogenerate: filled ${filled.filled} photo-first image(s) with emoji fallback`);
+    emojiAssigned += filled.filled;
+  }
   return { scenes: next, assetsAssigned, emojiAssigned };
 }
 
@@ -539,7 +551,9 @@ export async function generateExplainer({
   completeMatch,
   completeVision,
   log = () => {},
+  signal,
 } = {}) {
+  throwIfAborted(signal);
   const topic = String(title || 'this topic').trim() || 'this topic';
   const subject = extractSubject(topic);
   const intent = detectIntent(topic);
@@ -619,7 +633,6 @@ export async function generateExplainer({
     assetCatalog,
   });
   const maxTokens = llmMaxOutputTokens(targetSeconds);
-  const run = complete || ((msgs, opts) => completeChat(msgs, opts));
   const middleN = outline.filter((b) => b.role === 'middle').length;
   log(
     `autogenerate: ${complete ? 'injected' : settings.provider} · ${intent} · ${subject}` +
@@ -629,6 +642,90 @@ export async function generateExplainer({
         ? ` · ${Math.round(Number(targetSeconds))}s · ${middleN} middles · maxTokens ${maxTokens}`
         : ''),
   );
+
+  /** Live "thinking: …" lines from MiniMax reasoning_content or think/reasoning tags. */
+  function makeThinkingDeltaLogger() {
+    let open = false;
+    let buf = '';
+    let lastFlush = 0;
+    let inThinkTag = false;
+    const flush = (force = false) => {
+      if (!buf) return;
+      if (!force && Date.now() - lastFlush < 350 && buf.length < 80) return;
+      if (!open) {
+        log('── model thinking ──');
+        open = true;
+      }
+      const parts = buf.split(/\n/);
+      buf = parts.pop() || '';
+      for (const line of parts) log(line ? `thinking: ${line}` : 'thinking:');
+      lastFlush = Date.now();
+    };
+    return {
+      onDelta({ content = '', reasoning = '' } = {}) {
+        if (reasoning) {
+          buf += reasoning;
+          flush();
+          return;
+        }
+        if (!content) return;
+        // Track <think>…</think> (and reasoning) inside streamed content.
+        let i = 0;
+        while (i < content.length) {
+          if (!inThinkTag) {
+            const openThink = content.slice(i).match(/^<(think|reasoning)\b[^>]*>/i);
+            if (openThink) {
+              inThinkTag = true;
+              i += openThink[0].length;
+              continue;
+            }
+            i += 1;
+            continue;
+          }
+          const close = content.slice(i).match(/^<\/(think|reasoning)>/i);
+          if (close) {
+            flush(true);
+            inThinkTag = false;
+            i += close[0].length;
+            continue;
+          }
+          buf += content[i];
+          i += 1;
+          if (buf.length >= 80 || buf.includes('\n')) flush();
+        }
+      },
+      finish(fullText) {
+        flush(true);
+        if (buf) {
+          if (!open) {
+            log('── model thinking ──');
+            open = true;
+          }
+          for (const line of buf.split(/\n/)) log(line ? `thinking: ${line}` : 'thinking:');
+          buf = '';
+        }
+        const { reasoning } = extractReasoning(fullText);
+        if (reasoning && !open) logModelThinking(log, reasoning);
+        else if (open) log('── end thinking ──');
+      },
+    };
+  }
+
+  const run =
+    complete ||
+    ((msgs, opts) => {
+      const think = makeThinkingDeltaLogger();
+      return completeChat(msgs, {
+        ...opts,
+        onDelta: (d) => {
+          think.onDelta(d);
+          opts?.onDelta?.(d);
+        },
+      }).then((text) => {
+        think.finish(text);
+        return text;
+      });
+    });
 
   const pack = async (parsed) => {
     const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
@@ -657,7 +754,7 @@ export async function generateExplainer({
     };
   };
 
-  let text = await run(messages, { log, settings, maxTokens });
+  let text = await run(messages, { log, settings, maxTokens, signal });
   try {
     return await pack(parseLlmExplainer(text));
   } catch (first) {
@@ -673,7 +770,7 @@ export async function generateExplainer({
             `{ "script": "...markdown...", "scenes": { ... } }. Keep the FULL length budget — do not shorten. No markdown fences if possible.`,
         },
       ],
-      { log, settings, maxTokens },
+      { log, settings, maxTokens, signal },
     );
     return await pack(parseLlmExplainer(text));
   }
@@ -729,7 +826,16 @@ export function applyOutlineLayouts(scenes, outline) {
     } else if (scene.title != null) {
       out[id] = { ...scene, layout: 'title' };
     } else {
-      out[id] = { ...scene, layout: fallback };
+      let layout = fallback;
+      // Never promote to photo-first without an image (Make would fail requireImage).
+      if (
+        (layout === 'split' || layout === 'figure' || layout === 'bleed') &&
+        !(scene.image != null && String(scene.image).trim())
+      ) {
+        layout =
+          hints.find((h) => h !== 'split' && h !== 'figure' && h !== 'bleed') || 'title';
+      }
+      out[id] = { ...scene, layout };
     }
   }
   return out;

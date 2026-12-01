@@ -30,7 +30,7 @@ export function llmReady(settings = loadLlmSettings()) {
 
 export async function completeChat(
   messages,
-  { log = () => {}, settings, signal, maxTokens, model } = {},
+  { log = () => {}, settings, signal, maxTokens, model, onDelta } = {},
 ) {
   const cfg = settings || loadLlmSettings();
   const ready = llmReady(cfg);
@@ -42,7 +42,7 @@ export async function completeChat(
       hint: ready.fix,
     });
   }
-  const opts = { log, signal, maxTokens, model };
+  const opts = { log, signal, maxTokens, model, onDelta };
   if (usesLocalGemma(cfg.provider)) {
     return completeGemma(messages, cfg, opts);
   }
@@ -55,7 +55,7 @@ export async function completeChat(
  */
 export async function completeMinimaxVision(
   messages,
-  { log = () => {}, settings, signal, maxTokens } = {},
+  { log = () => {}, settings, signal, maxTokens, onDelta } = {},
 ) {
   const cfg = settings || loadLlmSettings();
   const key =
@@ -82,7 +82,7 @@ export async function completeMinimaxVision(
     model: cfg.model,
   };
   const model = resolveMinimaxVisionModel(cfg.model);
-  return completeMinimax(messages, visionSettings, { log, signal, maxTokens, model });
+  return completeMinimax(messages, visionSettings, { log, signal, maxTokens, model, onDelta });
 }
 
 /** True when a MiniMax API key is available for vision tagging. */

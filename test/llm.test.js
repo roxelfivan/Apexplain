@@ -18,7 +18,7 @@ import {
   saveLlmSettings,
 } from '../src/llm/config.js';
 import { llmReady } from '../src/llm/complete.js';
-import { normalizeLlmScenes, parseLlmExplainer } from '../src/llm/parse.js';
+import { extractReasoning, normalizeLlmScenes, parseLlmExplainer } from '../src/llm/parse.js';
 
 const prevConfig = process.env.APEXPLAIN_CONFIG;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-llm-'));
@@ -96,6 +96,14 @@ describe('parse LLM explainer JSON', () => {
 
   it('rejects missing script', () => {
     assert.throws(() => parseLlmExplainer('{"scenes":{}}'), /missing string "script"/);
+  });
+
+  it('extractReasoning separates think blocks from JSON body', () => {
+    const { reasoning, body } = extractReasoning(
+      `<think>\nPlan the outline carefully.\n</think>\n{"script":"x","scenes":{}}`,
+    );
+    assert.match(reasoning, /Plan the outline/);
+    assert.equal(body, '{"script":"x","scenes":{}}');
   });
 
   it('strips MiniMax <think> reasoning that contains brace noise like {spoken}', () => {
@@ -189,6 +197,19 @@ describe('normalizeLlmScenes', () => {
     assert.equal(n.mid.items[0].image, 'emoji:rocket');
     assert.equal(n.mid.items[1].image, 'emoji:dart');
     assert.equal(n.mid.items[2].image, undefined);
+  });
+
+  it('fills emoji fallback on photo-first layouts missing image', () => {
+    const n = normalizeLlmScenes({
+      s: { layout: 'split', title: 'Photo', text: 'Claim' },
+      f: { layout: 'figure', text: 'Caption' },
+      b: { layout: 'bleed', title: 'Cover' },
+      keep: { layout: 'split', title: 'Has', text: 'x', image: 'assets/a.jpg' },
+    });
+    assert.equal(n.s.image, 'emoji:camera');
+    assert.equal(n.f.image, 'emoji:camera');
+    assert.equal(n.b.image, 'emoji:camera');
+    assert.equal(n.keep.image, 'assets/a.jpg');
   });
 });
 

@@ -1,7 +1,8 @@
 /** Minimal mono PCM16 WAV helpers. */
 import fs from 'node:fs';
 
-export function writeWav(file, samples, sampleRate) {
+/** Encode mono float samples as a PCM16 WAV Buffer. */
+export function encodeWavBuffer(samples, sampleRate) {
   const data = Buffer.alloc(samples.length * 2);
   for (let i = 0; i < samples.length; i++) {
     const v = Math.max(-1, Math.min(1, samples[i]));
@@ -21,7 +22,11 @@ export function writeWav(file, samples, sampleRate) {
   head.writeUInt16LE(16, 34);
   head.write('data', 36, 'ascii');
   head.writeUInt32LE(data.length, 40);
-  fs.writeFileSync(file, Buffer.concat([head, data]));
+  return Buffer.concat([head, data]);
+}
+
+export function writeWav(file, samples, sampleRate) {
+  fs.writeFileSync(file, encodeWavBuffer(samples, sampleRate));
 }
 
 /** Parse a mono/stereo PCM or float WAV from a Buffer. */

@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApexError } from '../errors.js';
+import { ApexError, cancelledError } from '../errors.js';
 import { doctor } from '../doctor.js';
 import { generateExplainer, slugifyName } from '../generate.js';
+import { ensurePhotoFirstImages } from '../llm/parse.js';
 import { initProject } from '../init.js';
 import { llmReady } from '../llm/complete.js';
 import { LLM_PROVIDERS, publicLlmSettings, saveLlmSettings } from '../llm/config.js';
@@ -51,6 +52,16 @@ import {
   setupTwemoji,
   TWEMOJI_NOTICE,
 } from '../twemoji.js';
+import { DRAMA_LANGUAGES } from '../tts/config.js';
+import { DRAMA_EMOTION_PRESETS } from '../tts/drama-markup.js';
+import {
+  chunkAudioToWavBuffer,
+  listVoiceChunks,
+  previewPaths,
+  readChunkAudio,
+  recreateChunk,
+  replaceChunk,
+} from '../voice-chunks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, 'public');
@@ -375,11 +386,8 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true, removed: name });
     }
 
-    const generateMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/generate$/);
-    if (generateMatch && req.method === 'POST') {
-      const dir = projectDir(decodeURIComponent(generateMatch[1]));
+    async function runProjectGenerate(dir, body, { log = () => {}, signal } = {}) {
       const paths = projectPaths(dir);
-      const body = await readBody(req);
       const video = JSON.parse(fs.readFileSync(paths.video, 'utf8'));
       const title = (body.title || video.title || path.basename(dir)).trim();
       const lang = body.lang || video.lang || 'en';
@@ -387,7 +395,6 @@ async function handleApi(req, res, url) {
       video.lang = lang;
       if (lang === 'zh-CN') video.voice = video.voice || 'drama';
       else if (lang === 'zh-HK') video.voice = video.voice || 'vocello';
-      // Prefer body (UI Target length box); fall back to video.json; default 60.
       const rawTarget =
         body.targetSeconds !== undefined && body.targetSeconds !== null && body.targetSeconds !== ''
           ? Number(body.targetSeconds)
@@ -407,7 +414,6 @@ async function handleApi(req, res, url) {
           storyboard.endsWith('\n') ? storyboard : storyboard + '\n',
         );
       }
-      const logs = [];
       const {
         script,
         scenes,
@@ -423,7 +429,8 @@ async function handleApi(req, res, url) {
         storyboard,
         targetSeconds: video.targetSeconds,
         projectRoot: dir,
-        log: (line) => logs.push(String(line)),
+        log,
+        signal,
       });
       const videoText = JSON.stringify(video, null, 2) + '\n';
       const scenesText = JSON.stringify(scenes, null, 2) + '\n';
@@ -431,7 +438,7 @@ async function handleApi(req, res, url) {
       fs.writeFileSync(paths.script, script.endsWith('\n') ? script : script + '\n');
       fs.writeFileSync(paths.scenes, scenesText);
       loadProject(dir);
-      return sendJson(res, 200, {
+      return {
         ok: true,
         video: videoText,
         script,
@@ -444,8 +451,84 @@ async function handleApi(req, res, url) {
         llm: source || null,
         assetsAssigned: assetsAssigned || 0,
         emojiAssigned: emojiAssigned || 0,
-        logs,
+      };
+    }
+
+    const generateMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/generate$/);
+    if (generateMatch && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(generateMatch[1]));
+      const body = await readBody(req);
+      const logs = [];
+      const result = await runProjectGenerate(dir, body, {
+        log: (line) => logs.push(String(line)),
       });
+      return sendJson(res, 200, { ...result, logs });
+    }
+
+    // Streaming Autogenerate (live progress + model thinking in Output).
+    const generateStream = url.pathname.match(/^\/api\/projects\/([^/]+)\/generate-stream$/);
+    if (generateStream && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(generateStream[1]));
+      const body = await readBody(req);
+      const ac = new AbortController();
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+      };
+      res.on('close', onDisconnect);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (res.socket) res.socket.setNoDelay(true);
+      const send = (event, data) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
+      };
+      const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
+        send('log', { line: String(line) });
+        await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
+      };
+      send('status', { state: 'started' });
+      try {
+        const result = await runProjectGenerate(dir, body, {
+          log: logLine,
+          signal: ac.signal,
+        });
+        send('status', { state: 'done' });
+        send('done', result);
+      } catch (err) {
+        const cancelled =
+          err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'Autogenerate stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
+      }
+      return;
     }
 
     const fileMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/files$/);
@@ -481,8 +564,16 @@ async function handleApi(req, res, url) {
         fs.writeFileSync(paths.script, body.script.endsWith('\n') ? body.script : body.script + '\n');
       }
       if (body.scenes != null) {
-        JSON.parse(body.scenes);
-        fs.writeFileSync(paths.scenes, body.scenes.endsWith('\n') ? body.scenes : body.scenes + '\n');
+        let scenesObj = JSON.parse(body.scenes);
+        const filled = ensurePhotoFirstImages(scenesObj);
+        scenesObj = filled.scenes;
+        const scenesText = JSON.stringify(scenesObj, null, 2) + '\n';
+        fs.writeFileSync(paths.scenes, scenesText);
+        if (filled.filled) {
+          // Return repaired scenes so the editor stays in sync with disk.
+          loadProject(dir);
+          return sendJson(res, 200, { ok: true, scenes: scenesText, photoFirstFilled: filled.filled });
+        }
       }
       // Validate after write.
       loadProject(dir);
@@ -510,6 +601,13 @@ async function handleApi(req, res, url) {
     if (makeStream && req.method === 'POST') {
       const dir = projectDir(decodeURIComponent(makeStream[1]));
       const body = await readBody(req);
+      const ac = new AbortController();
+      // Only treat response close as cancel — req 'close' fires after the POST body
+      // is fully read and would abort Make immediately.
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+      };
+      res.on('close', onDisconnect);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-store, no-transform',
@@ -518,12 +616,19 @@ async function handleApi(req, res, url) {
       });
       if (res.socket) res.socket.setNoDelay(true);
       const send = (event, data) => {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
       };
       // Flush after each log so zh-HK Vocello chunks appear one-by-one like English.
       const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
         send('log', { line: String(line) });
         await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
       };
       send('status', { state: 'started', dryRun: !!body.dryRun });
       try {
@@ -533,20 +638,34 @@ async function handleApi(req, res, url) {
           draft: body.draft !== false,
           force: !!body.force,
           log: logLine,
+          signal: ac.signal,
         });
         send('status', { state: 'done' });
         send('done', result);
       } catch (err) {
-        send('status', { state: 'error' });
-        send('error', {
-          message: err.message,
-          path: err.path,
-          rule: err.rule,
-          hint: err.hint,
-          code: err.code,
-        });
+        const cancelled = err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'Make stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+            hint: 'Stopped from the UI.',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
       }
-      res.end();
       return;
     }
 
@@ -712,6 +831,98 @@ async function handleApi(req, res, url) {
       const filename = decodeURIComponent(assetFile[2]);
       deleteAssetFile(dir, filename);
       return sendJson(res, 200, { ok: true });
+    }
+
+    const chunksList = url.pathname.match(/^\/api\/projects\/([^/]+)\/chunks$/);
+    if (chunksList && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(chunksList[1]));
+      const project = loadProject(dir);
+      const listed = listVoiceChunks(project);
+      return sendJson(res, 200, {
+        ok: true,
+        ...listed,
+        dramaLanguages: DRAMA_LANGUAGES.slice(),
+        emotions: DRAMA_EMOTION_PRESETS.slice(),
+      });
+    }
+
+    const chunkAudio = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/chunks\/([^/]+)\/(\d+)\/audio$/,
+    );
+    if (chunkAudio && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(chunkAudio[1]));
+      const sceneId = decodeURIComponent(chunkAudio[2]);
+      const index = Number(chunkAudio[3]);
+      const project = loadProject(dir);
+      const audio = readChunkAudio(project, sceneId, index);
+      const buf = chunkAudioToWavBuffer(audio.samples, audio.sampleRate);
+      res.writeHead(200, {
+        'Content-Type': 'audio/wav',
+        'Content-Length': buf.length,
+        'Cache-Control': 'no-store',
+      });
+      res.end(buf);
+      return;
+    }
+
+    const chunkPreview = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/chunks\/([^/]+)\/(\d+)\/preview$/,
+    );
+    if (chunkPreview && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(chunkPreview[1]));
+      const sceneId = decodeURIComponent(chunkPreview[2]);
+      const index = Number(chunkPreview[3]);
+      const project = loadProject(dir);
+      const prev = previewPaths(project, sceneId, index);
+      if (!fs.existsSync(prev.wav)) {
+        return sendJson(res, 404, {
+          ok: false,
+          error: 'no preview — Recreate first',
+          code: 'missing_preview',
+        });
+      }
+      const stat = fs.statSync(prev.wav);
+      res.writeHead(200, {
+        'Content-Type': 'audio/wav',
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(prev.wav).pipe(res);
+      return;
+    }
+
+    const chunkRecreate = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/chunks\/([^/]+)\/(\d+)\/recreate$/,
+    );
+    if (chunkRecreate && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(chunkRecreate[1]));
+      const sceneId = decodeURIComponent(chunkRecreate[2]);
+      const index = Number(chunkRecreate[3]);
+      const body = await readBody(req);
+      const project = loadProject(dir);
+      const logs = [];
+      const meta = await recreateChunk(project, sceneId, index, {
+        text: body.text != null ? String(body.text) : undefined,
+        language: body.language != null ? String(body.language) : undefined,
+        emotion: body.emotion != null ? String(body.emotion) : undefined,
+        log: (line) => logs.push(String(line)),
+      });
+      return sendJson(res, 200, { ok: true, preview: meta, logs });
+    }
+
+    const chunkReplace = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/chunks\/([^/]+)\/(\d+)\/replace$/,
+    );
+    if (chunkReplace && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(chunkReplace[1]));
+      const sceneId = decodeURIComponent(chunkReplace[2]);
+      const index = Number(chunkReplace[3]);
+      const project = loadProject(dir);
+      const logs = [];
+      const result = await replaceChunk(project, sceneId, index, {
+        log: (line) => logs.push(String(line)),
+      });
+      return sendJson(res, 200, { ...result, logs });
     }
 
     const videoMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/video\.mp4$/);

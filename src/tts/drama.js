@@ -432,7 +432,10 @@ function ensureMlxWorker({ log = () => {} } = {}) {
   return mlxWorkerReady.promise;
 }
 
-async function mlxGenerate(text, { log = () => {}, refAudio = '', refText = '' } = {}) {
+async function mlxGenerate(
+  text,
+  { log = () => {}, language = '', refAudio = '', refText = '' } = {},
+) {
   await ensureMlxWorker({ log });
   const child = mlxWorker;
   if (!child?._pending) {
@@ -466,6 +469,7 @@ async function mlxGenerate(text, { log = () => {}, refAudio = '', refText = '' }
     text: String(text || ''),
     out,
   };
+  if (language) payload.language = language;
   if (refAudio) {
     payload.ref_audio = refAudio;
     if (refText) payload.ref_text = refText;
@@ -546,35 +550,39 @@ export function createDramaWorker({ log = () => {}, settings, videoLang = 'en' }
     model: DRAMA_MODEL,
     baseUrl,
     language,
-    async generate(text) {
+    async generate(text, opts = {}) {
       if (process.env.APEXPLAIN_TTS === 'mock') {
         log(`drama mock: ${String(text || '').slice(0, 48)}`);
         return mockGenerate(text);
       }
       const clone = await resolveClone();
+      const langOverride =
+        opts.language && opts.language !== 'auto' ? opts.language : language;
       const cloneOpts = {
-        language,
+        language: langOverride,
         refAudio: clone.refAudio || '',
         refText: clone.refText || '',
         referenceId: clone.referenceId || '',
       };
+      const langTag = langOverride ? ` lang=${langOverride}` : '';
       const cloneTag = clone.refAudio
         ? ` clone=${clone.voiceId}`
         : clone.referenceId
           ? ` ref=${clone.referenceId.slice(0, 8)}…`
           : '';
       if (preferHttp) {
-        log(`drama → ${baseUrl} (${String(text || '').length} chars)${cloneTag}`);
+        log(`drama → ${baseUrl} (${String(text || '').length} chars)${langTag}${cloneTag}`);
         return speechRequest(baseUrl, text, cloneOpts);
       }
       const health = await probeDramaServer(baseUrl, { timeoutMs: 800 });
       if (health.ok) {
-        log(`drama → ${baseUrl} (${String(text || '').length} chars)${cloneTag}`);
+        log(`drama → ${baseUrl} (${String(text || '').length} chars)${langTag}${cloneTag}`);
         return speechRequest(baseUrl, text, cloneOpts);
       }
-      log(`drama MLX (${String(text || '').length} chars)${cloneTag}`);
+      log(`drama MLX (${String(text || '').length} chars)${langTag}${cloneTag}`);
       return mlxGenerate(text, {
         log,
+        language: langOverride,
         refAudio: cloneOpts.refAudio,
         refText: cloneOpts.refText,
       });

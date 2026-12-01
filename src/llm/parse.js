@@ -8,15 +8,51 @@ import { parseScript } from '../script.js';
 import { coerceImageRef, crossCheck, validateScenes } from '../scenes.js';
 
 /** MiniMax (and similar) may wrap chain-of-thought in these tags. */
-function stripReasoning(text) {
+const REASONING_BLOCK_RE =
+  /<(think|reasoning)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+const REASONING_UNCLOSED_RE = /<(think|reasoning)\b[^>]*>([\s\S]*)$/i;
+
+/**
+ * Pull model chain-of-thought out of a completion (tagged blocks).
+ * Returns `{ reasoning, body }` where body is safe to JSON-parse.
+ */
+export function extractReasoning(text) {
   let s = String(text || '');
-  // Closed blocks first.
-  s = s.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '');
-  s = s.replace(/<reasoning\b[^>]*>[\s\S]*?<\/reasoning>/gi, '');
-  // Truncated / unclosed reasoning — drop through end of string.
-  s = s.replace(/<think\b[^>]*>[\s\S]*$/gi, '');
-  s = s.replace(/<reasoning\b[^>]*>[\s\S]*$/gi, '');
-  return s.trim();
+  const chunks = [];
+  s = s.replace(REASONING_BLOCK_RE, (_, _tag, inner) => {
+    const t = String(inner || '').trim();
+    if (t) chunks.push(t);
+    return '';
+  });
+  const open = REASONING_UNCLOSED_RE.exec(s);
+  if (open) {
+    const t = String(open[2] || '').trim();
+    if (t) chunks.push(t);
+    s = s.slice(0, open.index);
+  }
+  return {
+    reasoning: chunks.join('\n\n').trim(),
+    body: s.trim(),
+  };
+}
+
+function stripReasoning(text) {
+  return extractReasoning(text).body;
+}
+
+/** Log extracted thinking into Output (capped so huge CoT does not flood). */
+export function logModelThinking(log, reasoning, { maxChars = 6000 } = {}) {
+  const text = String(reasoning || '').trim();
+  if (!text || typeof log !== 'function') return;
+  log('── model thinking ──');
+  let shown = text;
+  if (shown.length > maxChars) {
+    shown = `${shown.slice(0, maxChars)}\n… (thinking truncated)`;
+  }
+  for (const line of shown.split(/\n/)) {
+    log(line ? `thinking: ${line}` : 'thinking:');
+  }
+  log('── end thinking ──');
 }
 
 /**
@@ -133,6 +169,9 @@ export function extractJsonObject(text) {
  * move Lucide-only names to `icon`, or drop unknown clipart.
  * Also coerce `icon` to the allowlist (alias → canonical, unknown → drop).
  */
+const PHOTO_FIRST_LAYOUTS = new Set(['split', 'figure', 'bleed']);
+const PHOTO_FIRST_FALLBACK = 'emoji:camera';
+
 function coerceImageField(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   if (obj.image == null || obj.image === '') {
@@ -143,6 +182,23 @@ function coerceImageField(obj) {
   if (coerced) obj.image = coerced;
   else delete obj.image;
   return obj;
+}
+
+/** split / figure / bleed must have image — fill emoji fallback if the model omitted it. */
+export function ensurePhotoFirstImages(scenes, { fallback = PHOTO_FIRST_FALLBACK } = {}) {
+  if (!scenes || typeof scenes !== 'object' || Array.isArray(scenes)) {
+    return { scenes, filled: 0 };
+  }
+  const out = { ...scenes };
+  let filled = 0;
+  for (const [id, scene] of Object.entries(out)) {
+    if (!scene || typeof scene !== 'object' || Array.isArray(scene)) continue;
+    if (!PHOTO_FIRST_LAYOUTS.has(String(scene.layout || ''))) continue;
+    if (scene.image != null && String(scene.image).trim()) continue;
+    out[id] = { ...scene, image: fallback };
+    filled += 1;
+  }
+  return { scenes: out, filled };
 }
 
 function coerceClipartFields(obj) {
@@ -225,7 +281,7 @@ export function normalizeLlmScenes(scenes) {
     }
     out[id] = next;
   }
-  return out;
+  return ensurePhotoFirstImages(out).scenes;
 }
 
 export function parseLlmExplainer(text) {

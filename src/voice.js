@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ApexError } from './errors.js';
+import { ApexError, throwIfAborted } from './errors.js';
 import { joinSpoken, speechChunks } from './script.js';
 import { estimateLength, estimateLine } from './timeline.js';
 import { loadSpeechEngine } from './tts/index.js';
@@ -82,7 +82,8 @@ function readCached(files) {
   }
 }
 
-async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
+async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal }) {
+  throwIfAborted(signal);
   const files = voicePaths({ paths }, scene.id);
   fs.mkdirSync(files.dir, { recursive: true });
 
@@ -136,16 +137,19 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
   if (speakIdx.length && tts) {
     const texts = speakIdx.map((i) => ttsTextFor(chunks[i].text));
     if (engine === 'vocello' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
+      throwIfAborted(signal);
       log(`voice ${scene.id}: generating ${speakIdx.length} chunks (shared Vocello seed)…`);
       await new Promise((r) => setImmediate(r));
       const audios = await tts.generateMany(texts, { voice, speed });
       for (let j = 0; j < speakIdx.length; j++) {
+        throwIfAborted(signal);
         audioByCi.set(speakIdx[j], audios[j]);
         log(`voice ${scene.id}: chunk ${speakIdx[j] + 1}/${chunks.length} done`);
         await new Promise((r) => setImmediate(r));
       }
     } else {
       for (let j = 0; j < speakIdx.length; j++) {
+        throwIfAborted(signal);
         const ci = speakIdx[j];
         log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length}`);
         await new Promise((r) => setImmediate(r));
@@ -226,7 +230,8 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
 /**
  * Synthesize all scenes. Returns { [id]: voiceInfo }.
  */
-export async function synthesize(project, { force = false, log = () => {} } = {}) {
+export async function synthesize(project, { force = false, log = () => {}, signal } = {}) {
+  throwIfAborted(signal);
   const { script, video, paths } = project;
   fs.mkdirSync(path.join(paths.build, 'voice'), { recursive: true });
 
@@ -258,9 +263,17 @@ export async function synthesize(project, { force = false, log = () => {} } = {}
     const hash = speechHash(scene, chunks, video, engineMeta);
     const files = voicePaths(project, scene.id);
     const cached = readCached(files);
-    if (!force && cached?.hash === hash && fs.existsSync(files.wav)) {
+    // Prefer prevailing on-disk voice (including Chunks-tab replaces) over resynth.
+    // Only synthesize when missing or --force — so Make video keeps finetuned takes.
+    if (!force && cached && fs.existsSync(files.wav)) {
       result[scene.id] = cached;
-      log(`voice ${scene.id}: cache hit (${cached.duration}s)`);
+      if (cached.hash === hash) {
+        log(`voice ${scene.id}: cache hit (${cached.duration}s)`);
+      } else {
+        log(
+          `voice ${scene.id}: reuse existing (${cached.duration}s; script/settings differ — --force to resynth)`,
+        );
+      }
     } else {
       todo.push({ scene, chunks, hash });
     }
@@ -273,6 +286,7 @@ export async function synthesize(project, { force = false, log = () => {} } = {}
 
   try {
     for (const { scene, chunks, hash } of todo) {
+      throwIfAborted(signal);
       const t0 = Date.now();
       const info = await renderScene({
         scene,
@@ -282,6 +296,7 @@ export async function synthesize(project, { force = false, log = () => {} } = {}
         tts,
         paths,
         log,
+        signal,
       });
       result[scene.id] = info;
       log(

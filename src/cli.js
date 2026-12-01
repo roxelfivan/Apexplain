@@ -22,7 +22,7 @@ Usage:
   apexplain help
   apexplain version
 
-Full make: validate → voice (cached) → layout-check → render → MP4.
+Full make: validate → voice (reuse on-disk / cache; --force to resynth) → layout-check → render → MP4.
 Make/TTS are local-first (no Hugging Face unless APEXPLAIN_ALLOW_HF=1).
 Autogenerate uses the UI Settings LLM (local Gemma or MiniMax API key).
 Default engines: en→Kokoro, zh-HK→Vocello, zh-CN→Drama 3 MLX. Settings can select Drama for en/zh-HK.

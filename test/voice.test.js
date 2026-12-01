@@ -8,6 +8,15 @@ import { describe, it, before } from 'node:test';
 import { makeVoiceOnly } from '../src/make.js';
 import { loadProject } from '../src/project.js';
 import { readWav } from '../src/wav.js';
+import {
+  listVoiceChunks,
+  recreateChunk,
+  replaceChunk,
+} from '../src/voice-chunks.js';
+import { sceneVoiceChunks, speechHash } from '../src/voice.js';
+import { loadTtsSettings, resolveTtsEngine, ttsCacheFingerprint } from '../src/tts/config.js';
+import { DRAMA_MODEL } from '../src/tts/drama.js';
+import { TTS_MODEL, ttsDtype } from '../src/models.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
@@ -65,5 +74,161 @@ describe('voice-only (mock TTS)', () => {
     const r = run(['make', dir, '--voice-only']);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /measured/);
+  });
+});
+
+function engineMeta(video) {
+  const ttsCfg = loadTtsSettings();
+  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
+  return {
+    engine,
+    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
+    dtype: process.env.APEXPLAIN_TTS === 'mock' ? 'mock' : ttsDtype(),
+    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
+    ttsFingerprint: ttsCacheFingerprint(ttsCfg),
+  };
+}
+
+describe('voice chunk finetune (mock TTS)', () => {
+  let dir;
+
+  before(async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-chunks-'));
+    dir = path.join(tmp, 'demo');
+    const init = run(['init', dir, '--title', 'Chunk demo']);
+    assert.equal(init.status, 0, init.stderr);
+    const made = await makeVoiceOnly(dir, { log: () => {} });
+    assert.equal(made.ok, true);
+  });
+
+  it('lists chunks after voice make', () => {
+    const project = loadProject(dir);
+    const listed = listVoiceChunks(project);
+    assert.ok(listed.chunks.length >= 1, 'expected at least one chunk');
+    assert.ok(listed.scenes.some((s) => s.id === 'intro'));
+    const intro = listed.chunks.find((c) => c.sceneId === 'intro');
+    assert.ok(intro);
+    assert.ok(String(intro.text).length > 0);
+    assert.ok(intro.dur > 0);
+  });
+
+  it('recreate + replace same text keeps cache hit on next make', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const project = loadProject(dir);
+    const listed = listVoiceChunks(project);
+    const row = listed.chunks.find((c) => c.sceneId === 'main') || listed.chunks[0];
+    assert.ok(row);
+
+    const beforeJson = JSON.parse(
+      fs.readFileSync(path.join(dir, 'build', 'voice', `${row.sceneId}.json`), 'utf8'),
+    );
+    const beforeHash = beforeJson.hash;
+
+    await recreateChunk(project, row.sceneId, row.index, { log: () => {} });
+    const replaced = await replaceChunk(project, row.sceneId, row.index, { log: () => {} });
+    assert.equal(replaced.ok, true);
+    assert.equal(replaced.textChanged, false);
+
+    const afterJson = JSON.parse(
+      fs.readFileSync(path.join(dir, 'build', 'voice', `${row.sceneId}.json`), 'utf8'),
+    );
+    assert.equal(afterJson.hash, beforeHash);
+
+    const logs = [];
+    const again = await makeVoiceOnly(dir, { log: (m) => logs.push(m) });
+    assert.equal(again.ok, true);
+    assert.ok(
+      logs.some((l) => l.includes(`voice ${row.sceneId}:`) && /cache hit/.test(l)),
+      logs.join('\n'),
+    );
+  });
+
+  it('make reuses existing voice when script changes unless --force', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const scriptPath = path.join(dir, 'script.md');
+    const before = fs.readFileSync(scriptPath, 'utf8');
+    const voicePath = path.join(dir, 'build', 'voice', 'intro.json');
+    const hashBefore = JSON.parse(fs.readFileSync(voicePath, 'utf8')).hash;
+    const mtimeBefore = fs.statSync(path.join(dir, 'build', 'voice', 'intro.wav')).mtimeMs;
+
+    fs.writeFileSync(
+      scriptPath,
+      before.replace(
+        /This short video explains/,
+        'This short video clearly explains',
+      ),
+    );
+
+    const logs = [];
+    const reused = await makeVoiceOnly(dir, { log: (m) => logs.push(m) });
+    assert.equal(reused.ok, true);
+    assert.ok(
+      logs.some((l) => /voice intro: reuse existing/.test(l) || /voice intro: cache hit/.test(l)),
+      logs.join('\n'),
+    );
+    assert.equal(JSON.parse(fs.readFileSync(voicePath, 'utf8')).hash, hashBefore);
+    assert.equal(fs.statSync(path.join(dir, 'build', 'voice', 'intro.wav')).mtimeMs, mtimeBefore);
+
+    logs.length = 0;
+    const forced = await makeVoiceOnly(dir, { force: true, log: (m) => logs.push(m) });
+    assert.equal(forced.ok, true);
+    assert.ok(logs.some((l) => /voice intro:/.test(l) && !/cache hit|reuse existing/.test(l)), logs.join('\n'));
+    assert.notEqual(JSON.parse(fs.readFileSync(voicePath, 'utf8')).hash, hashBefore);
+  });
+
+  it('recreate applies emotion direction and accepts language hint', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const project = loadProject(dir);
+    const listed = listVoiceChunks(project);
+    const row = listed.chunks.find((c) => c.sceneId === 'intro') || listed.chunks[0];
+    assert.ok(row);
+    const plain = row.text.replace(/^\s*\[[^\]\n]+\]\s*/, '');
+    const meta = await recreateChunk(project, row.sceneId, row.index, {
+      text: plain,
+      language: 'zh-HK',
+      emotion: 'calm, clear explainer',
+      log: () => {},
+    });
+    assert.match(meta.text, /^\[calm, clear explainer\]/);
+    assert.equal(meta.language, 'zh-HK');
+    assert.equal(meta.emotion, 'calm, clear explainer');
+    assert.ok(meta.duration > 0);
+  });
+
+  it('replace with edited text updates script.md and keeps cache hit', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    let project = loadProject(dir);
+    const listed = listVoiceChunks(project);
+    const row = listed.chunks.find((c) => c.sceneId === 'outro') || listed.chunks[0];
+    assert.ok(row);
+
+    const newText = `${row.text} Extra finetune words here.`;
+    await recreateChunk(project, row.sceneId, row.index, { text: newText, log: () => {} });
+    const replaced = await replaceChunk(project, row.sceneId, row.index, { log: () => {} });
+    assert.equal(replaced.ok, true);
+    assert.equal(replaced.textChanged, true);
+    assert.ok(replaced.script && replaced.script.includes('Extra finetune words here'));
+
+    const scriptOnDisk = fs.readFileSync(path.join(dir, 'script.md'), 'utf8');
+    assert.match(scriptOnDisk, /Extra finetune words here/);
+
+    project = loadProject(dir);
+    const scene = project.script.scenes.find((s) => s.id === row.sceneId);
+    const chunks = sceneVoiceChunks(scene, project.video);
+    const expectedHash = speechHash(scene, chunks, project.video, engineMeta(project.video));
+    const voiceJson = JSON.parse(
+      fs.readFileSync(path.join(dir, 'build', 'voice', `${row.sceneId}.json`), 'utf8'),
+    );
+    assert.equal(voiceJson.hash, expectedHash);
+    assert.equal(voiceJson.chunks.find((c) => c.index === row.index).text, newText);
+
+    const logs = [];
+    const again = await makeVoiceOnly(dir, { log: (m) => logs.push(m) });
+    assert.equal(again.ok, true);
+    assert.ok(
+      logs.some((l) => l.includes(`voice ${row.sceneId}:`) && /cache hit/.test(l)),
+      logs.join('\n'),
+    );
   });
 });

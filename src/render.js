@@ -7,7 +7,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { captionAt, drawCaption, toSrt } from './captions.js';
 import { chapterAt, chromeGeometry, drawProgressChrome, resolveChapters } from './chrome.js';
 import { createFrameContext, drawSceneFrame } from './engine.js';
-import { ApexError } from './errors.js';
+import { ApexError, throwIfAborted } from './errors.js';
 import { frameEncoder, runFfmpeg } from './ffmpeg.js';
 import { preloadProjectImages } from './images.js';
 import { concatAudio, readWav, writeWav } from './wav.js';
@@ -83,7 +83,12 @@ function sceneAt(timeline, t) {
 /**
  * Render MP4 + SRT.
  */
-export async function renderVideo(project, timeline, { draft = false, log = () => {} } = {}) {
+export async function renderVideo(
+  project,
+  timeline,
+  { draft = false, log = () => {}, signal } = {},
+) {
+  throwIfAborted(signal);
   const fps = timeline.fps || project.video.fps || 30;
   const frames = timeline.frames || Math.round(timeline.duration * fps);
   const burnCaptions =
@@ -124,6 +129,7 @@ export async function renderVideo(project, timeline, { draft = false, log = () =
 
   try {
     for (let f = 0; f < frames; f++) {
+      if (f % 5 === 0) throwIfAborted(signal);
       const t = f / fps;
       const sc = sceneAt(timeline, t);
       const localT = Math.max(0, t - sc.start);
@@ -176,22 +182,26 @@ export async function renderVideo(project, timeline, { draft = false, log = () =
     throw e;
   }
 
+  throwIfAborted(signal);
   log('render: muxing audio');
   const out = project.paths.outVideo;
-  await runFfmpeg([
-    '-i',
-    videoOnly,
-    '-i',
-    soundtrack,
-    '-c:v',
-    'copy',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
-    '-shortest',
-    out,
-  ]);
+  await runFfmpeg(
+    [
+      '-i',
+      videoOnly,
+      '-i',
+      soundtrack,
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-shortest',
+      out,
+    ],
+    { signal },
+  );
 
   const srtPath = path.join(project.paths.out, 'video.srt');
   fs.writeFileSync(srtPath, toSrt(timeline));

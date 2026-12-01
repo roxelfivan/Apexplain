@@ -30,6 +30,10 @@ Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes bo
 
 Changing engine, seed/brief, Drama voice, or Drama URL invalidates voice cache on the next Make.
 
+### Chunks + Make voice
+
+The **Chunks** tab lists TTS takes after Make (listen / recreate / replace). Recreate can override Drama language and emotion; Replace may edit spoken text and sync `script.md`. Make **reuses** on-disk voice by default; the Make modal offers recreate-all (`--force`). **Stop** cancels an in-flight Make.
+
 ### MTR Cantonese (local Drama clone)
 
 1. Install Drama weights + mlx-audio (`npm run setup:drama`, Python 3.12).
