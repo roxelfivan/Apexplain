@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Slide formulation in the agent skill: one **motion personality** per video (Corporate / Premium / Playful / Energetic) mapped onto existing `fade` / `slidePx` / `stagger` / `drawOn` only; **stage the slide** (hero claim first; ⅓ in motion when lists are not sentence-cued)
+- **Returning token** (same clipart or emoji on open + a middle + close) and an on-screen **reading floor** (`max(0.7s, 0.3s × words)`); Autogenerate system prompt + post-generate checklist
+
 ## 0.1.3 — 2026-12-01
 
 ### Added
