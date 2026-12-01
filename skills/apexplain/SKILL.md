@@ -36,7 +36,7 @@ In a checkout: `node bin/apexplain.js …`.
 
 - `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, optional `targetSeconds` (15–600; rough finished length), optional `motion` (see below), optional chrome `progress` / `chapters` (see below)
 - `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty
-- `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`.
+- `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them).
 - `scenes.json` — one layout per scene id; optional per-scene `motion` overrides `video.json`
 
 ## Chrome (optional)
@@ -120,6 +120,20 @@ Aim for presentation-ready frames: clear hierarchy, generous whitespace, one acc
 - Use `[pause]` between heavy beats; `[#marker]` when a reveal must lock to speech
 - Prefer narration that **explains** the slide — do not read every on-screen word verbatim
 - Keep `{shown|spoken}` rare (TTS pronunciation only, e.g. `{API|A P I}`)
+
+### Drama 3 performance (when TTS engine is Drama)
+
+Markup lives in `script.md` (Script editor) — users can view and edit it. On-screen `scenes.json` stays plain.
+
+| Form | Example | Notes |
+| --- | --- | --- |
+| Line direction | `[calm, clear explainer] …` | One brief direction per scene open; explainer tone, not melodrama |
+| Sounds | `[sigh]`, `[laugh]`, `[breath]` | Rare beat color |
+| In-voice pause | `[short pause]` | Drama sound cue — **not** the same as apexplain `[pause]` |
+| Timeline silence | `[pause]` / `[pause 0.8]` | Apexplain gap (silence samples); keep for heavy beats |
+| Paired tags | `<emphasis>locality</emphasis>` | Only: whisper, emphasis, soft, fast, slow, stress, forceful — ~1–2 per video |
+
+Do not emit multi-speaker / phoneme / language-switch tags. When TTS is Kokoro or Vocello, omit Drama markup.
 
 ## Visual coherence
 

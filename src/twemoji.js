@@ -164,7 +164,8 @@ export function probeTwemoji() {
   };
 }
 
-function emojiToKey(emoji) {
+/** Unicode emoji / ZWJ sequence → Twemoji hex key (skips VS16). */
+export function emojiToKey(emoji) {
   const cps = [];
   for (const ch of emoji) {
     const cp = ch.codePointAt(0);

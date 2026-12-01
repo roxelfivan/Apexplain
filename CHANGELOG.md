@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3 — 2026-12-01
+
+### Added
+- **Drama 3 performance markup** in `script.md`: line directions (`[calm, clear]`), sounds (`[sigh]` / `[short pause]`), and paired tags (`<whisper>` `<emphasis>` …); captions/SRT strip markup; timeline `[pause]` stays Apexplain silence
+- Autogenerate emits light Drama craft only when the resolved TTS engine is Drama (skill + settings docs)
+
+### Fixed
+- Coerce common Autogenerate `image` shapes (`:shortcode:`, bare slugs, hyphenated names, Unicode emoji, `twemoji:` / bare `photo.jpg`) so Make no longer fails with `asset_path`; hopeless values are dropped at the LLM boundary for emoji post-assign
+- ASCII-only scene id slugging for CJK Autogenerate headings (avoids invalid `##` ids)
+
 ## 0.1.2 — 2026-12-01
 
 ### Added

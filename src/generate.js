@@ -12,10 +12,11 @@ import { parseLlmExplainer } from './llm/parse.js';
 import { ApexError } from './errors.js';
 import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
+import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { assignEmojiToScenes } from './twemoji.js';
 import { toTradHk, zhCopy } from './zh.js';
 
-const WIKI_UA = 'Apexplain/0.1.2 (local explainer; https://github.com/roxelfivan/Apexplain)';
+const WIKI_UA = 'Apexplain/0.1.3 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
 const SKIP_SECTIONS =
   /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;
@@ -410,11 +411,13 @@ export function buildExplainerMessages({
     [unitKey]: minUnitsForBeat(b.role, quota),
     notes: b.notes || undefined,
   }));
+  const ttsEngine = resolveTtsEngine(lang, loadTtsSettings());
   const system = buildAutogenerateSystemPrompt({
     lang,
     boardActive,
     targetSeconds,
     lengthHint: length,
+    ttsEngine,
   });
   const tSec = Number(targetSeconds);
   const target =
@@ -1054,10 +1057,13 @@ function ensureStop(s, lang) {
 }
 
 function slugSceneId(label, used) {
+  // Scene ids must match script.js ID_RE (ASCII letters/digits/_/- only).
+  // Keep ASCII alphanumerics after NFKD; drop CJK/other letters so zh headings
+  // become "part" / "best-osaka-travel-plan", never "…概況".
   let base = String(label || 'part')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/[^A-Za-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .toLowerCase()
     .slice(0, 24);

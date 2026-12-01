@@ -4,12 +4,29 @@
  *   # Title
  *   ## scene-id {hold=1.5}
  *   Narration. [#mark] [pause 0.5] {shown|spoken}
+ *   Drama 3: [warm, steady] [sigh] [short pause] <emphasis>word</emphasis>
  *   > notes and <!-- comments --> are ignored.
+ *
+ * Apexplain [pause]/[pause N] = timeline silence (not sent to TTS).
+ * Other [brackets] = Drama directions/sounds (passed to Drama TTS).
  */
 import { ApexError } from './errors.js';
+import { matchDramaTagAt } from './tts/drama-markup.js';
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const ATTR_NUMBERS = new Set(['hold', 'min', 'lead', 'gap', 'max']);
+
+/** Apexplain silence: [pause] or [pause 0.8] — not Drama [short pause] / [paused]. */
+function matchApexplainPause(text, i) {
+  if (!text.startsWith('[pause', i)) return null;
+  const end = text.indexOf(']', i);
+  if (end === -1) return null;
+  const arg = text.slice(i + 6, end).trim();
+  if (arg === '') return { end, sec: 0.5 };
+  const sec = Number(arg);
+  if (!Number.isFinite(sec) || sec < 0 || sec > 10) return null;
+  return { end, sec };
+}
 
 function scriptFail(message, line, rule = 'script') {
   throw new ApexError(line ? `script.md line ${line}: ${message}` : `script.md: ${message}`, {
@@ -49,7 +66,7 @@ function parseAttrs(src, line) {
 }
 
 /**
- * Tokenize one paragraph into word / mark / pause units.
+ * Tokenize one paragraph into word / mark / pause / direction / drama_tag units.
  */
 export function tokenizeNarration(text, line = 0) {
   const units = [];
@@ -66,6 +83,12 @@ export function tokenizeNarration(text, line = 0) {
     });
     pendingSpace = false;
   };
+
+  const atWordBreak = (j) =>
+    /\s/.test(text[j]) ||
+    text[j] === '[' ||
+    text[j] === '{' ||
+    (text[j] === '<' && matchDramaTagAt(text.slice(j)));
 
   while (i < n) {
     const c = text[i];
@@ -84,16 +107,30 @@ export function tokenizeNarration(text, line = 0) {
       i = end + 1;
       continue;
     }
-    if (text.startsWith('[pause', i)) {
+    const pause = matchApexplainPause(text, i);
+    if (pause) {
+      units.push({ type: 'pause', sec: pause.sec });
+      pendingSpace = true;
+      i = pause.end + 1;
+      continue;
+    }
+    if (c === '[') {
       const end = text.indexOf(']', i);
-      const arg = end === -1 ? null : text.slice(i + 6, end).trim();
-      const sec = arg === '' ? 0.5 : Number(arg);
-      if (end === -1 || !Number.isFinite(sec) || sec < 0 || sec > 10) {
-        scriptFail('pauses look like [pause] or [pause 0.8] (0 to 10 seconds)', line, 'pause');
+      if (end === -1) {
+        pushWord('[', '[');
+        i += 1;
+        continue;
       }
-      units.push({ type: 'pause', sec });
+      // Drama direction / sound: [warm, steady], [sigh], [short pause], …
+      units.push({ type: 'direction', text: text.slice(i, end + 1) });
       pendingSpace = true;
       i = end + 1;
+      continue;
+    }
+    const dramaTag = matchDramaTagAt(text.slice(i));
+    if (dramaTag) {
+      units.push({ type: 'drama_tag', raw: dramaTag });
+      i += dramaTag.length;
       continue;
     }
     if (c === '{') {
@@ -105,7 +142,7 @@ export function tokenizeNarration(text, line = 0) {
       // Valid pronunciation override: {shown|spoken}
       if (end !== -1 && bar !== -1 && shown && spoken) {
         let j = end + 1;
-        while (j < n && !/\s/.test(text[j]) && text[j] !== '[' && text[j] !== '{') j++;
+        while (j < n && !atWordBreak(j)) j++;
         const trail = text.slice(end + 1, j);
         pushWord(shown + trail, spoken + trail);
         i = j;
@@ -123,13 +160,7 @@ export function tokenizeNarration(text, line = 0) {
       continue;
     }
     let j = i;
-    while (
-      j < n &&
-      !/\s/.test(text[j]) &&
-      !text.startsWith('[#', j) &&
-      !text.startsWith('[pause', j) &&
-      text[j] !== '{'
-    ) {
+    while (j < n && !atWordBreak(j)) {
       j++;
       // Break after CJK / ASCII sentence punctuation so "句。句！" becomes two words.
       if (/[.!?…。！？｡]/.test(text[j - 1])) break;
@@ -138,6 +169,16 @@ export function tokenizeNarration(text, line = 0) {
     i = j;
   }
   return units;
+}
+
+/** Append Drama markup / words into a TTS chunk string. */
+function appendTts(cur, piece, { glue = false } = {}) {
+  if (!piece) return;
+  if (!cur.text) {
+    cur.text = piece;
+    return;
+  }
+  cur.text = glue ? cur.text + piece : joinSpoken(cur.text, piece);
 }
 
 /**
@@ -164,6 +205,20 @@ export function speechChunks(
     cur = null;
   };
 
+  const ensureChunk = () => {
+    if (!cur) {
+      cur = {
+        gapBefore,
+        words: [],
+        text: '',
+        marks: pendingMarks.splice(0),
+        sentence: false,
+        sentenceIndex,
+      };
+      gapBefore = 0;
+    }
+  };
+
   units.forEach((u, index) => {
     if (u.type === 'pause') {
       close({ endedSentence: !!cur });
@@ -174,9 +229,24 @@ export function speechChunks(
     }
     if (u.type === 'mark') {
       if (splitOnMarks) {
-        close({ endedSentence: false });
+        // Do not split mid Drama paired tag — keep open tag with the following words.
+        const prev = units[index - 1];
+        const midTag = prev?.type === 'drama_tag' && !String(prev.raw || '').startsWith('</');
+        if (!midTag) close({ endedSentence: false });
         pendingMarks.push(u.name);
       }
+      return;
+    }
+    if (u.type === 'direction') {
+      ensureChunk();
+      appendTts(cur, u.text, { glue: false });
+      return;
+    }
+    if (u.type === 'drama_tag') {
+      ensureChunk();
+      // Closing tags glue to the prior word; opening tags keep a normal word space.
+      const closing = String(u.raw || '').startsWith('</');
+      appendTts(cur, u.raw, { glue: closing });
       return;
     }
     if (u.type !== 'word') return;
@@ -190,18 +260,12 @@ export function speechChunks(
       return;
     }
     if (onlyPunct && !cur) return;
-    if (!cur) {
-      cur = {
-        gapBefore,
-        words: [],
-        text: '',
-        marks: pendingMarks.splice(0),
-        sentence: false,
-        sentenceIndex,
-      };
-      gapBefore = 0;
-    }
-    cur.text = joinSpoken(cur.text, u.spoken);
+    ensureChunk();
+    // Glue word after an opening Drama tag: <emphasis>blow</emphasis>
+    const prevUnit = units[index - 1];
+    const glue =
+      prevUnit?.type === 'drama_tag' && !String(prevUnit.raw || '').startsWith('</');
+    appendTts(cur, u.spoken, { glue });
     cur.words.push({ unitIndex: index, display: u.display, spoken: u.spoken });
     if (sentenceEnd.test(u.spoken)) {
       close({ endedSentence: true });
@@ -250,6 +314,7 @@ export function markerMap(units) {
       }
       continue;
     }
+    if (u.type === 'direction' || u.type === 'drama_tag') continue;
     if (u.type !== 'word') continue;
     if (!inSentence) inSentence = true;
     if (sentenceEnd.test(u.spoken)) {
@@ -360,8 +425,10 @@ export function parseScript(source, { file = 'script.md' } = {}) {
         marks,
         sentenceCount,
         chunks,
+        // Display omits Drama directions/tags (word.display only).
         text: words.map((w, i) => (i && w.space ? ' ' : '') + w.display).join(''),
-        spoken: words.map((w, i) => (i && w.space ? ' ' : '') + w.spoken).join(''),
+        // Spoken keeps Drama markup (chunk TTS text).
+        spoken: chunks.map((c) => c.text).filter(Boolean).join(' ').trim(),
       };
     }),
   };

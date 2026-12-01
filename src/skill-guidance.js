@@ -43,16 +43,44 @@ export function loadSkillMarkdown({ force = false } = {}) {
   return cachedRaw;
 }
 
+function langContractLine(lang) {
+  if (lang === 'zh-HK') {
+    return 'This run: lang is zh-HK — Traditional Chinese (Hong Kong); end sentences with 。！？.';
+  }
+  if (lang === 'zh-CN') {
+    return 'This run: lang is zh-CN — Mandarin Simplified Chinese; end sentences with 。！？.';
+  }
+  return 'This run: lang is en — English.';
+}
+
+/** Drama 3 performance craft for Autogenerate when TTS engine is drama. */
+export function dramaAutogenerateContract(lang = 'en') {
+  const zh = lang === 'zh-HK' || lang === 'zh-CN';
+  return [
+    '## Drama 3 performance (this run uses Drama TTS)',
+    'Write directions and paired tags in script.md narration (editable in the Script editor). On-screen scenes.json text stays plain — never put tags on titles/items.',
+    'Apexplain [pause] / [pause 0.8] = timeline silence between beats (keep using it). Drama in-voice cues use [short pause], [sigh], [laugh], [breath] — not bare [pause].',
+    'Keep [#marker] for reveals. Keep {shown|spoken} rare for pronunciation only.',
+    zh
+      ? 'Prefer one short line direction per scene open in Chinese or English, e.g. [清晰、沉稳的讲解] or [calm, clear explainer].'
+      : 'Prefer one short line direction per scene open, e.g. [calm, clear explainer] or [warm, measured]. Explainer tone — not theatrical melodrama.',
+    'Paired tags (wrap words only): <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use sparingly — about 1–2 tagged phrases in the whole video (takeaway or contrast), not every sentence.',
+    'Example: [calm, clear explainer] Cache cuts latency. The win is <emphasis>locality</emphasis>. [pause] Keep hot answers close.',
+    'Do NOT emit multi-speaker tags, phoneme tags, or mid-line language wrappers.',
+  ].join('\n');
+}
+
 /**
  * System prompt for Settings LLM Autogenerate — skill first, then output contract.
+ * @param {{ lang?: string, boardActive?: boolean, targetSeconds?: number|null, lengthHint?: string|null, ttsEngine?: string }} opts
  */
 export function buildAutogenerateSystemPrompt({
   lang = 'en',
   boardActive = false,
   targetSeconds = null,
   lengthHint = null,
+  ttsEngine = null,
 } = {}) {
-  const zh = lang === 'zh-HK';
   const skill = skillBodyForAutogenerate(loadSkillMarkdown());
   const t = Number(targetSeconds);
   const lengthLine =
@@ -68,14 +96,13 @@ export function buildAutogenerateSystemPrompt({
     'Under-writing vs targetSeconds fails the task. Do not produce a thin short stub.',
   ].join('\n');
 
+  const dramaOn = ttsEngine === 'drama';
   const contract = [
     '## Autogenerate output contract',
     'Return ONLY a JSON object: { "script": string, "scenes": object }.',
     'script = full script.md text. scenes = scenes.json object keyed by scene id.',
     'Follow every Layout / Script / Language / Professional layout rule in the Apexplain skill above.',
-    zh
-      ? 'This run: lang is zh-HK — Traditional Chinese (Hong Kong); end sentences with 。！？.'
-      : 'This run: lang is en — English.',
+    langContractLine(lang),
     `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}.`,
     'Lucide names (map, home, train, globe, …) go in "icon", never in "clipart".',
     'HARD professional layout: list layouts use 2–4 items (3 preferred); each on-screen line is a short CLAIM (≤~12 words), not a topic label; title cover/close = short title + optional one-line subtitle + one hero image — no dense body copy; plain words only (no markdown *, #, - on screen).',
@@ -91,6 +118,9 @@ export function buildAutogenerateSystemPrompt({
     'cue must be exactly "sentence" or omitted.',
     'ALWAYS include a per-scene "motion" object (see skill Motion table + Motion↔speech): title/quote→fade/slidePx; steps/cards/timeline/funnel→stagger~0.07 with cue sentence; flow→drawOn+stagger; compare→stagger~0.08; stat→countUp~1.0 only if the number is spoken; chart→drawOn~0.6+stagger. Prefer clearer motion; do not omit motion and do not set enabled:false.',
     'Do not wrap ordinary words in curly braces. Only use {shown|spoken} when on-screen text must differ from TTS (example: {API|A P I}). Prefer plain words.',
+    dramaOn
+      ? dramaAutogenerateContract(lang)
+      : 'HARD: TTS is not Drama this run — do NOT emit Drama directions like [warm, steady] / [sigh] / [short pause], and do NOT emit paired tags <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use only [pause], [#marker], and rare {shown|spoken}.',
     'Checklist before finishing: emoji (or assets/) on every visual point; item count = sentence count when cue sentence; per-scene motion present; cover minimal.',
     boardActive
       ? 'The user storyboard is authoritative for beat order, scene ids, and notes. Still pick layout by what each beat shows (layoutHints) and obey Professional layout / copy rules.'

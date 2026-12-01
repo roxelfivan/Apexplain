@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.2** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.3** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 

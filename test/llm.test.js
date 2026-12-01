@@ -170,6 +170,24 @@ describe('normalizeLlmScenes', () => {
     assert.equal(n.a.items[3].clipart, undefined);
     assert.equal(n.a.items[2].icon, 'train-front');
   });
+
+  it('coerces image refs and drops hopeless ones', () => {
+    const n = normalizeLlmScenes({
+      open: { layout: 'title', title: 'T', image: ':fire:' },
+      mid: {
+        layout: 'steps',
+        items: [
+          { text: 'ok', image: 'emoji:rocket' },
+          { text: 'bare', image: 'dart' },
+          { text: 'bad', image: '!!!nope!!!' },
+        ],
+      },
+    });
+    assert.equal(n.open.image, 'emoji:fire');
+    assert.equal(n.mid.items[0].image, 'emoji:rocket');
+    assert.equal(n.mid.items[1].image, 'emoji:dart');
+    assert.equal(n.mid.items[2].image, undefined);
+  });
 });
 
 describe('storyboard outline', () => {

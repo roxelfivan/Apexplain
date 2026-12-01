@@ -51,6 +51,8 @@ Install any combination. `make` stays local after setup.
 
 Drama targets **Apple Silicon** with [`mlx-audio`](https://github.com/Blaizzy/mlx-audio) (`pip install -U "mlx-audio>=0.6.2"`, Python 3.12 recommended). Expect ~**30 GB** peak unified memory. Make loads MLX in-process by default; **Start local server** / `npm run drama:serve` is optional HTTP (`scripts/drama_mlx_tts.py`).
 
+**Performance markup in `script.md`:** with Drama selected, narration may include line directions (`[calm, clear explainer]`), sounds (`[sigh]`, `[short pause]`), and paired tags (`<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>`, `<forceful>`). Edit them in the Script editor; captions/SRT strip the markup. Apexplain `[pause]` / `[pause 0.8]` stays **timeline silence** (not a Drama sound). Autogenerate adds light Drama craft only when the resolved TTS engine is Drama.
+
 `npm install` does **not** download those weights.
 
 ## Twemoji + project assets

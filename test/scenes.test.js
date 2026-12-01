@@ -2,9 +2,45 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApexError } from '../src/errors.js';
 import { parseScript } from '../src/script.js';
-import { crossCheck, validateScenes } from '../src/scenes.js';
+import { coerceImageRef, crossCheck, validateScenes } from '../src/scenes.js';
+
+describe('coerceImageRef', () => {
+  it('normalizes common Autogenerate image shapes', () => {
+    assert.equal(coerceImageRef(':dart:'), 'emoji:dart');
+    assert.equal(coerceImageRef('rocket'), 'emoji:rocket');
+    assert.equal(coerceImageRef('emoji:thinking-face'), 'emoji:thinking_face');
+    assert.equal(coerceImageRef('thinking-face'), 'emoji:thinking_face');
+    assert.equal(coerceImageRef('twemoji:fire'), 'emoji:fire');
+    assert.equal(coerceImageRef('image:lock'), 'emoji:lock');
+    assert.equal(coerceImageRef('1f680'), 'emoji:1f680');
+    assert.equal(coerceImageRef('photo.jpg'), 'assets/photo.jpg');
+    assert.equal(coerceImageRef('emoji:rocket'), 'emoji:rocket');
+    assert.equal(coerceImageRef('assets/hero.png'), 'assets/hero.png');
+    assert.equal(coerceImageRef('🐷'), 'emoji:1f437');
+    assert.equal(coerceImageRef('not a valid!!'), null);
+  });
+});
 
 describe('validateScenes', () => {
+  it('coerces malformed image refs before accepting scenes', () => {
+    const scenes = validateScenes({
+      intro: { layout: 'title', title: 'Go', image: ':rocket:' },
+      mid: {
+        layout: 'steps',
+        cue: 'sentence',
+        items: [
+          { text: 'A', image: 'thinking-face' },
+          { text: 'B', image: 'emoji:party-popper' },
+          { text: 'C', image: '🐷' },
+        ],
+      },
+    });
+    assert.equal(scenes.intro.image, 'emoji:rocket');
+    assert.equal(scenes.mid.items[0].image, 'emoji:thinking_face');
+    assert.equal(scenes.mid.items[1].image, 'emoji:party_popper');
+    assert.equal(scenes.mid.items[2].image, 'emoji:1f437');
+  });
+
   it('accepts the core layouts including stat and chart', () => {
     const scenes = validateScenes({
       a: { layout: 'title', title: 'Hi', subtitle: 'there', clipart: 'stack' },

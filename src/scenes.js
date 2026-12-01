@@ -4,12 +4,75 @@
 import { ApexError } from './errors.js';
 import { hasClipart, CLIPART_NAMES } from './clipart.js';
 import { validateMotion } from './motion.js';
+import { emojiToKey } from './twemoji.js';
 
 /** Project photo: assets/<file>.(jpg|png|webp|svg) */
 const IMAGE_ASSET_RE = /^assets\/[^/]+\.(jpe?g|png|webp|svg)$/i;
 /** Twemoji: emoji:rocket | emoji:1f680 | emoji/1f680.svg */
 const IMAGE_EMOJI_RE = /^emoji:([a-z0-9_]+|[0-9a-f]+(?:-[0-9a-f]+)*)$/i;
 const IMAGE_EMOJI_FILE_RE = /^emoji\/[0-9a-f]+(?:-[0-9a-f]+)*\.svg$/i;
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|svg)$/i;
+const BARE_SLUG_RE = /^[a-z0-9_+-]+$/i;
+/** Likely a single emoji / ZWJ sequence (not plain ASCII). */
+const UNICODE_EMOJI_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|\p{Emoji}\uFE0F)(?:\u200D(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|\p{Emoji}\uFE0F))*$/u;
+
+/**
+ * Coerce common Autogenerate / hand-edit image shapes into valid refs.
+ * @returns {string|null} normalized ref, or null if unrecoverable
+ */
+export function coerceImageRef(value) {
+  if (value == null) return null;
+  let rel = String(value)
+    .trim()
+    .replace(/\\/g, '/');
+  if (!rel) return null;
+
+  // `:rocket:` → rocket
+  const colonWrapped = rel.match(/^:([a-z0-9_+-]+):$/i);
+  if (colonWrapped) rel = colonWrapped[1];
+
+  // twemoji: / image: → emoji:
+  if (/^(twemoji|image):/i.test(rel)) {
+    rel = `emoji:${rel.slice(rel.indexOf(':') + 1)}`;
+  }
+
+  // emoji:face-with-tears → underscores (keep hex codes with hyphens)
+  if (/^emoji:/i.test(rel)) {
+    const body = rel.slice(6);
+    if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(body)) {
+      rel = `emoji:${body.toLowerCase()}`;
+    } else {
+      rel = `emoji:${body.toLowerCase().replace(/-/g, '_')}`;
+    }
+  } else if (/^emoji\/[0-9a-f]+(?:-[0-9a-f]+)*\.svg$/i.test(rel)) {
+    rel = rel.toLowerCase();
+  } else if (IMAGE_ASSET_RE.test(rel)) {
+    // already valid asset path
+  } else if (IMAGE_EXT_RE.test(rel) && !rel.includes('/')) {
+    // photo.jpg → assets/photo.jpg
+    rel = `assets/${rel}`;
+  } else if (BARE_SLUG_RE.test(rel) && !/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(rel)) {
+    // bare shortcode (not a lone hex key without emoji: prefix)
+    rel = `emoji:${rel.toLowerCase().replace(/-/g, '_')}`;
+  } else if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(rel)) {
+    rel = `emoji:${rel.toLowerCase()}`;
+  } else if (UNICODE_EMOJI_RE.test(rel)) {
+    const key = emojiToKey(rel);
+    if (key) rel = `emoji:${key}`;
+  }
+
+  if (IMAGE_EMOJI_RE.test(rel) || IMAGE_EMOJI_FILE_RE.test(rel)) {
+    return rel.toLowerCase().startsWith('emoji:')
+      ? `emoji:${rel.slice(6).toLowerCase()}`
+      : rel.toLowerCase();
+  }
+  if (IMAGE_ASSET_RE.test(rel)) return rel;
+  return null;
+}
+
+export function isValidImageRef(value) {
+  return coerceImageRef(value) != null;
+}
 
 export const LAYOUTS = new Set([
   'title',
@@ -72,14 +135,8 @@ function optionalClipart(obj, path) {
 function optionalImage(obj, path) {
   if (obj.image === undefined || obj.image === null) return;
   requireString(obj, 'image', path);
-  const rel = obj.image.trim().replace(/\\/g, '/');
-  if (IMAGE_EMOJI_RE.test(rel) || IMAGE_EMOJI_FILE_RE.test(rel)) {
-    obj.image = rel.toLowerCase().startsWith('emoji:')
-      ? `emoji:${rel.slice(6).toLowerCase()}`
-      : rel.toLowerCase();
-    return;
-  }
-  if (!IMAGE_ASSET_RE.test(rel)) {
+  const coerced = coerceImageRef(obj.image);
+  if (!coerced) {
     fail(
       `${path}/image`,
       'asset_path',
@@ -87,7 +144,7 @@ function optionalImage(obj, path) {
       'User photos go in assets/. Twemoji shortcodes need npm run setup:twemoji.',
     );
   }
-  obj.image = rel;
+  obj.image = coerced;
 }
 
 function validateCueFields(scene, path, { hasItems }) {

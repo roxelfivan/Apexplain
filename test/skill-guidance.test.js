@@ -60,6 +60,23 @@ describe('skill-guidance', () => {
     assert.match(withHint, /scriptSkeleton/);
   });
 
+  it('gates Drama performance craft on ttsEngine', () => {
+    const drama = buildAutogenerateSystemPrompt({ lang: 'zh-CN', ttsEngine: 'drama' });
+    assert.match(drama, /Drama 3 performance/);
+    assert.match(drama, /<emphasis>/);
+    assert.match(drama, /zh-CN/);
+    assert.match(drama, /\[short pause\]/);
+    const kokoro = buildAutogenerateSystemPrompt({ lang: 'en', ttsEngine: 'kokoro' });
+    assert.doesNotMatch(kokoro, /Drama 3 performance \(this run/);
+    assert.match(kokoro, /TTS is not Drama/);
+  });
+
+  it('documents Drama craft in the skill body', () => {
+    const body = skillBodyForAutogenerate(loadSkillMarkdown({ force: true }));
+    assert.match(body, /Drama 3 performance/);
+    assert.match(body, /<forceful>/);
+  });
+
   it('stripFrontmatter is idempotent on body-only text', () => {
     assert.equal(stripFrontmatter('# Hi\n'), '# Hi');
   });

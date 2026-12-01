@@ -5,7 +5,7 @@ import { hasClipart, resolveClipartName } from '../clipart.js';
 import { ApexError } from '../errors.js';
 import { coerceIconName, hasIcon } from '../icons.js';
 import { parseScript } from '../script.js';
-import { crossCheck, validateScenes } from '../scenes.js';
+import { coerceImageRef, crossCheck, validateScenes } from '../scenes.js';
 
 /** MiniMax (and similar) may wrap chain-of-thought in these tags. */
 function stripReasoning(text) {
@@ -133,6 +133,18 @@ export function extractJsonObject(text) {
  * move Lucide-only names to `icon`, or drop unknown clipart.
  * Also coerce `icon` to the allowlist (alias → canonical, unknown → drop).
  */
+function coerceImageField(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+  if (obj.image == null || obj.image === '') {
+    delete obj.image;
+    return obj;
+  }
+  const coerced = coerceImageRef(obj.image);
+  if (coerced) obj.image = coerced;
+  else delete obj.image;
+  return obj;
+}
+
 function coerceClipartFields(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const next = { ...obj };
@@ -143,6 +155,7 @@ function coerceClipartFields(obj) {
   } else {
     delete next.icon;
   }
+  coerceImageField(next);
   if (next.clipart == null || next.clipart === '') {
     delete next.clipart;
     return next;

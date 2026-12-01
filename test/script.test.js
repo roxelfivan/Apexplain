@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApexError } from '../src/errors.js';
 import { parseScript, tokenizeNarration, speechChunks } from '../src/script.js';
+import { stripDramaMarkup } from '../src/tts/drama-markup.js';
 
 describe('parseScript', () => {
   it('parses title, scenes, markers, pauses, and overrides', () => {
@@ -77,5 +78,63 @@ describe('speechChunks', () => {
     assert.equal(chunks.length, 2);
     assert.equal(chunks[0].text, 'One.');
     assert.equal(chunks[1].text, 'Two!');
+  });
+
+  it('keeps Drama directions and paired tags in TTS text', () => {
+    const units = tokenizeNarration(
+      '[calm, clear explainer] Cache cuts latency. The win is <emphasis>locality</emphasis>.',
+    );
+    assert.equal(units[0].type, 'direction');
+    assert.equal(units[0].text, '[calm, clear explainer]');
+    const tagOpen = units.find((u) => u.type === 'drama_tag' && u.raw === '<emphasis>');
+    const tagClose = units.find((u) => u.type === 'drama_tag' && u.raw === '</emphasis>');
+    assert.ok(tagOpen);
+    assert.ok(tagClose);
+    const chunks = speechChunks(units);
+    assert.match(chunks[0].text, /\[calm, clear explainer\]/);
+    assert.match(chunks[1].text, /<emphasis>locality<\/emphasis>/);
+  });
+
+  it('treats [short pause] as Drama direction, not apexplain silence', () => {
+    const units = tokenizeNarration('Wait. [short pause] Go.');
+    assert.equal(
+      units.map((u) => u.type).join(','),
+      'word,direction,word',
+    );
+    assert.equal(units[1].text, '[short pause]');
+  });
+
+  it('still treats [pause] / [pause 0.8] as timeline silence', () => {
+    const units = tokenizeNarration('Wait. [pause] Go. [pause 0.8] Done.');
+    assert.deepEqual(
+      units.filter((u) => u.type === 'pause').map((u) => u.sec),
+      [0.5, 0.8],
+    );
+  });
+});
+
+describe('stripDramaMarkup', () => {
+  it('removes directions and the seven paired tags', () => {
+    const raw =
+      '[calm, clear] Cache cuts latency. <whisper>Really.</whisper> ' +
+      '<emphasis>Go</emphasis> <soft>soft</soft> <fast>fast</fast> ' +
+      '<slow>slow</slow> <stress>stress</stress> <forceful>force</forceful>.';
+    const plain = stripDramaMarkup(raw);
+    assert.equal(plain.includes('['), false);
+    assert.equal(plain.includes('<'), false);
+    assert.match(plain, /Cache cuts latency/);
+    assert.match(plain, /Really/);
+    assert.match(plain, /Go/);
+  });
+});
+
+describe('parseScript Drama display', () => {
+  it('omits Drama markup from scene.text but keeps it in spoken/chunks', () => {
+    const script = parseScript(`## hook
+[calm, clear explainer] The win is <emphasis>locality</emphasis>.
+`);
+    assert.equal(script.scenes[0].text, 'The win is locality.');
+    assert.match(script.scenes[0].spoken, /\[calm, clear explainer\]/);
+    assert.match(script.scenes[0].spoken, /<emphasis>locality<\/emphasis>/);
   });
 });

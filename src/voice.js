@@ -11,10 +11,11 @@ import { estimateLength, estimateLine } from './timeline.js';
 import { loadSpeechEngine } from './tts/index.js';
 import { loadTtsSettings, resolveTtsEngine, ttsCacheFingerprint } from './tts/config.js';
 import { DRAMA_MODEL } from './tts/drama.js';
+import { hasSpeakableAfterStrip, stripDramaMarkup } from './tts/drama-markup.js';
 import { concatAudio, trimSilence, writeWav, readWav } from './wav.js';
 import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
 
-const PIPELINE = 3;
+const PIPELINE = 4;
 const round = (v) => Math.round(v * 1000) / 1000;
 
 export function voicePaths(project, id) {
@@ -120,16 +121,20 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
   /** @type {Map<number, { index: number, start: number, end: number, texts: string[] }>} */
   const sentenceAcc = new Map();
 
-  // Speakable chunk indices (punctuation-only skipped).
+  // Speakable chunk indices. Drama keeps performance markup; other engines strip it.
+  const ttsTextFor = (raw) => (engine === 'drama' ? raw : stripDramaMarkup(raw));
   const speakIdx = [];
   for (let ci = 0; ci < chunks.length; ci++) {
-    if (/[\p{L}\p{N}]/u.test(chunks[ci].text)) speakIdx.push(ci);
+    const raw = chunks[ci].text;
+    if (engine === 'drama' ? /[\p{L}\p{N}]/u.test(raw) : hasSpeakableAfterStrip(raw)) {
+      speakIdx.push(ci);
+    }
   }
 
   /** @type {Map<number, { audio: Float32Array, sampling_rate: number }>} */
   const audioByCi = new Map();
   if (speakIdx.length && tts) {
-    const texts = speakIdx.map((i) => chunks[i].text);
+    const texts = speakIdx.map((i) => ttsTextFor(chunks[i].text));
     if (engine === 'vocello' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
       log(`voice ${scene.id}: generating ${speakIdx.length} chunks (shared Vocello seed)…`);
       await new Promise((r) => setImmediate(r));
@@ -140,10 +145,11 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
         await new Promise((r) => setImmediate(r));
       }
     } else {
-      for (const ci of speakIdx) {
+      for (let j = 0; j < speakIdx.length; j++) {
+        const ci = speakIdx[j];
         log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length}`);
         await new Promise((r) => setImmediate(r));
-        const audio = await tts.generate(chunks[ci].text, { voice, speed });
+        const audio = await tts.generate(texts[j], { voice, speed });
         audioByCi.set(ci, audio);
         log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length} done`);
         await new Promise((r) => setImmediate(r));
@@ -173,12 +179,14 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
     }
 
     const si = chunk.sentenceIndex ?? 0;
+    const captionText = stripDramaMarkup(chunk.text);
     chunkInfo.push({
       index: ci,
       start: round(start),
       end: round(start + dur),
       dur: round(dur),
       text: chunk.text,
+      caption: captionText,
       marks: chunk.marks || [],
       sentence: !!chunk.sentence,
       sentenceIndex: si,
@@ -187,7 +195,7 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log }) {
     const acc = sentenceAcc.get(si) || { index: si, start, end: start + dur, texts: [] };
     if (!sentenceAcc.has(si)) acc.start = start;
     acc.end = start + dur;
-    acc.texts.push(chunk.text);
+    if (captionText) acc.texts.push(captionText);
     sentenceAcc.set(si, acc);
   }
 
