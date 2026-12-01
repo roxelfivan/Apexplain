@@ -6,6 +6,8 @@
 - Photo-first layouts: **`split`** (photo left / text right), **`figure`** (large photo above claim), **`bleed`** (near full-frame photo + overlay; rare open/close)
 - Autogenerate **vision photo tagging** (MiniMax) + LLM/heuristic slot matching via `assets/.tags.json`; unused photos fill empty slots before Twemoji
 - Layout QA: make-time **image↔text overlap** check (`image_text_overlap`); bleed heroes may opt out of safe/overlap rules
+- Slide formulation in the agent skill: one **motion personality** per video (Corporate / Premium / Playful / Energetic) mapped onto existing `fade` / `slidePx` / `stagger` / `drawOn` only; **stage the slide** (hero claim first; ⅓ in motion when lists are not sentence-cued)
+- **Returning token** (same clipart or emoji on open + a middle + close) and an on-screen **reading floor** (`max(0.7s, 0.3s × words)`); Autogenerate system prompt + post-generate checklist
 
 ### Changed
 - Asset photos render **larger** across existing layouts (`title` / `stat` / `quote` / `cards` / `steps` / `compare`) with **fit-to-remaining** so enlarged photos never cover copy

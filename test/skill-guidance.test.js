@@ -29,6 +29,10 @@ describe('skill-guidance', () => {
     assert.match(body, /## Storyboard \/ beat recipes/);
     assert.match(body, /## Post-generate checklist/);
     assert.match(body, /2–4 items/);
+    assert.match(body, /Motion personality/);
+    assert.match(body, /Returning token/);
+    assert.match(body, /Reading floor/);
+    assert.match(body, /Stage the slide/);
   });
 
   it('system prompt embeds the skill and output contract', () => {
@@ -45,6 +49,9 @@ describe('skill-guidance', () => {
     assert.match(p, /HARD answer-first/);
     assert.match(p, /HARD data honesty/);
     assert.match(p, /metaphor family/);
+    assert.match(p, /Returning token/);
+    assert.match(p, /Reading floor/);
+    assert.match(p, /Motion personality/);
     assert.match(p, /Checklist before finishing/);
     assert.doesNotMatch(p, /omit unless/);
     const withLen = buildAutogenerateSystemPrompt({ lang: 'en', targetSeconds: 75 });

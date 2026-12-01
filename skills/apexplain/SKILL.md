@@ -97,6 +97,23 @@ Keep values inside the ranges above. Prefer clearer motion over minimal/default;
 - `drawOn` for `flow` / `chart` when the beat is process or trend
 - Title / quote: fade + slidePx; never omit per-scene `motion`
 
+### Motion personality (one per video)
+
+Pick **one** personality for the whole explainer. Retune the layout table’s `fade` / `slidePx` / `stagger` only — no new motion keys, no other entrance directions (SoftIn is always upward).
+
+| Personality | When | From the layout table |
+| --- | --- | --- |
+| **Corporate** | Default explainer | Keep the table as written |
+| **Premium** | Calm, brand-serious | `fade` +0.05–0.10 (cap 0.55); `slidePx` 10–14; `stagger` 0.08–0.10 |
+| **Playful** | Friendly, casual | `fade` 0.35–0.40; `slidePx` 16–20; `stagger` 0.05–0.07 |
+| **Energetic** | Urgency, punch | `fade` 0.35; keep `drawOn` on `flow` / `chart` |
+
+### Stage the slide
+
+- **Hero first:** the scene’s hero visual (title `image`, first list item, or the compare side speech names) matches **spoken sentence 1**. Do not reveal supporting items before the hero claim.
+- **`cue:"sentence"` already sequences** lists — keep table `stagger`; do not pile extra delay until the last item feels late.
+- **No sentence cue:** stagger so at most about **⅓ of items are mid-SoftIn** at once (four cards must not all start in the first 0.4 s).
+
 ## Professional layout
 
 Aim for presentation-ready frames: clear hierarchy, generous whitespace, one accent visual idea per scene.
@@ -120,6 +137,7 @@ Aim for presentation-ready frames: clear hierarchy, generous whitespace, one acc
 - Use `[pause]` between heavy beats; `[#marker]` when a reveal must lock to speech
 - Prefer narration that **explains** the slide — do not read every on-screen word verbatim
 - Keep `{shown|spoken}` rare (TTS pronunciation only, e.g. `{API|A P I}`)
+- **Reading floor:** each on-screen title, list line, and `quote` needs at least `max(0.7s, 0.3s × word count)` of **that scene’s** speech while it is visible. With `cue:"sentence"`, size that sentence to the line. If it cannot fit, **cut on-screen words** — do not add layouts.
 
 ### Drama 3 performance (when TTS engine is Drama)
 
@@ -138,6 +156,7 @@ Do not emit multi-speaker / phoneme / language-switch tags. When TTS is Kokoro o
 ## Visual coherence
 
 - Pick **one metaphor family** for the whole video (e.g. space/rockets, or tools/office) and keep emoji shortcodes in that family when possible
+- **Returning token:** reuse **one** concrete glyph — the same clipart name **or** the same emoji shortcode — on the open, at least one middle mechanism scene, and the close (e.g. `gear` or `emoji:rocket`). Stronger than a loose family: the viewer should recognize it.
 - Prefer Twemoji `image` for friendly heroes; use clipart only for mechanisms (`funnel`, `nodes`, `stack`, …)
 - Theme: default `studio`; use `dark` only when the topic is night/terminal/serious tech and it clearly fits (or the user asked)
 
@@ -203,7 +222,7 @@ Autogenerate (UI **Settings** LLM: local Gemma ~2 GB, or MiniMax API key — s
 ## Script rules
 
 - Size speech to `video.json` `targetSeconds` when set (else ~45–90s): more middle scenes and more spoken sentences for longer targets. Prefer short clear sentences, one idea per scene — not a short video when the target is long. Match on-screen item counts to sentence counts when `cue:"sentence"`
-- Follow **Spoken craft** and **Answer-first copy** above
+- Follow **Spoken craft** (including the reading floor) and **Answer-first copy** above
 - Chinese: end sentences with `。！？`
 - Never invent numbers; ask once if the topic is empty (see **Data honesty**)
 - On `make --json` errors, edit the cited `path`; do not read other docs unless the error says `read: apexplain docs <id>`
@@ -215,8 +234,10 @@ Before Make, verify:
 1. Every visual point has `"image":"emoji:…"` (or `"assets/…"`)
 2. List item count matches spoken sentence count when `cue:"sentence"`
 3. No stacked icon + clipart + image; cover/close stays minimal
-4. Every scene has a `"motion"` object
-5. `apexplain make <dir> --dry-run` succeeds
+4. Every scene has a `"motion"` object (personality applied to the whole video)
+5. One returning token on open + a middle + close
+6. On-screen lines meet the reading floor (cut words if not)
+7. `apexplain make <dir> --dry-run` succeeds
 
 ## Output
 
