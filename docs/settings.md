@@ -64,6 +64,8 @@ Optional illustrations for `scenes.json` `"image"` fields. Not required for Make
 | **Twemoji** SVG | `"emoji:rocket"` or `"emoji:1f680"` | `npm run setup:twemoji` / UI **Setup Twemoji** → `~/.cache/apexplain/twemoji/` (~8 MB) |
 | Project photo | `"assets/name.jpg"` | UI Assets panel or copy into the project `assets/` folder |
 
+**Photo Autogenerate:** with a MiniMax API key, Autogenerate vision-tags `assets/` photos (cached in `assets/.tags.json`), places them on matching beats, then fills remaining slots with Twemoji. Prefer photo-first layouts `split` (photo left / text right), `figure` (photo above claim), or rare `bleed` (full-frame overlay). Photos render larger than emoji and are fitted so they do not overlap on-screen text.
+
 Common GitHub/Slack shortcodes (`dart`, `iphone`, `mega`, …) are aliased when they differ from unicode-emoji-json CLDR slugs. Unknown Autogenerate shortcodes also try fuzzy / keyword match, then a soft fallback, so Make does not fail when Twemoji is installed. Override the Twemoji cache root with `APEXPLAIN_TWEMOJI`. Attribution: see root `NOTICE` (Twemoji CC-BY 4.0).
 
 ### TTS cards

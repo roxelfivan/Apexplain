@@ -149,7 +149,7 @@ docs/apexplain-token-mvp.md # this plan
 - Write `skills/apexplain/SKILL.md` (~2KB) and one-line `AGENTS.md`.
 - Port `examples/leap-years` to `scenes.json` (no JS).
 - Golden test: valid project → MP4 exists; invalid scenes → JSON with `path` + `rule`.
-- Bump version / tag when this phase lands (shipped; current release is `v0.1.3`).
+- Bump version / tag when this phase lands (shipped; current release is `v0.1.4`).
 - **Exit criteria:** `apexplain make examples/leap-years` exits 0 with `out/video.mp4`; skill alone is enough for an agent to repeat the flow.
 
 ---
@@ -170,9 +170,11 @@ Canvas layouts already cover the a2e §4 relations that fit `@napi-rs/canvas` wi
 
 | a2e relation | Apexplain layout |
 | --- | --- |
+| One photo + claim | `split` (prefer) / `figure` |
+| Full-frame photo hook | `bleed` (rare open/close) |
 | Ordered process | `steps` / `flow` |
 | Two lists / tradeoff | `compare` |
-| Parts of a subject | `cards` |
+| Parts of a subject | `cards` (or `split` with a hero photo) |
 | Big number | `stat` |
 | Trend / curve | `chart` |
 | Time axis / history | `timeline` |

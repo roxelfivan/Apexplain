@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.3** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.4** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -154,7 +154,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
 - **Narration voice** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, **Drama voice clone** (none or MTR Cantonese).
 - **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` is title/lang/size/voice only.
-- **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`.
+- **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`. Autogenerate can vision-tag photos (MiniMax key) and place them; prefer photo-first layouts `split` / `figure` / rare `bleed`.
 
 ### Chinese projects
 

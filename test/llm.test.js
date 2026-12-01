@@ -5,10 +5,12 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
   buildExplainerMessages,
+  finalizeGeneratedScenes,
   generateExplainer,
   outlineFromStoryboard,
   storyboardIsActive,
 } from '../src/generate.js';
+import { fileURLToPath } from 'node:url';
 import {
   loadLlmSettings,
   normalizeLlmSettings,
@@ -283,6 +285,142 @@ describe('generateExplainer LLM backend', () => {
     }
     assert.match(g.scenes.open.image, /^emoji:/);
     assert.match(g.scenes.close.image, /^emoji:/);
+  });
+
+  it('assigns project photos before emoji when projectRoot is set', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const sample = path.join(root, 'test', 'fixtures', 'images', 'sample.png');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-gen-assets-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'open.png'));
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'extra.png'));
+
+    const complete = async () =>
+      JSON.stringify({
+        script: `# Leap years\n\n## open\n[#hook] Leap years. [#angle] Drift.\n\n## cause\n[#point] Why. [#fact] Orbit. [#more] Catch up.\n\n## close {hold=1.5}\n[#close] Extra day. [#thanks] Thanks.\n`,
+        scenes: {
+          open: { layout: 'title', title: 'Leap years', subtitle: 'Drift' },
+          cause: {
+            layout: 'flow',
+            cue: 'sentence',
+            items: [
+              { icon: 'globe', text: 'Orbit' },
+              { icon: 'calendar', text: 'Year' },
+              { icon: 'clock', text: 'Leap day' },
+            ],
+          },
+          close: { layout: 'title', title: 'Extra day', subtitle: 'Thanks' },
+        },
+      });
+
+    const g = await generateExplainer({
+      title: 'Why leap years exist',
+      lang: 'en',
+      projectRoot: dir,
+      complete,
+    });
+    assert.equal(g.scenes.open.image, 'assets/open.png');
+    assert.ok(g.assetsAssigned >= 2);
+    // Remaining empty slots still get emoji; photo slots stay assets/.
+    const causeImages = g.scenes.cause.items.map((it) => it.image);
+    assert.ok(causeImages.some((img) => img === 'assets/extra.png'));
+    assert.ok(causeImages.some((img) => /^emoji:/.test(img)));
+    assert.match(g.scenes.close.image, /^emoji:/);
+  });
+
+  it('finalizeGeneratedScenes prefers assets over emoji on the same slot', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const sample = path.join(root, 'test', 'fixtures', 'images', 'sample.png');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-finalize-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'open.png'));
+    const { scenes, assetsAssigned } = await finalizeGeneratedScenes(
+      { open: { layout: 'title', title: 'Hi', subtitle: 'There' } },
+      [{ id: 'open', role: 'open', layout: 'title' }],
+      {
+        projectRoot: dir,
+        // Force heuristic path (no real LLM match) via failing matcher.
+        complete: async () => {
+          throw new Error('no match llm');
+        },
+      },
+    );
+    assert.equal(assetsAssigned, 1);
+    assert.equal(scenes.open.image, 'assets/open.png');
+  });
+
+  it('injects tagged asset catalog into the draft prompt', async () => {
+    let firstUser = '';
+    const complete = async (msgs) => {
+      firstUser = msgs.find((m) => m.role === 'user')?.content || '';
+      return JSON.stringify({
+        script: `# Cat\n\n## open\n[#hook] Cats. [#angle] Pets.\n\n## close {hold=1}\n[#close] Bye. [#thanks] Thanks.\n`,
+        scenes: {
+          open: { layout: 'title', title: 'Cat', subtitle: 'Pet', image: 'assets/cat.png' },
+          close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+        },
+      });
+    };
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const sample = path.join(root, 'test', 'fixtures', 'images', 'sample.png');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-catalog-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'cat.png'));
+
+    await generateExplainer({
+      title: 'What is a cat?',
+      lang: 'en',
+      projectRoot: dir,
+      complete,
+      completeVision: async () =>
+        JSON.stringify({ description: 'orange tabby cat', tags: ['cat', 'pet', 'animal'] }),
+      completeMatch: async () => JSON.stringify({ assignments: [] }),
+    });
+    assert.match(firstUser, /"assets"/);
+    assert.match(firstUser, /assets\/cat\.png/);
+    assert.match(firstUser, /orange tabby cat/);
+    assert.match(firstUser, /assetPick/);
+  });
+
+  it('LLM match places a tagged photo on the requested slot', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const sample = path.join(root, 'test', 'fixtures', 'images', 'sample.png');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-llm-match-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'orbit.png'));
+
+    const complete = async () =>
+      JSON.stringify({
+        script: `# Leap\n\n## open\n[#hook] Hi. [#angle] Drift.\n\n## cause\n[#point] Orbit. [#fact] Year. [#more] Leap.\n\n## close {hold=1}\n[#close] Bye. [#thanks] Thanks.\n`,
+        scenes: {
+          open: { layout: 'title', title: 'Leap', subtitle: 'Drift' },
+          cause: {
+            layout: 'flow',
+            cue: 'sentence',
+            items: [
+              { icon: 'globe', text: 'Orbit' },
+              { icon: 'calendar', text: 'Year' },
+              { icon: 'clock', text: 'Leap day' },
+            ],
+          },
+          close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+        },
+      });
+
+    const g = await generateExplainer({
+      title: 'Why leap years exist',
+      lang: 'en',
+      projectRoot: dir,
+      complete,
+      completeVision: async () =>
+        JSON.stringify({ description: 'earth orbit diagram', tags: ['orbit', 'earth', 'space'] }),
+      completeMatch: async () =>
+        JSON.stringify({
+          assignments: [{ image: 'assets/orbit.png', sceneId: 'cause', slot: 'item:0' }],
+        }),
+    });
+    assert.equal(g.scenes.cause.items[0].image, 'assets/orbit.png');
+    assert.ok(g.assetsAssigned >= 1);
   });
 
   it('retries once when the first completion is not JSON', async () => {

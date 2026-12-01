@@ -15,7 +15,7 @@ import {
 } from '../src/assets.js';
 import { clearImageCache, drawContainImage, loadProjectImage } from '../src/images.js';
 import { validateScenes } from '../src/scenes.js';
-import { renderSceneFrame } from '../src/engine.js';
+import { checkLayout, renderSceneFrame } from '../src/engine.js';
 import { ApexError } from '../src/errors.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,6 +129,123 @@ describe('loadProjectImage + render', () => {
     });
     assert.ok(frame.png.length > 1000);
     assert.ok(frame.els.some((e) => e.kind === 'image'));
+  });
+
+  it('renders assets/ photo heroes larger and wider than emoji heroes', () => {
+    clearImageCache();
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'sample.png'));
+    const photoFrame = renderSceneFrame({
+      video: { size: '16:9', theme: 'studio' },
+      sceneId: 'intro',
+      layout: { layout: 'title', title: 'Photo', image: 'assets/sample.png' },
+      projectRoot: dir,
+    });
+    const emojiFrame = renderSceneFrame({
+      video: { size: '16:9', theme: 'studio' },
+      sceneId: 'intro',
+      layout: { layout: 'title', title: 'Emoji', image: 'emoji:rocket' },
+      projectRoot: dir,
+    });
+    const photo = photoFrame.els.find((e) => e.kind === 'image');
+    const emoji = emojiFrame.els.find((e) => e.kind === 'image');
+    // Twemoji may be missing in CI — skip emoji compare if not drawn.
+    if (!emoji) {
+      assert.ok(photo && photo.w > 200 && photo.h > 180);
+      return;
+    }
+    assert.ok(photo.h > emoji.h, `photo h ${photo.h} should exceed emoji h ${emoji.h}`);
+    assert.ok(photo.w > emoji.w, `photo w ${photo.w} should exceed emoji w ${emoji.w}`);
+    assert.ok(photo.w / photo.h > 1.1, 'photo hero should be a wide frame');
+  });
+
+  it('shrinks title photo when copy is long and keeps image clear of text', () => {
+    clearImageCache();
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'sample.png'));
+    const shortFrame = renderSceneFrame({
+      video: { size: '16:9', theme: 'studio' },
+      sceneId: 'intro',
+      layout: { layout: 'title', title: 'Short', image: 'assets/sample.png' },
+      projectRoot: dir,
+    });
+    const longTitle =
+      'This is a deliberately long title that wraps across several lines so the photo budget must shrink';
+    const longSub =
+      'And a long subtitle that also wraps so remaining height for the hero image is clearly smaller than the short-title case.';
+    const longFrame = renderSceneFrame({
+      video: { size: '16:9', theme: 'studio' },
+      sceneId: 'intro',
+      layout: {
+        layout: 'title',
+        title: longTitle,
+        subtitle: longSub,
+        image: 'assets/sample.png',
+      },
+      projectRoot: dir,
+    });
+    const shortPhoto = shortFrame.els.find((e) => e.kind === 'image');
+    const longPhoto = longFrame.els.find((e) => e.kind === 'image');
+    assert.ok(shortPhoto && longPhoto);
+    assert.ok(
+      longPhoto.h < shortPhoto.h,
+      `long copy photo h ${longPhoto.h} should be smaller than short ${shortPhoto.h}`,
+    );
+    checkLayout(longFrame.els, {
+      safe: longFrame.safe,
+      type: longFrame.type,
+      sceneId: 'intro',
+    });
+  });
+
+  it('renders split figure and bleed photo-first layouts', () => {
+    clearImageCache();
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'sample.png'));
+    for (const layout of [
+      {
+        layout: 'split',
+        image: 'assets/sample.png',
+        title: 'Split',
+        text: 'Photo on the left',
+      },
+      {
+        layout: 'figure',
+        image: 'assets/sample.png',
+        text: 'Claim under photo',
+      },
+      {
+        layout: 'bleed',
+        image: 'assets/sample.png',
+        title: 'Bleed',
+        subtitle: 'Overlay',
+      },
+    ]) {
+      const frame = renderSceneFrame({
+        video: { size: '16:9', theme: 'studio' },
+        sceneId: 'shot',
+        layout,
+        projectRoot: dir,
+      });
+      const img = frame.els.find((e) => e.kind === 'image');
+      assert.ok(img, `${layout.layout} should draw an image`);
+      if (layout.layout === 'bleed') {
+        assert.equal(img.x, 0);
+        assert.equal(img.y, 0);
+        assert.ok(img.overlapExempt);
+        assert.ok(img.safeExempt);
+      } else {
+        checkLayout(frame.els, { safe: frame.safe, type: frame.type, sceneId: 'shot' });
+      }
+      // bleed exempts full-frame image from safe/overlap — still check text stays in safe area
+      if (layout.layout === 'bleed') {
+        const textish = frame.els.filter((e) => e.kind === 'title' || e.kind === 'subtitle');
+        for (const t of textish) {
+          assert.ok(t.x >= frame.safe.x - 1);
+          assert.ok(t.y >= frame.safe.y - 1);
+        }
+      }
+    }
   });
 });
 

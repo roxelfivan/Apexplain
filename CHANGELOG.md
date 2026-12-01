@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.4 — 2026-12-01
+
+### Added
+- Photo-first layouts: **`split`** (photo left / text right), **`figure`** (large photo above claim), **`bleed`** (near full-frame photo + overlay; rare open/close)
+- Autogenerate **vision photo tagging** (MiniMax) + LLM/heuristic slot matching via `assets/.tags.json`; unused photos fill empty slots before Twemoji
+- Layout QA: make-time **image↔text overlap** check (`image_text_overlap`); bleed heroes may opt out of safe/overlap rules
+
+### Changed
+- Asset photos render **larger** across existing layouts (`title` / `stat` / `quote` / `cards` / `steps` / `compare`) with **fit-to-remaining** so enlarged photos never cover copy
+- Autogenerate layout hints prefer `split` → `figure` → `bleed` for photo-friendly beats; skill + docs list the new layouts
+
 ## 0.1.3 — 2026-12-01
 
 ### Added

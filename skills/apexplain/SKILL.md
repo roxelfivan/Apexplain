@@ -81,7 +81,7 @@ Write a per-scene `"motion"` object on **almost every** layout so timing is visi
 
 | Layout | Include `motion` with |
 | --- | --- |
-| `title` (open/close) | `{ "fade": 0.45, "slidePx": 16 }` |
+| `title` / `split` / `figure` / `bleed` (open/close or photo) | `{ "fade": 0.45, "slidePx": 16 }` |
 | `steps` / `cards` / `timeline` / `funnel` | `{ "fade": 0.4, "slidePx": 14, "stagger": 0.07 }` |
 | `flow` | `{ "fade": 0.35, "slidePx": 12, "drawOn": 0.5, "stagger": 0.06 }` |
 | `compare` | `{ "fade": 0.4, "slidePx": 14, "stagger": 0.08 }` (with `cue:"sentence"`) |
@@ -163,6 +163,9 @@ When `storyboard.md` is active, honor its beat order and scene ids; still apply 
 ## Layouts (only these)
 
 - `title` — `{ "layout":"title", "title":"...", "subtitle":"..." }` (optional hero `"image"` / `"clipart"`)
+- `split` — `{ "layout":"split", "image":"assets/photo.jpg", "title":"Optional claim", "text":"Supporting line" }` — **photo left / text right** (prefer when a catalog photo carries the beat)
+- `figure` — `{ "layout":"figure", "image":"assets/photo.jpg", "text":"Short claim", "title":"Optional" }` — **large photo above claim**
+- `bleed` — `{ "layout":"bleed", "image":"assets/photo.jpg", "title":"...", "subtitle":"..." }` — near full-frame photo + overlay (rare open/close)
 - `steps` / `cards` / `flow` — `{ "layout":"steps", "cue":"sentence", "items":[{ "image":"emoji:rocket", "text":"Claim in ≤12 words" }] }` — **2–4 items**
 - `compare` — `{ "layout":"compare", "cue":"sentence", "left":{ "title":"Claim A", "text":"...", "image":"emoji:…" }, "right":{ "title":"Claim B", "text":"..." } }`
 - `stat` — `{ "layout":"stat", "value":"365.24", "unit":"days", "caption":"...", "image":"emoji:globe" }`
@@ -171,7 +174,7 @@ When `storyboard.md` is active, honor its beat order and scene ids; still apply 
 - `quote` — `{ "layout":"quote", "text":"Keep hot answers close", "attrib":"design rule", "image":"emoji:book" }`
 - `funnel` — `{ "layout":"funnel", "cue":"sentence", "items":[{ "text":"All requests" }, { "text":"Cache check" }, { "text":"Hits" }] }` (wide→narrow stages)
 
-Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` only as a small accent when no `image`. Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** put `"image":"emoji:…"` on every visual point (each list item, each compare side, and title/stat/quote/chart heroes). Post-assign fills gaps when Twemoji is set up.
+Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` only as a small accent when no `image`. Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** when the user payload includes a tagged `assets` catalog, place each photo with `"image":"assets/<exact-filename>"` on the beat/item that best matches its description/tags (never invent filenames). Put `"image":"emoji:…"` on every other visual point. After the draft, remaining unused photos are LLM-matched into empty slots (MiniMax vision tags + text match; heuristic fallback); Twemoji fills whatever is still empty.
 
 `cue:"sentence"` reveals item/series *i* when sentence *i* starts. Optional per-item `at` or `marker`.
 
@@ -181,16 +184,17 @@ Autogenerate outline gives `relation` + `layoutHints` — **not a forced layout*
 
 | Beat shows (visual relation) | Prefer layout | Clipart hint |
 | --- | --- | --- |
+| One photo + claim (catalog `assets/`) | `split` (prefer) or `figure` | — |
 | Ordered steps / procedure | `steps` | `gear`, `cycle` |
 | Cause→effect, pipeline, merge | `flow` | `nodes`, `stack` |
 | Filter / narrow / screen-out | `funnel` | `funnel` on first item |
 | Two sides, tradeoff, lookalike-vs-different | `compare` | `doc` / `shield-block` per side |
-| Parts / traits of one subject | `cards` | subject metaphor (`db`, `server`, …) |
+| Parts / traits of one subject | `cards` (or `split` if one hero photo) | subject metaphor (`db`, `server`, …) |
 | One big number / magnitude | `stat` | `bars` |
 | 2–5 comparable numbers or a trend | `chart` | — |
 | History / eras / time axis | `timeline` | — |
 | Key line, source, memorable takeaway | `quote` | `book` |
-| Open / close hook | `title` (close may use `quote`) | hero emoji |
+| Open / close hook | `title` (close may use `quote`; rare `bleed`) | hero emoji |
 
 At most one middle scene should be `cards` unless the beat truly is “parts of a whole”. Prefer `chart` when the beat has 2–5 comparable numbers.
 

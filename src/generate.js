@@ -6,17 +6,19 @@
  * zh-HK: Traditional Chinese (HK) + Cantonese polish.
  * zh-CN: Mandarin Simplified (no HK/Cantonese transforms).
  */
+import { assignAssetsWithLlm, tagProjectAssets } from './asset-tags.js';
+import { assignUnusedAssets } from './assets.js';
+import { ApexError } from './errors.js';
 import { completeChat, llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
 import { parseLlmExplainer } from './llm/parse.js';
-import { ApexError } from './errors.js';
 import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
 import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { assignEmojiToScenes } from './twemoji.js';
 import { toTradHk, zhCopy } from './zh.js';
 
-const WIKI_UA = 'Apexplain/0.1.3 (local explainer; https://github.com/roxelfivan/Apexplain)';
+const WIKI_UA = 'Apexplain/0.1.4 (local explainer; https://github.com/roxelfivan/Apexplain)';
 
 const SKIP_SECTIONS =
   /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;
@@ -134,7 +136,7 @@ export function outlineFromStoryboard(text, { intent, subject, lang } = {}) {
       role,
       heading,
       relation,
-      layoutHints: role === 'open' || role === 'close' ? ['title'] : layoutHintsFor(relation),
+      layoutHints: role === 'open' || role === 'close' ? ['title', 'bleed', 'quote'] : layoutHintsFor(relation),
       // Fallback for stub/mock only — LLM should pick from layoutHints by beat content.
       layout,
       factHints: b.body
@@ -393,6 +395,7 @@ export function buildExplainerMessages({
   lang = 'en',
   storyboard = '',
   targetSeconds = null,
+  assetCatalog = null,
 }) {
   const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
@@ -447,10 +450,24 @@ export function buildExplainerMessages({
       'Scenes must be as rich as the script (items/series ≈ sentence count). Under-writing vs targetSeconds fails.',
   };
   if (boardActive) payload.storyboard = boardText;
+  const catalog = Array.isArray(assetCatalog) ? assetCatalog.filter(Boolean) : [];
+  if (catalog.length) {
+    payload.assets = catalog.map((a) => ({
+      image: a.relative || a.image,
+      description: a.description || '',
+      tags: Array.isArray(a.tags) ? a.tags : [],
+    }));
+    payload.assetPick =
+      'Place each listed photo with "image":"assets/<exact-filename>" on the beat/item that best matches its description/tags. ' +
+      'Use only listed filenames — never invent paths. Prefer real photos over emoji when a photo fits. Unused photos are OK.';
+  }
   const user = JSON.stringify(payload, null, 2);
-  const lead = boardActive
+  let lead = boardActive
     ? `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Use the storyboard as the base; expand it + scriptSkeleton to the full speech budget (${spokenLabel}). Then pick layouts.`
     : `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Expand scriptSkeleton so every ## scene hits minSentences/${unitKey}. Total spoken ≥ ${spokenLabel}. Then pick layouts.`;
+  if (catalog.length) {
+    lead += ` Then place the ${catalog.length} tagged project photo(s) from assets where they fit.`;
+  }
   return [
     { role: 'system', content: system },
     { role: 'user', content: `${lead}\n${user}` },
@@ -458,14 +475,69 @@ export function buildExplainerMessages({
 }
 
 /**
- * @param {{ title: string, lang?: string, storyboard?: string, targetSeconds?: number, complete?: Function, log?: Function }} opts
+ * LLM-match unused photos into empty slots (heuristic fallback), then Twemoji.
+ * `assets/` refs are preserved by assignEmojiToScenes.
+ */
+export async function finalizeGeneratedScenes(
+  scenes,
+  outline,
+  {
+    projectRoot = null,
+    assetCatalog = null,
+    complete = null,
+    settings = null,
+    log = () => {},
+  } = {},
+) {
+  let next = applyOutlineLayouts(scenes, outline);
+  const scriptIds = Object.keys(next || {});
+  let assetsAssigned = 0;
+  let emojiAssigned = 0;
+  if (projectRoot) {
+    try {
+      const assetResult = await assignAssetsWithLlm(projectRoot, next, {
+        catalog: assetCatalog,
+        scriptIds,
+        complete,
+        settings,
+        log,
+      });
+      next = assetResult.scenes;
+      assetsAssigned = assetResult.assigned.length;
+      if (assetsAssigned) {
+        log(
+          `autogenerate: assigned ${assetsAssigned} asset image(s)` +
+            (assetResult.source ? ` (${assetResult.source})` : ''),
+        );
+      }
+    } catch (e) {
+      log(`autogenerate: asset match failed (${e.message}); heuristic`);
+      const assetResult = assignUnusedAssets(projectRoot, next, scriptIds);
+      next = assetResult.scenes;
+      assetsAssigned = assetResult.assigned.length;
+    }
+  }
+  const emojiResult = assignEmojiToScenes(next);
+  next = emojiResult.scenes;
+  emojiAssigned = emojiResult.assigned.length;
+  if (emojiAssigned) {
+    log(`autogenerate: assigned ${emojiAssigned} emoji image(s)`);
+  }
+  return { scenes: next, assetsAssigned, emojiAssigned };
+}
+
+/**
+ * @param {{ title: string, lang?: string, storyboard?: string, targetSeconds?: number, projectRoot?: string, complete?: Function, completeMatch?: Function, completeVision?: Function, log?: Function }} opts
  */
 export async function generateExplainer({
   title,
   lang = 'en',
   storyboard = '',
   targetSeconds = null,
+  projectRoot = null,
   complete,
+  completeMatch,
+  completeVision,
   log = () => {},
 } = {}) {
   const topic = String(title || 'this topic').trim() || 'this topic';
@@ -476,8 +548,31 @@ export async function generateExplainer({
   const outline =
     fromBoard || planOutline({ intent, topic, subject, facts: null, lang, targetSeconds });
 
+  let assetCatalog = null;
+  if (projectRoot) {
+    try {
+      const tagged = await tagProjectAssets(projectRoot, {
+        completeVision,
+        settings: loadLlmSettings(),
+        log,
+      });
+      assetCatalog = tagged.catalog;
+      if (assetCatalog.length) {
+        log(
+          `autogenerate: ${assetCatalog.length} asset(s) tagged` +
+            (tagged.source ? ` (${tagged.source}` : '') +
+            (tagged.cached ? `, ${tagged.cached} cached` : '') +
+            (tagged.source ? ')' : ''),
+        );
+      }
+    } catch (e) {
+      log(`autogenerate: asset tagging skipped (${e.message})`);
+      assetCatalog = null;
+    }
+  }
+
   if (useStubLlm() && !complete) {
-    return buildFromOutline({
+    const base = buildFromOutline({
       topic,
       subject,
       intent,
@@ -486,6 +581,18 @@ export async function generateExplainer({
       lang,
       targetSeconds,
     });
+    if (!projectRoot) return base;
+    const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
+      base.scenes,
+      outline,
+      {
+        projectRoot,
+        assetCatalog,
+        complete: completeMatch,
+        log,
+      },
+    );
+    return { ...base, scenes, assetsAssigned, emojiAssigned };
   }
 
   const settings = loadLlmSettings();
@@ -509,6 +616,7 @@ export async function generateExplainer({
     lang,
     storyboard: boardActive ? storyboard : '',
     targetSeconds,
+    assetCatalog,
   });
   const maxTokens = llmMaxOutputTokens(targetSeconds);
   const run = complete || ((msgs, opts) => completeChat(msgs, opts));
@@ -516,17 +624,25 @@ export async function generateExplainer({
   log(
     `autogenerate: ${complete ? 'injected' : settings.provider} · ${intent} · ${subject}` +
       (boardActive ? ' · storyboard' : '') +
+      (assetCatalog?.length ? ` · ${assetCatalog.length} photo(s)` : '') +
       (Number.isFinite(Number(targetSeconds))
         ? ` · ${Math.round(Number(targetSeconds))}s · ${middleN} middles · maxTokens ${maxTokens}`
         : ''),
   );
 
-  const pack = (parsed) => {
-    const laidOut = applyOutlineLayouts(parsed.scenes, outline);
-    const { scenes, assigned } = assignEmojiToScenes(laidOut);
-    if (assigned.length) {
-      log(`autogenerate: assigned ${assigned.length} emoji image(s)`);
-    }
+  const pack = async (parsed) => {
+    const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
+      parsed.scenes,
+      outline,
+      {
+        projectRoot,
+        assetCatalog,
+        // Never reuse the draft `complete` injector — matching is a different JSON shape.
+        complete: completeMatch || null,
+        settings,
+        log,
+      },
+    );
     return {
       script: parsed.script,
       scenes,
@@ -536,13 +652,14 @@ export async function generateExplainer({
       outline: outline.map((b) => ({ id: b.id, role: b.role, heading: b.heading, layout: b.layout })),
       notes: parsed.notes,
       storyboard: boardActive,
-      emojiAssigned: assigned.length,
+      assetsAssigned,
+      emojiAssigned,
     };
   };
 
   let text = await run(messages, { log, settings, maxTokens });
   try {
-    return pack(parseLlmExplainer(text));
+    return await pack(parseLlmExplainer(text));
   } catch (first) {
     log(`autogenerate: invalid JSON, retrying (${first.message})`);
     text = await run(
@@ -558,7 +675,7 @@ export async function generateExplainer({
       ],
       { log, settings, maxTokens },
     );
-    return pack(parseLlmExplainer(text));
+    return await pack(parseLlmExplainer(text));
   }
 }
 
@@ -579,6 +696,9 @@ export function applyOutlineLayouts(scenes, outline) {
     'timeline',
     'quote',
     'funnel',
+    'split',
+    'figure',
+    'bleed',
   ]);
   const byId = new Map(outline.map((b) => [b.id, b]));
   const out = { ...scenes };
@@ -599,8 +719,13 @@ export function applyOutlineLayouts(scenes, outline) {
       out[id] = { ...scene, layout: 'stat' };
     } else if (scene.left && scene.right) {
       out[id] = { ...scene, layout: 'compare', cue: scene.cue || 'sentence' };
+    } else if (scene.image && scene.text != null) {
+      const photoFirst = hints.find((h) => h === 'split' || h === 'figure') || 'split';
+      out[id] = { ...scene, layout: photoFirst };
     } else if (scene.text != null) {
       out[id] = { ...scene, layout: 'quote' };
+    } else if (scene.image && scene.title != null) {
+      out[id] = { ...scene, layout: hints.includes('bleed') ? 'bleed' : 'title' };
     } else if (scene.title != null) {
       out[id] = { ...scene, layout: 'title' };
     } else {
@@ -1123,7 +1248,7 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
       role: 'open',
       heading: openName,
       relation: 'hook',
-      layoutHints: ['title'],
+      layoutHints: ['title', 'bleed'],
       layout: 'title',
     },
     ...middleBeats,
@@ -1132,7 +1257,7 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
       role: 'close',
       heading: isCjkLang(lang) ? '總結' : 'Takeaway',
       relation: 'hook',
-      layoutHints: ['title', 'quote'],
+      layoutHints: ['title', 'quote', 'bleed'],
       layout: 'title',
     },
   ];
@@ -1261,10 +1386,13 @@ export function topicMiddles(intent, name, lang) {
 export function layoutFor(intent, heading, index = 0) {
   const relation = sceneRelation(intent, heading);
   const hints = layoutHintsFor(relation);
+  // Stub/mock has no asset catalog — skip photo-required layouts (LLM still sees them in hints).
+  const stubSafe = hints.filter((h) => h !== 'split' && h !== 'figure' && h !== 'bleed');
+  const pool = stubSafe.length ? stubSafe : hints;
   if (relation === 'other' || relation === 'hook') {
-    return hints[Math.abs(Number(index) || 0) % hints.length];
+    return pool[Math.abs(Number(index) || 0) % pool.length];
   }
-  return hints[0];
+  return pool[0];
 }
 
 /**
@@ -1274,28 +1402,28 @@ export function layoutFor(intent, heading, index = 0) {
 export function layoutHintsFor(relation) {
   switch (relation) {
     case 'hook':
-      return ['title', 'quote'];
+      return ['title', 'quote', 'bleed', 'figure'];
     case 'number':
-      return ['stat', 'chart', 'quote'];
+      return ['stat', 'chart', 'quote', 'figure'];
     case 'comparison':
-      return ['compare', 'chart', 'cards'];
+      return ['compare', 'split', 'chart', 'cards'];
     case 'order':
-      return ['steps', 'flow', 'timeline'];
+      return ['steps', 'flow', 'timeline', 'split'];
     case 'cause':
-      return ['flow', 'funnel', 'steps'];
+      return ['flow', 'funnel', 'steps', 'split'];
     case 'filter':
       return ['funnel', 'flow', 'steps'];
     case 'parts':
-      return ['cards', 'steps', 'quote'];
+      return ['split', 'figure', 'cards', 'steps', 'quote'];
     case 'timeline':
       return ['timeline', 'steps', 'flow'];
     case 'trend':
       return ['chart', 'stat', 'timeline'];
     case 'quote':
-      return ['quote', 'title', 'stat'];
+      return ['quote', 'figure', 'split', 'title', 'stat'];
     default:
-      // Content-unknown: candidates the LLM should choose among, not a forced rotate.
-      return ['steps', 'flow', 'cards', 'stat', 'chart', 'timeline', 'quote', 'compare', 'funnel'];
+      // Content-unknown: prefer photo-first when assets exist; LLM picks by beat content.
+      return ['split', 'figure', 'steps', 'flow', 'cards', 'stat', 'chart', 'timeline', 'quote', 'compare', 'funnel', 'bleed'];
   }
 }
 

@@ -33,8 +33,8 @@ import {
   startDramaServer,
   stopDramaServer,
 } from '../model-manager.js';
+import { assignAssetsWithLlm, tagProjectAssets } from '../asset-tags.js';
 import {
-  assignUnusedAssets,
   deleteAssetFile,
   listAssets,
   resolveAssetPath,
@@ -408,11 +408,21 @@ async function handleApi(req, res, url) {
         );
       }
       const logs = [];
-      const { script, scenes, source, subject, outline, intent } = await generateExplainer({
+      const {
+        script,
+        scenes,
+        source,
+        subject,
+        outline,
+        intent,
+        assetsAssigned,
+        emojiAssigned,
+      } = await generateExplainer({
         title,
         lang,
         storyboard,
         targetSeconds: video.targetSeconds,
+        projectRoot: dir,
         log: (line) => logs.push(String(line)),
       });
       const videoText = JSON.stringify(video, null, 2) + '\n';
@@ -432,6 +442,8 @@ async function handleApi(req, res, url) {
         intent: intent || null,
         outline: Array.isArray(outline) ? outline.map((b) => b.heading) : null,
         llm: source || null,
+        assetsAssigned: assetsAssigned || 0,
+        emojiAssigned: emojiAssigned || 0,
         logs,
       });
     }
@@ -649,11 +661,25 @@ async function handleApi(req, res, url) {
       const paths = projectPaths(dir);
       const project = loadProject(dir);
       const scriptIds = project.script.scenes.map((s) => s.id);
-      const { scenes, assigned } = assignUnusedAssets(dir, project.scenes, scriptIds);
+      const logs = [];
+      const { catalog } = await tagProjectAssets(dir, {
+        log: (line) => logs.push(String(line)),
+      });
+      const { scenes, assigned, source } = await assignAssetsWithLlm(dir, project.scenes, {
+        catalog,
+        scriptIds,
+        log: (line) => logs.push(String(line)),
+      });
       const scenesText = JSON.stringify(scenes, null, 2) + '\n';
       fs.writeFileSync(paths.scenes, scenesText);
       loadProject(dir);
-      return sendJson(res, 200, { ok: true, assigned, scenes: scenesText });
+      return sendJson(res, 200, {
+        ok: true,
+        assigned,
+        source: source || null,
+        scenes: scenesText,
+        logs,
+      });
     }
 
     const assetFile = url.pathname.match(/^\/api\/projects\/([^/]+)\/assets\/([^/]+)$/);

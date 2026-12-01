@@ -181,6 +181,7 @@ export function checkLayout(els, { safe, type, sceneId }) {
   }
 
   for (const e of visible) {
+    if (e.safeExempt) continue;
     const pad = 1;
     if (e.x < safe.x - pad || e.y < safe.y - pad || e.x1 > safe.x + safe.w + pad || e.y1 > safe.y + safe.h + pad) {
       throw new ApexError(`element overflows the safe area`, {
@@ -208,6 +209,24 @@ export function checkLayout(els, { safe, type, sceneId }) {
           hint: `Conflicts with ${b.path}. Shorten labels or split into another scene.`,
         });
       }
+    }
+  }
+
+  // Photos/clipart must not cover on-screen words (bleed heroes opt out via overlapExempt).
+  const visuals = visible.filter(
+    (e) => (e.kind === 'image' || e.kind === 'clipart') && !e.overlapExempt,
+  );
+  for (const img of visuals) {
+    for (const t of textish) {
+      if (!intersects(img, t)) continue;
+      const area = overlapArea(img, t);
+      if (area <= 1) continue;
+      throw new ApexError(`image overlaps text`, {
+        code: 'layout',
+        path: img.path,
+        rule: 'image_text_overlap',
+        hint: `Conflicts with ${t.path}. Shorten copy or use a photo-first layout (split/figure).`,
+      });
     }
   }
 

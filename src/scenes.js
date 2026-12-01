@@ -85,6 +85,9 @@ export const LAYOUTS = new Set([
   'timeline',
   'quote',
   'funnel',
+  'split',
+  'figure',
+  'bleed',
 ]);
 export const CHART_KINDS = new Set(['bar', 'line', 'pie']);
 
@@ -145,6 +148,18 @@ function optionalImage(obj, path) {
     );
   }
   obj.image = coerced;
+}
+
+function requireImage(obj, path) {
+  if (obj.image === undefined || obj.image === null) {
+    fail(
+      `${path}/image`,
+      'required',
+      `missing "image"`,
+      'Photo-first layouts need "image":"assets/name.jpg" (or emoji:… as a fallback).',
+    );
+  }
+  optionalImage(obj, path);
 }
 
 function validateCueFields(scene, path, { hasItems }) {
@@ -264,7 +279,7 @@ function validateScene(id, scene) {
       `${path}/layout`,
       'enum',
       `layout must be one of: ${[...LAYOUTS].join(', ')}`,
-      'Pick title, cards, steps, compare, flow, stat, chart, timeline, quote, or funnel.',
+      'Pick title, cards, steps, compare, flow, stat, chart, timeline, quote, funnel, split, figure, or bleed.',
     );
   }
   if (scene.motion !== undefined) {
@@ -278,6 +293,30 @@ function validateScene(id, scene) {
       optionalClipart(scene, path);
       optionalImage(scene, path);
       if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `title layout has no "items"`);
+      validateCueFields(scene, path, { hasItems: false });
+      break;
+    case 'split':
+      requireImage(scene, path);
+      optionalString(scene, 'title', path);
+      requireString(scene, 'text', path);
+      optionalClipart(scene, path);
+      if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `split layout has no "items"`);
+      validateCueFields(scene, path, { hasItems: false });
+      break;
+    case 'figure':
+      requireImage(scene, path);
+      optionalString(scene, 'title', path);
+      requireString(scene, 'text', path);
+      optionalClipart(scene, path);
+      if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `figure layout has no "items"`);
+      validateCueFields(scene, path, { hasItems: false });
+      break;
+    case 'bleed':
+      requireImage(scene, path);
+      requireString(scene, 'title', path);
+      optionalString(scene, 'subtitle', path);
+      optionalClipart(scene, path);
+      if (scene.items !== undefined) fail(`${path}/items`, 'unexpected', `bleed layout has no "items"`);
       validateCueFields(scene, path, { hasItems: false });
       break;
     case 'cards':

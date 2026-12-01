@@ -94,11 +94,31 @@ export async function loadGemma({ log = () => {}, allowHf = false } = {}) {
   return pipelinePromise;
 }
 
+/** Flatten OpenAI-style multimodal content to text (Gemma is text-only). */
+export function flattenMessageContent(content) {
+  if (content == null) return '';
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (part == null) return '';
+        if (typeof part === 'string') return part;
+        if (typeof part === 'object' && part.type === 'text') return String(part.text || '');
+        // Skip image_url / video_url parts — local Gemma cannot see them.
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  }
+  return String(content);
+}
+
 function toGemmaPrompt(messages) {
   const parts = [];
   for (const m of messages || []) {
     const role = m.role === 'assistant' ? 'model' : 'user';
-    const content = String(m.content || '').trim();
+    const content = flattenMessageContent(m.content).trim();
     if (!content) continue;
     parts.push(`<start_of_turn>${role}\n${content}<end_of_turn>`);
   }

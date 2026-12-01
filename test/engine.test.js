@@ -195,6 +195,82 @@ describe('checkLayout', () => {
       },
     );
   });
+
+  it('fails when image overlaps text', () => {
+    const safe = safeArea(1920, 1080);
+    const type = typeScale(1080);
+    assert.throws(
+      () =>
+        checkLayout(
+          [
+            {
+              kind: 'image',
+              path: 'scenes.json/x/image',
+              x: safe.x + 40,
+              y: safe.y + 40,
+              w: 400,
+              h: 300,
+              x1: safe.x + 440,
+              y1: safe.y + 340,
+              alpha: 1,
+            },
+            {
+              kind: 'title',
+              path: 'scenes.json/x/title',
+              x: safe.x + 100,
+              y: safe.y + 100,
+              w: 200,
+              h: 40,
+              x1: safe.x + 300,
+              y1: safe.y + 140,
+              fontSize: 40,
+              alpha: 1,
+            },
+          ],
+          { safe, type, sceneId: 'x' },
+        ),
+      (err) => {
+        assert.equal(err.rule, 'image_text_overlap');
+        return true;
+      },
+    );
+  });
+
+  it('skips image-text overlap for exempt bleed images', () => {
+    const safe = safeArea(1920, 1080);
+    const type = typeScale(1080);
+    const report = checkLayout(
+      [
+        {
+          kind: 'image',
+          path: 'scenes.json/x/image',
+          x: 0,
+          y: 0,
+          w: 1920,
+          h: 1080,
+          x1: 1920,
+          y1: 1080,
+          alpha: 1,
+          overlapExempt: true,
+          safeExempt: true,
+        },
+        {
+          kind: 'title',
+          path: 'scenes.json/x/title',
+          x: safe.x + 100,
+          y: safe.y + 700,
+          w: 200,
+          h: 40,
+          x1: safe.x + 300,
+          y1: safe.y + 740,
+          fontSize: 40,
+          alpha: 1,
+        },
+      ],
+      { safe, type, sceneId: 'x' },
+    );
+    assert.equal(report.ok, true);
+  });
 });
 
 describe('preview', () => {

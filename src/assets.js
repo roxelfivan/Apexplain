@@ -165,11 +165,18 @@ export function checkProjectAssets(projectRoot, scenes) {
   return { ok: true, count: refs.length };
 }
 
-function sceneImageSlots(scene, sceneId) {
+export function sceneImageSlots(scene, sceneId) {
   const slots = [];
   if (!scene || typeof scene !== 'object') return slots;
   const base = sceneId;
-  if (scene.layout === 'title' || scene.layout === 'stat' || scene.layout === 'quote') {
+  if (
+    scene.layout === 'title' ||
+    scene.layout === 'stat' ||
+    scene.layout === 'quote' ||
+    scene.layout === 'split' ||
+    scene.layout === 'figure' ||
+    scene.layout === 'bleed'
+  ) {
     slots.push({ kind: 'scene', sceneId: base });
   }
   if (Array.isArray(scene.items)) {
@@ -179,17 +186,24 @@ function sceneImageSlots(scene, sceneId) {
     slots.push({ kind: 'side', sceneId: base, side: 'left' });
     slots.push({ kind: 'side', sceneId: base, side: 'right' });
   }
+  // Chart / other layouts: allow a scene-level hero image slot.
+  if (
+    !slots.length &&
+    (scene.layout === 'chart' || scene.title != null || scene.caption != null)
+  ) {
+    slots.push({ kind: 'scene', sceneId: base });
+  }
   return slots;
 }
 
-function getSlotImage(scene, slot) {
+export function getSlotImage(scene, slot) {
   if (slot.kind === 'scene') return scene.image;
   if (slot.kind === 'item') return scene.items?.[slot.index]?.image;
   if (slot.kind === 'side') return scene[slot.side]?.image;
   return undefined;
 }
 
-function setSlotImage(scene, slot, relative) {
+export function setSlotImage(scene, slot, relative) {
   if (slot.kind === 'scene') {
     scene.image = relative;
     return;
@@ -202,6 +216,25 @@ function setSlotImage(scene, slot, relative) {
   if (slot.kind === 'side' && scene[slot.side]) {
     scene[slot.side].image = relative;
   }
+}
+
+/** Serialize a slot for LLM prompts / assignment JSON. */
+export function slotKey(slot) {
+  if (!slot) return '';
+  if (slot.kind === 'scene') return 'scene';
+  if (slot.kind === 'item') return `item:${slot.index}`;
+  if (slot.kind === 'side') return `side:${slot.side}`;
+  return '';
+}
+
+export function parseSlotKey(key, sceneId) {
+  const k = String(key || '').trim();
+  if (k === 'scene' || k === '') return { kind: 'scene', sceneId };
+  const item = /^item:(\d+)$/.exec(k);
+  if (item) return { kind: 'item', sceneId, index: Number(item[1]) };
+  const side = /^side:(left|right)$/.exec(k);
+  if (side) return { kind: 'side', sceneId, side: side[1] };
+  return null;
 }
 
 /**

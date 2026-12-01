@@ -505,7 +505,7 @@ export function suggestEmojiForText(text, { used = new Set(), fallback = false }
 }
 
 const LIST_LAYOUTS = new Set(['steps', 'cards', 'flow', 'timeline', 'funnel']);
-const HERO_LAYOUTS = new Set(['title', 'stat', 'quote', 'chart']);
+const HERO_LAYOUTS = new Set(['title', 'stat', 'quote', 'chart', 'split', 'figure', 'bleed']);
 
 /**
  * Fill every visual point with emoji:image when Twemoji is ready.

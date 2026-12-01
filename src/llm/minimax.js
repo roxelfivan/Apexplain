@@ -1,8 +1,25 @@
 /**
  * MiniMax Chat Completions (OpenAI-compatible), same wire format as apeditor.
+ * Message content may be a string or OpenAI multimodal parts
+ * (`[{ type:"text", text }, { type:"image_url", image_url:{ url, detail } }]`).
  */
 import { ApexError } from '../errors.js';
 import { getLlmProvider } from './config.js';
+
+/** Models that accept image_url / video_url content parts. */
+export const MINIMAX_VISION_MODELS = ['MiniMax-M3', 'MiniMax-M3.1-Flash'];
+export const MINIMAX_VISION_DEFAULT = 'MiniMax-M3';
+
+export function isMinimaxVisionModel(model) {
+  const m = String(model || '');
+  return MINIMAX_VISION_MODELS.some((id) => m === id || m.includes(id));
+}
+
+/** Prefer Settings model when it already supports vision; else MiniMax-M3. */
+export function resolveMinimaxVisionModel(settingsModel) {
+  if (isMinimaxVisionModel(settingsModel)) return String(settingsModel).trim();
+  return MINIMAX_VISION_DEFAULT;
+}
 
 function chatUrl(endpoint) {
   const base = String(endpoint || getLlmProvider('minimax').defaultEndpoint).replace(/\/+$/, '');
@@ -10,7 +27,11 @@ function chatUrl(endpoint) {
   return `${base}/chat/completions`;
 }
 
-export async function completeMinimax(messages, settings, { log = () => {}, signal, maxTokens } = {}) {
+export async function completeMinimax(
+  messages,
+  settings,
+  { log = () => {}, signal, maxTokens, model: modelOverride } = {},
+) {
   const key = settings?.apiKey?.trim();
   if (!key) {
     throw new ApexError('Minimax API key is missing', {
@@ -21,7 +42,10 @@ export async function completeMinimax(messages, settings, { log = () => {}, sign
     });
   }
   const url = chatUrl(settings.apiEndpoint);
-  const model = settings.model || getLlmProvider('minimax').defaultModel;
+  const model =
+    (typeof modelOverride === 'string' && modelOverride.trim()) ||
+    settings.model ||
+    getLlmProvider('minimax').defaultModel;
   const tokens = Math.max(2048, Math.min(16384, Number(maxTokens) || 4096));
   log(`llm: MiniMax ${model} (max_tokens=${tokens})`);
   let res;

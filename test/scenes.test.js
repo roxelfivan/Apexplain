@@ -106,6 +106,45 @@ describe('validateScenes', () => {
     );
   });
 
+  it('accepts photo-first split, figure, and bleed layouts', () => {
+    const scenes = validateScenes({
+      a: {
+        layout: 'split',
+        image: 'assets/hero.jpg',
+        title: 'Left photo',
+        text: 'Claim on the right',
+        motion: { fade: 0.45, slidePx: 16 },
+      },
+      b: {
+        layout: 'figure',
+        image: 'emoji:rocket',
+        text: 'Photo above claim',
+        motion: { fade: 0.45, slidePx: 16 },
+      },
+      c: {
+        layout: 'bleed',
+        image: 'assets/cover.png',
+        title: 'Full frame',
+        subtitle: 'Overlay',
+        motion: { fade: 0.45, slidePx: 16 },
+      },
+    });
+    assert.equal(scenes.a.layout, 'split');
+    assert.equal(scenes.b.image, 'emoji:rocket');
+    assert.equal(scenes.c.layout, 'bleed');
+  });
+
+  it('requires image on split', () => {
+    assert.throws(
+      () => validateScenes({ mid: { layout: 'split', text: 'Need a photo' } }),
+      (err) => {
+        assert.equal(err.path, 'scenes.json/mid/image');
+        assert.equal(err.rule, 'required');
+        return true;
+      },
+    );
+  });
+
   it('rejects missing item text', () => {
     assert.throws(
       () => validateScenes({ main: { layout: 'steps', items: [{ icon: 'x' }] } }),
