@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check all sources
+        run: |
+          set -e
+          find src bin scripts test -name '*.js' -o -name '*.mjs' | while read -r f; do
+            node --check "$f"
+          done
+
+      - name: Unit + integration tests
+        env:
+          APEXPLAIN_TTS: mock
+        run: npm test
+
+      - name: Package sanity (tarball contents + CLI entry)
+        run: |
+          set -e
+          npm pack --dry-run
+          node bin/apexplain.js --version
+          node bin/apexplain.js doctor --json > /dev/null || true

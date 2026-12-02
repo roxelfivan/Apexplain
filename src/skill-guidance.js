@@ -66,7 +66,8 @@ export function dramaAutogenerateContract(lang = 'en') {
       : 'Prefer one short line direction per scene open, e.g. [calm, clear explainer] or [warm, measured]. Explainer tone — not theatrical melodrama.',
     'Paired tags (wrap words only): <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use sparingly — about 1–2 tagged phrases in the whole video (takeaway or contrast), not every sentence.',
     'Example: [calm, clear explainer] Cache cuts latency. The win is <emphasis>locality</emphasis>. [pause] Keep hot answers close.',
-    'Do NOT emit multi-speaker tags, phoneme tags, or mid-line language wrappers.',
+    'Default: one narrator. Do NOT emit Fish <|speaker:N|> tags, phoneme tags, or mid-line language wrappers.',
+    'Only if the user explicitly asked for multiple voices/dialogue: use apexplain ## scene {speaker=library-id} or @library-id: line (library ids from Settings Voice clone). Never invent speaker ids.',
   ].join('\n');
 }
 

@@ -20,23 +20,13 @@ import {
 import { isCjkLang } from './project.js';
 import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
 import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
+import { LAYOUTS } from './scenes.js';
+import { asciiSlug } from './slug.js';
 import { assignEmojiToScenes } from './twemoji.js';
-import { toTradHk, zhCopy } from './zh.js';
-
-const WIKI_UA = 'Apexplain/0.1.5 (local explainer; https://github.com/roxelfivan/Apexplain)';
-
-const SKIP_SECTIONS =
-  /^(references?|see also|external links?|notes?|further reading|bibliography|sources?|citations?|footnotes?|gallery|awards?|參考|参见|參見|外部連結|外部链接|註釋|注释|參考文獻|参考文献|延伸閱讀|延伸阅读|相關條目|相关条目|圖庫|图库)$/i;
+import { zhCopy } from './zh.js';
 
 export function slugifyName(input) {
-  const s = String(input || '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase()
-    .slice(0, 48);
-  return s || `project-${Date.now().toString(36)}`;
+  return asciiSlug(input, 48) || `project-${Date.now().toString(36)}`;
 }
 
 export function extractSubject(title) {
@@ -590,7 +580,6 @@ export async function generateExplainer({
       topic,
       subject,
       intent,
-      facts: null,
       outline,
       lang,
       targetSeconds,
@@ -782,28 +771,13 @@ export async function generateExplainer({
  */
 export function applyOutlineLayouts(scenes, outline) {
   if (!scenes || typeof scenes !== 'object' || !Array.isArray(outline)) return scenes;
-  const allowed = new Set([
-    'title',
-    'cards',
-    'steps',
-    'compare',
-    'flow',
-    'stat',
-    'chart',
-    'timeline',
-    'quote',
-    'funnel',
-    'split',
-    'figure',
-    'bleed',
-  ]);
   const byId = new Map(outline.map((b) => [b.id, b]));
   const out = { ...scenes };
   for (const [id, scene] of Object.entries(scenes)) {
     if (!scene || typeof scene !== 'object') continue;
     const beat = byId.get(id);
     const layout = String(scene.layout || '');
-    if (allowed.has(layout)) continue;
+    if (LAYOUTS.has(layout)) continue;
     const hints = beat?.layoutHints || layoutHintsFor(beat?.relation || 'other');
     const fallback = beat?.layout || hints[0] || 'cards';
     if (Array.isArray(scene.items) && scene.items.length) {
@@ -841,34 +815,7 @@ export function applyOutlineLayouts(scenes, outline) {
   return out;
 }
 
-async function lookupTopic(subject, lang) {
-  // Unused by Autogenerate (LLM backend). Kept for stub/fact helpers and tests.
-  if (process.env.APEXPLAIN_OFFLINE === '1') return null;
-  if (isCjkLang(lang)) {
-    const tradHk = lang === 'zh-HK';
-    const zhTitle = await resolveZhTitle(subject);
-    if (zhTitle) {
-      const hit = await wikiBundle('zh', zhTitle, subject, { tradHk });
-      if (hit?.sentences?.length) return hit;
-    }
-    for (const q of uniqueQueries(subject, lang)) {
-      const hit = await wikiBundle('zh', q, subject, { tradHk });
-      if (hit?.sentences?.length && !/^[A-Za-z0-9]/.test(hit.extract || '')) return hit;
-    }
-    for (const q of uniqueQueries(subject, 'en')) {
-      const hit = await wikiBundle('en', q, subject, { tradHk: false });
-      if (hit?.sentences?.length) return hit;
-    }
-    return null;
-  }
-  for (const q of uniqueQueries(subject, 'en')) {
-    const hit = await wikiBundle('en', q, subject);
-    if (hit?.sentences?.length) return hit;
-  }
-  return null;
-}
-
-/** Reject Wikipedia pages that drifted away from the subject (e.g. VFC for "vaccines"). */
+/** Optional pageTitle match for stub/test facts (not network Wikipedia). */
 function pageRelevant(pageTitle, subject) {
   const page = normalizeHeading(pageTitle);
   const sub = normalizeHeading(subject);
@@ -901,134 +848,6 @@ function singularize(s) {
   return t;
 }
 
-async function resolveZhTitle(subject) {
-  const enHit = await wikiSearch('en', subject.replace(/^(an?|the)\s+/i, ''));
-  if (!enHit) return null;
-  const url =
-    `https://en.wikipedia.org/w/api.php?` +
-    new URLSearchParams({
-      action: 'query',
-      prop: 'langlinks',
-      titles: enHit,
-      lllang: 'zh',
-      format: 'json',
-    });
-  const res = await fetch(url, {
-    headers: { 'user-agent': WIKI_UA, accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  for (const p of Object.values(data?.query?.pages || {})) {
-    const zh = p?.langlinks?.[0]?.['*'];
-    if (zh) return String(zh);
-  }
-  return null;
-}
-
-function uniqueQueries(subject, lang) {
-  const out = [];
-  const push = (s) => {
-    const v = String(s || '').trim();
-    if (v && !out.includes(v)) out.push(v);
-  };
-  push(subject);
-  if (!isCjkLang(lang)) {
-    const bare = subject.replace(/^(an?|the)\s+/i, '');
-    push(bare);
-    push(bare.replace(/\s+/g, '_'));
-    // "vaccines" → "vaccine", "leap years" stays
-    if (/ies$/i.test(bare)) push(bare.replace(/ies$/i, 'y'));
-    else if (/ses$/i.test(bare)) push(bare.replace(/ses$/i, 's'));
-    else if (/s$/i.test(bare) && !/ss$/i.test(bare)) push(bare.replace(/s$/i, ''));
-  }
-  return out;
-}
-
-async function wikiBundle(wiki, title, subjectForFilter = title, { tradHk = true } = {}) {
-  const candidates = await wikiSearchCandidates(wiki, title, 5, { tradHk });
-  const tryTitles = candidates.length ? candidates : [title];
-  let summary = null;
-  let pageTitle = title;
-  for (const cand of tryTitles) {
-    const hit = await wikiSummary(wiki, cand, { tradHk });
-    if (!hit?.sentences?.length) continue;
-    if (!pageRelevant(hit.pageTitle || cand, subjectForFilter)) continue;
-    summary = hit;
-    pageTitle = hit.pageTitle || cand;
-    break;
-  }
-  if (!summary) return null;
-  const sections = await wikiSections(wiki, pageTitle, { tradHk });
-  const sectionFacts = await wikiSectionFacts(wiki, pageTitle, sections.slice(0, 6), { tradHk });
-  // Prefer lead + section sentences so middle beats have real topic copy.
-  const merged = dedupe([
-    ...(summary.sentences || []),
-    ...sectionFacts.flatMap((s) => s.sentences || []),
-  ]).slice(0, 24);
-  return {
-    ...summary,
-    sentences: merged.length ? merged : summary.sentences,
-    sections,
-    sectionFacts,
-    wiki,
-  };
-}
-
-/**
- * Plain-text extracts for top sections (for beat-matched narration).
- */
-async function wikiSectionFacts(wiki, title, headings, { tradHk = true } = {}) {
-  if (!headings?.length) return [];
-  const params = {
-    action: 'query',
-    prop: 'extracts',
-    explaintext: '1',
-    exsectionformat: 'wiki',
-    redirects: '1',
-    titles: title,
-    format: 'json',
-  };
-  if (wiki === 'zh' && tradHk) params.variant = 'zh-hk';
-  const acceptLang = wiki === 'zh' ? (tradHk ? 'zh-HK' : 'zh-CN') : undefined;
-  const url = `https://${wiki}.wikipedia.org/w/api.php?` + new URLSearchParams(params);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'user-agent': WIKI_UA,
-        accept: 'application/json',
-        ...(acceptLang ? { 'accept-language': acceptLang } : {}),
-      },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const page = Object.values(data?.query?.pages || {})[0];
-    let extract = String(page?.extract || '');
-    if (!extract) return [];
-    if (wiki === 'zh' && tradHk) extract = toTradHk(extract);
-    const lang = wiki === 'zh' ? 'zh' : 'en';
-    const blocks = splitWikiSections(extract);
-    const want = new Set(headings.map((h) => normalizeHeading(h)));
-    const out = [];
-    for (const block of blocks) {
-      const key = normalizeHeading(block.heading);
-      if (!want.has(key) && !headings.some((h) => key.includes(normalizeHeading(h)) || normalizeHeading(h).includes(key))) {
-        continue;
-      }
-      const sentences = splitSentences(block.text, lang).slice(0, 4);
-      if (!sentences.length) continue;
-      out.push({
-        heading: wiki === 'zh' && tradHk ? toTradHk(block.heading) : block.heading,
-        sentences,
-      });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
 function normalizeHeading(h) {
   return String(h || '')
     .toLowerCase()
@@ -1037,184 +856,8 @@ function normalizeHeading(h) {
     .trim();
 }
 
-/** Split explaintext dump on == Heading == lines. */
-function splitWikiSections(extract) {
-  const text = String(extract || '');
-  const parts = text.split(/\n(?==+[^=].*[^=]=+\s*\n)/);
-  const blocks = [];
-  for (const part of parts) {
-    const m = part.match(/^(=+)\s*([^=]+?)\s*\1\s*\n?([\s\S]*)$/);
-    if (!m) {
-      // Lead paragraph(s) before first heading.
-      if (!blocks.length && part.trim()) {
-        blocks.push({ heading: 'Lead', text: part.trim() });
-      }
-      continue;
-    }
-    const heading = m[2].replace(/<[^>]+>/g, '').trim();
-    const body = m[3].trim();
-    if (!heading || SKIP_SECTIONS.test(heading) || !body) continue;
-    blocks.push({ heading, text: body });
-  }
-  return blocks;
-}
-
-async function wikiSummary(wiki, title, { tradHk = true } = {}) {
-  // zh-HK: MediaWiki extracts with variant=zh-hk → Traditional HK (REST is often Simplified).
-  if (wiki === 'zh' && tradHk) {
-    const hk = await wikiExtractZhHk(title);
-    if (hk) return hk;
-  }
-  const url = `https://${wiki}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
-  const res = await fetch(url, {
-    headers: {
-      'user-agent': WIKI_UA,
-      accept: 'application/json',
-      ...(wiki === 'zh'
-        ? { 'accept-language': tradHk ? 'zh-HK,zh-Hant;q=0.9' : 'zh-CN,zh-Hans;q=0.9' }
-        : {}),
-    },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  if (data.type === 'disambiguation' || !data.extract) return null;
-  let extract = String(data.extract || '').replace(/\s+/g, ' ').trim();
-  let pageTitle = String(data.title || title);
-  let description = String(data.description || '').trim();
-  if (wiki === 'zh' && tradHk) {
-    extract = toTradHk(extract);
-    pageTitle = toTradHk(pageTitle);
-    description = toTradHk(description);
-  }
-  const lang = wiki === 'zh' ? 'zh' : 'en';
-  const sentences = splitSentences(extract, lang).slice(0, 10);
-  if (!sentences.length) return null;
-  return {
-    pageTitle,
-    description,
-    extract,
-    sentences,
-    source: `${wiki}.wikipedia.org`,
-  };
-}
-
-/** Prefer Traditional HK Wikipedia extract. */
-async function wikiExtractZhHk(title) {
-  const url =
-    `https://zh.wikipedia.org/w/api.php?` +
-    new URLSearchParams({
-      action: 'query',
-      prop: 'extracts|description',
-      exintro: '0',
-      explaintext: '1',
-      exchars: '1200',
-      titles: title,
-      variant: 'zh-hk',
-      redirects: '1',
-      format: 'json',
-    });
-  try {
-    const res = await fetch(url, {
-      headers: { 'user-agent': WIKI_UA, accept: 'application/json', 'accept-language': 'zh-HK' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const page = Object.values(data?.query?.pages || {})[0];
-    if (!page || page.missing != null || !page.extract) return null;
-    const extract = toTradHk(String(page.extract || '').replace(/\s+/g, ' ').trim());
-    const pageTitle = toTradHk(String(page.title || title));
-    const description = toTradHk(String(page.description || '').trim());
-    const sentences = splitSentences(extract, 'zh').slice(0, 10);
-    if (!sentences.length) return null;
-    return {
-      pageTitle,
-      description: description || shortLabel(sentences[0], 28, { zh: true }),
-      extract,
-      sentences,
-      source: 'zh.wikipedia.org',
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function wikiSearch(wiki, query) {
-  const hits = await wikiSearchCandidates(wiki, query, 1);
-  return hits[0] || null;
-}
-
-async function wikiSearchCandidates(wiki, query, limit = 5, _opts = {}) {
-  const url =
-    `https://${wiki}.wikipedia.org/w/api.php?` +
-    new URLSearchParams({
-      action: 'opensearch',
-      search: query,
-      limit: String(limit),
-      namespace: '0',
-      format: 'json',
-    });
-  const res = await fetch(url, {
-    headers: { 'user-agent': WIKI_UA, accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data?.[1] || []).map((h) => String(h)).filter(Boolean);
-}
-
-async function wikiSections(wiki, title, { tradHk = true } = {}) {
-  const params = {
-    action: 'parse',
-    page: title,
-    prop: 'sections',
-    format: 'json',
-  };
-  if (wiki === 'zh' && tradHk) params.variant = 'zh-hk';
-  const url = `https://${wiki}.wikipedia.org/w/api.php?` + new URLSearchParams(params);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'user-agent': WIKI_UA,
-        accept: 'application/json',
-        ...(wiki === 'zh' ? { 'accept-language': tradHk ? 'zh-HK' : 'zh-CN' } : {}),
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const sections = data?.parse?.sections || [];
-    return sections
-      .filter((s) => Number(s.toclevel) === 1 || Number(s.toclevel) === 2)
-      .map((s) => {
-        const line = String(s.line || '').replace(/<[^>]+>/g, '').trim();
-        return wiki === 'zh' && tradHk ? toTradHk(line) : line;
-      })
-      .filter((line) => line && !SKIP_SECTIONS.test(line))
-      .slice(0, 12);
-  } catch {
-    return [];
-  }
-}
-
-function splitSentences(text, lang) {
-  const raw = String(text || '').trim();
-  if (!raw) return [];
-  if (lang === 'zh') {
-    return raw
-      .split(/(?<=[。！？])/)
-      .map((s) => s.trim())
-      .filter((s) => /[\p{L}\p{N}]/u.test(s));
-  }
-  return raw
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => /[\p{L}\p{N}]/u.test(s));
-}
-
 /**
- * On-screen label from a narration/wiki sentence.
+ * On-screen label from a narration sentence.
  * Like explainroo pictures: a few complete words — never mid-word "…".
  * Canvas layouts wrap, so we keep whole phrases instead of truncating.
  */
@@ -1310,15 +953,15 @@ function slugSceneId(label, used) {
 }
 
 /**
- * Explainer beats from intent + subject — not Wikipedia's TOC
+ * Explainer beats from intent + subject — not a fixed TOC
  * (Etymology / Taxonomy / Program history feel "standard", not topic-sensible).
- * Wikipedia only supplies facts later in buildFromOutline.
+ * Optional facts.pageTitle can rename the open beat (tests / stubs).
  * Middle beat count scales with targetSeconds when provided.
  */
 export function planOutline({ intent, topic, subject, facts, lang, targetSeconds = null }) {
   const page =
     facts?.pageTitle && pageRelevant(facts.pageTitle, subject) ? facts.pageTitle : null;
-  // Open title can use the wiki page name; middle headings use a natural phrase.
+  // Open title can use an optional pageTitle; middle headings use a natural phrase.
   const openName = page || subject;
   const phraseName = headingPhrase(subject, page, lang);
   const baseMiddles = topicMiddles(intent, phraseName, lang);
@@ -1743,7 +1386,7 @@ function buildFromOutline({ topic, subject, intent, facts, outline, lang, target
       continue;
     }
 
-    // Middle: topic heading + facts matched to this beat (not a wiki TOC dump).
+    // Middle: topic heading + optional facts matched to this beat.
     const bits = bitsForBeat(beat);
     const markers = ['fact', 'more', 'detail', 'extra'];
     const body = bits
@@ -1781,7 +1424,7 @@ function scoreFactForBeat(sentence, hints) {
   return score;
 }
 
-/** Offline / thin-wiki fallback that still talks about the subject. */
+/** Offline / stub fallback that still talks about the subject. */
 function stubLinesForBeat({ beat, name, spoken, intent, lang, count = 2 }) {
   const zh = isCjkLang(lang);
   const n = zh ? name : spoken;

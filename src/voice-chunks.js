@@ -8,17 +8,19 @@ import { ApexError } from './errors.js';
 import { joinSpoken } from './script.js';
 import { loadProject } from './project.js';
 import { loadSpeechEngine } from './tts/index.js';
-import {
-  DRAMA_LANGUAGES,
-  loadTtsSettings,
-  resolveTtsEngine,
-  ttsCacheFingerprint,
-} from './tts/config.js';
-import { DRAMA_MODEL } from './tts/drama.js';
+import { DRAMA_LANGUAGES, loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { applyDramaEmotion, stripDramaMarkup } from './tts/drama-markup.js';
 import { concatAudio, encodeWavBuffer, readWav, trimSilence, writeWav } from './wav.js';
-import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
-import { sceneVoiceChunks, speechHash, voicePaths } from './voice.js';
+import { TTS_SAMPLE_RATE } from './models.js';
+import {
+  engineMetaFor,
+  resolveNarrationSpeed,
+  resolveNarrationVoice,
+  sceneVoiceChunks,
+  speechHash,
+  voicePaths,
+  writeJsonAtomic,
+} from './voice.js';
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
@@ -29,25 +31,6 @@ export function previewPaths(project, sceneId, index) {
     dir,
     wav: path.join(dir, `${base}.wav`),
     json: path.join(dir, `${base}.json`),
-  };
-}
-
-function engineMetaFor(video) {
-  const ttsCfg = loadTtsSettings();
-  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
-  return {
-    engine,
-    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
-    dtype:
-      process.env.APEXPLAIN_TTS === 'mock'
-        ? 'mock'
-        : engine === 'drama'
-          ? 'int4'
-          : engine === 'vocello'
-            ? 'mlx'
-            : ttsDtype(),
-    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
-    ttsFingerprint: ttsCacheFingerprint(ttsCfg),
   };
 }
 
@@ -197,17 +180,12 @@ function ttsOpts(video, tts) {
   const ttsCfg = tts?.ttsSettings || loadTtsSettings();
   const lang = video.lang || 'en';
   const engine = tts?.engine || resolveTtsEngine(lang, ttsCfg);
-  const speed =
-    engine === 'kokoro'
-      ? (video.speed || ttsCfg.kokoro.speed || 1) * (video.pace || 1)
-      : (video.speed || 1) * (video.pace || 1);
-  const voice =
-    engine === 'drama'
-      ? video.voice || 'drama'
-      : engine === 'vocello'
-        ? video.voice || 'vocello'
-        : video.voice || ttsCfg.kokoro.voice || 'af_heart';
-  return { engine, speed, voice, ttsCfg };
+  return {
+    engine,
+    speed: resolveNarrationSpeed(video, engine, ttsCfg),
+    voice: resolveNarrationVoice(video, engine, ttsCfg),
+    ttsCfg,
+  };
 }
 
 /**
@@ -218,7 +196,7 @@ export async function recreateChunk(
   project,
   sceneId,
   index,
-  { text, language, emotion, log = () => {} } = {},
+  { text, language, emotion, speaker, log = () => {} } = {},
 ) {
   const { info } = readVoiceInfo(project, sceneId);
   const chunk = findChunk(info, index);
@@ -252,6 +230,15 @@ export async function recreateChunk(
     langHint = ttsCfg.drama?.language || 'auto';
   }
 
+  const scene = (project.script?.scenes || []).find((s) => s.id === sceneId);
+  const speakerId = String(
+    speaker != null && String(speaker).trim() !== ''
+      ? speaker
+      : chunk.speakerId || scene?.attrs?.speaker || ttsCfg.drama?.voice || '',
+  )
+    .trim()
+    .toLowerCase();
+
   const tts = await loadSpeechEngine(video, { log, settings: ttsCfg });
   try {
     const { engine, speed, voice } = ttsOpts(video, tts);
@@ -267,8 +254,12 @@ export async function recreateChunk(
     if (engine === 'drama' && langHint && langHint !== 'auto') {
       genOpts.language = langHint;
     }
+    if (engine === 'drama' && speakerId && speakerId !== 'none') {
+      genOpts.speakerId = speakerId;
+    }
     const optBits = [];
     if (engine === 'drama' && langHint) optBits.push(`lang=${langHint}`);
+    if (engine === 'drama' && speakerId && speakerId !== 'none') optBits.push(`speaker=${speakerId}`);
     if (emotion) optBits.push(`emotion=${emotion}`);
     log(
       `voice ${sceneId}: recreating chunk ${index + 1}` +
@@ -290,9 +281,10 @@ export async function recreateChunk(
       sampleRate: sr,
       language: langHint || null,
       emotion: emotion ? String(emotion) : '',
+      speakerId: speakerId && speakerId !== 'none' ? speakerId : '',
       createdAt: new Date().toISOString(),
     };
-    fs.writeFileSync(prev.json, JSON.stringify(meta, null, 2) + '\n');
+    writeJsonAtomic(prev.json, meta);
     log(`voice ${sceneId}: chunk ${index + 1} preview ${meta.duration}s`);
     return meta;
   } finally {
@@ -471,6 +463,10 @@ export async function replaceChunk(project, sceneId, index, { log = () => {} } =
 
   const chunks = (info.chunks || []).map((c) => ({ ...c }));
   const idx = chunks.findIndex((c) => c.index === index);
+  const speakerFromPreview =
+    meta.speakerId != null && String(meta.speakerId).trim()
+      ? String(meta.speakerId).trim().toLowerCase()
+      : chunks[idx].speakerId || '';
   chunks[idx] = {
     ...chunks[idx],
     start: round(chunk.start),
@@ -478,6 +474,7 @@ export async function replaceChunk(project, sceneId, index, { log = () => {} } =
     dur: newDur,
     text: newText,
     caption: stripDramaMarkup(newText),
+    ...(speakerFromPreview ? { speakerId: speakerFromPreview } : {}),
   };
   for (let i = idx + 1; i < chunks.length; i++) {
     chunks[i] = {
@@ -523,7 +520,8 @@ export async function replaceChunk(project, sceneId, index, { log = () => {} } =
     sentences,
   };
   writeWav(files.wav, spliced, sr);
-  fs.writeFileSync(files.json, JSON.stringify(nextInfo, null, 2) + '\n');
+  nextInfo.bytes = fs.statSync(files.wav).size;
+  writeJsonAtomic(files.json, nextInfo);
 
   try {
     fs.rmSync(prev.wav, { force: true });

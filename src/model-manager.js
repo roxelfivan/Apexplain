@@ -16,6 +16,8 @@ import {
   ttsDtype,
   TTS_MODEL,
 } from './models.js';
+import { dirSizeBytes } from './paths.js';
+export { dirSizeBytes };
 import { loadTtsSettings } from './tts/config.js';
 import {
   cancelDramaDownload,
@@ -97,33 +99,6 @@ export function resolveUserPath(p, { mustExist = false } = {}) {
     throw new ApexError(`path not found: ${abs}`, { code: 'bad_path', rule: 'exists', path: abs });
   }
   return abs;
-}
-
-export function dirSizeBytes(root) {
-  if (!root || !fs.existsSync(root)) return 0;
-  const st = fs.statSync(root);
-  if (st.isFile()) return st.size;
-  let total = 0;
-  const stack = [root];
-  while (stack.length) {
-    const dir = stack.pop();
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      const full = path.join(dir, e.name);
-      try {
-        if (e.isDirectory()) stack.push(full);
-        else if (e.isFile()) total += fs.statSync(full).size;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return total;
 }
 
 function copyTree(src, dest) {
@@ -488,13 +463,6 @@ export async function modelsSnapshot() {
         baseUrl: server.baseUrl || baseUrl,
       },
       mlxAudio: {
-        ok: !!mlx.ok,
-        detail: mlx.detail,
-        fix: mlx.fix,
-        bin: mlx.bin || null,
-      },
-      /** @deprecated alias for UI that still reads sglOmni */
-      sglOmni: {
         ok: !!mlx.ok,
         detail: mlx.detail,
         fix: mlx.fix,

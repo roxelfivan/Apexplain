@@ -72,7 +72,8 @@ export function tokenizeNarration(text, line = 0) {
   const units = [];
   let i = 0;
   let pendingSpace = false;
-  const n = text.length;
+  const src = String(text || '');
+  const n = src.length;
 
   const pushWord = (display, spoken) => {
     units.push({
@@ -85,29 +86,41 @@ export function tokenizeNarration(text, line = 0) {
   };
 
   const atWordBreak = (j) =>
-    /\s/.test(text[j]) ||
-    text[j] === '[' ||
-    text[j] === '{' ||
-    (text[j] === '<' && matchDramaTagAt(text.slice(j)));
+    /\s/.test(src[j]) ||
+    src[j] === '[' ||
+    src[j] === '{' ||
+    (src[j] === '<' && matchDramaTagAt(src.slice(j)));
 
   while (i < n) {
-    const c = text[i];
+    const c = src[i];
     if (/\s/.test(c)) {
       pendingSpace = true;
       i++;
       continue;
     }
-    if (text.startsWith('[#', i)) {
-      const end = text.indexOf(']', i);
-      const name = end === -1 ? '' : text.slice(i + 2, end);
+    // Speaker switch at token start: "@expert: …" — not spoken / not on-screen.
+    // Require start-of-string or prior whitespace so emails like a@b.com stay intact.
+    const atTokenStart = i === 0 || /\s/.test(src[i - 1]);
+    const speakerTok = atTokenStart
+      ? /^@([a-z0-9][a-z0-9-]{0,39})\s*:/i.exec(src.slice(i))
+      : null;
+    if (speakerTok) {
+      units.push({ type: 'speaker', id: speakerTok[1].toLowerCase() });
+      i += speakerTok[0].length;
+      pendingSpace = false;
+      continue;
+    }
+    if (src.startsWith('[#', i)) {
+      const end = src.indexOf(']', i);
+      const name = end === -1 ? '' : src.slice(i + 2, end);
       if (!/^[A-Za-z0-9_-]+$/.test(name)) {
-        scriptFail(`marker "${text.slice(i, end + 1 || i + 12)}" should look like [#name]`, line, 'marker');
+        scriptFail(`marker "${src.slice(i, end + 1 || i + 12)}" should look like [#name]`, line, 'marker');
       }
       units.push({ type: 'mark', name });
       i = end + 1;
       continue;
     }
-    const pause = matchApexplainPause(text, i);
+    const pause = matchApexplainPause(src, i);
     if (pause) {
       units.push({ type: 'pause', sec: pause.sec });
       pendingSpace = true;
@@ -115,27 +128,27 @@ export function tokenizeNarration(text, line = 0) {
       continue;
     }
     if (c === '[') {
-      const end = text.indexOf(']', i);
+      const end = src.indexOf(']', i);
       if (end === -1) {
         pushWord('[', '[');
         i += 1;
         continue;
       }
       // Drama direction / sound: [warm, steady], [sigh], [short pause], …
-      units.push({ type: 'direction', text: text.slice(i, end + 1) });
+      units.push({ type: 'direction', text: src.slice(i, end + 1) });
       pendingSpace = true;
       i = end + 1;
       continue;
     }
-    const dramaTag = matchDramaTagAt(text.slice(i));
+    const dramaTag = matchDramaTagAt(src.slice(i));
     if (dramaTag) {
       units.push({ type: 'drama_tag', raw: dramaTag });
       i += dramaTag.length;
       continue;
     }
     if (c === '{') {
-      const end = text.indexOf('}', i);
-      const inner = end === -1 ? '' : text.slice(i + 1, end);
+      const end = src.indexOf('}', i);
+      const inner = end === -1 ? '' : src.slice(i + 1, end);
       const bar = inner.indexOf('|');
       const shown = bar === -1 ? '' : inner.slice(0, bar).trim();
       const spoken = bar === -1 ? '' : inner.slice(bar + 1).trim();
@@ -143,7 +156,7 @@ export function tokenizeNarration(text, line = 0) {
       if (end !== -1 && bar !== -1 && shown && spoken) {
         let j = end + 1;
         while (j < n && !atWordBreak(j)) j++;
-        const trail = text.slice(end + 1, j);
+        const trail = src.slice(end + 1, j);
         pushWord(shown + trail, spoken + trail);
         i = j;
         continue;
@@ -163,9 +176,9 @@ export function tokenizeNarration(text, line = 0) {
     while (j < n && !atWordBreak(j)) {
       j++;
       // Break after CJK / ASCII sentence punctuation so "句。句！" becomes two words.
-      if (/[.!?…。！？｡]/.test(text[j - 1])) break;
+      if (/[.!?…。！？｡]/.test(src[j - 1])) break;
     }
-    pushWord(text.slice(i, j), text.slice(i, j));
+    pushWord(src.slice(i, j), src.slice(i, j));
     i = j;
   }
   return units;
@@ -194,6 +207,7 @@ export function speechChunks(
   let cur = null;
   let gapBefore = 0;
   let pendingMarks = [];
+  let pendingSpeaker = '';
   let sentenceIndex = 0;
   const close = ({ endedSentence = false } = {}) => {
     if (cur && cur.words.length) {
@@ -214,12 +228,20 @@ export function speechChunks(
         marks: pendingMarks.splice(0),
         sentence: false,
         sentenceIndex,
+        ...(pendingSpeaker ? { speakerId: pendingSpeaker } : {}),
       };
       gapBefore = 0;
     }
   };
 
   units.forEach((u, index) => {
+    if (u.type === 'speaker') {
+      close({ endedSentence: !!cur });
+      pendingSpeaker = String(u.id || '')
+        .trim()
+        .toLowerCase();
+      return;
+    }
     if (u.type === 'pause') {
       close({ endedSentence: !!cur });
       gapBefore = u.paragraph

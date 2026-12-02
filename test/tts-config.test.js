@@ -49,6 +49,7 @@ describe('tts settings', () => {
     assert.equal(cfg.drama.voice, 'none');
     assert.ok(publicTtsSettings(cfg).kokoroVoices.includes('af_heart'));
     assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'mtr-cantonese'));
+    assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'lam-suet'));
     assert.equal(resolveTtsEngine('zh-CN', cfg), 'drama');
   });
 

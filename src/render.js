@@ -185,23 +185,31 @@ export async function renderVideo(
   throwIfAborted(signal);
   log('render: muxing audio');
   const out = project.paths.outVideo;
-  await runFfmpeg(
-    [
-      '-i',
-      videoOnly,
-      '-i',
-      soundtrack,
-      '-c:v',
-      'copy',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-shortest',
-      out,
-    ],
-    { signal },
-  );
+  // Mux to a temp file, then rename — an interrupted render must not
+  // truncate the previous good video.mp4 (ffmpeg -y overwrites in place).
+  const tmpOut = path.join(project.paths.out, `.video.${process.pid}.tmp.mp4`);
+  try {
+    await runFfmpeg(
+      [
+        '-i',
+        videoOnly,
+        '-i',
+        soundtrack,
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        tmpOut,
+      ],
+      { signal },
+    );
+    fs.renameSync(tmpOut, out);
+  } finally {
+    if (fs.existsSync(tmpOut)) fs.rmSync(tmpOut, { force: true });
+  }
 
   const srtPath = path.join(project.paths.out, 'video.srt');
   fs.writeFileSync(srtPath, toSrt(timeline));

@@ -13,7 +13,22 @@ import { initProject } from '../init.js';
 import { llmReady } from '../llm/complete.js';
 import { LLM_PROVIDERS, publicLlmSettings, saveLlmSettings } from '../llm/config.js';
 import { loadGemma, probeGemma } from '../llm/gemma.js';
-import { publicTtsSettings, saveTtsSettings } from '../tts/config.js';
+import {
+  defaultVoiceForLang,
+  DRAMA_LANGUAGES,
+  loadTtsSettings,
+  publicTtsSettings,
+  saveTtsSettings,
+} from '../tts/config.js';
+import {
+  deleteDramaVoice,
+  ensureDramaVoicePreset,
+  fishDramaVoicePresetIds,
+  getDramaVoiceAudioPath,
+  importDramaVoice,
+  listDramaVoices,
+  renameDramaVoice,
+} from '../tts/drama-voices.js';
 import { make } from '../make.js';
 import {
   cancelDramaDownload,
@@ -52,7 +67,6 @@ import {
   setupTwemoji,
   TWEMOJI_NOTICE,
 } from '../twemoji.js';
-import { DRAMA_LANGUAGES } from '../tts/config.js';
 import { DRAMA_EMOTION_PRESETS } from '../tts/drama-markup.js';
 import {
   chunkAudioToWavBuffer,
@@ -303,7 +317,13 @@ async function handleApi(req, res, url) {
       });
       let tts = publicTtsSettings();
       if (body.tts && typeof body.tts === 'object') {
-        tts = publicTtsSettings(saveTtsSettings(body.tts));
+        // Preserve voices map unless the client sends one (library managed via /api/tts/voices).
+        const cur = loadTtsSettings();
+        const nextTts = { ...body.tts };
+        if (nextTts.drama && typeof nextTts.drama === 'object' && nextTts.drama.voices == null) {
+          nextTts.drama = { ...nextTts.drama, voices: cur.drama.voices || {} };
+        }
+        tts = publicTtsSettings(saveTtsSettings(nextTts));
       }
       return sendJson(res, 200, {
         ok: true,
@@ -312,6 +332,124 @@ async function handleApi(req, res, url) {
         ready: llmReady(saved),
         gemma: probeGemma(),
       });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/tts/voices') {
+      const cfg = loadTtsSettings();
+      return sendJson(res, 200, {
+        ok: true,
+        voice: cfg.drama.voice || 'none',
+        voices: listDramaVoices(cfg.drama),
+        tts: publicTtsSettings(cfg),
+      });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/tts/voices') {
+      const body = await readBody(req);
+      const b64 = body.data;
+      if (typeof b64 !== 'string' || !b64) {
+        throw new ApexError('upload needs base64 data', {
+          code: 'bad_drama_voice',
+          path: 'data',
+          rule: 'required',
+        });
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      const cfg = loadTtsSettings();
+      const imported = importDramaVoice({
+        name: body.name || body.label,
+        label: body.label || body.name,
+        filename: body.filename || 'reference.wav',
+        refText: body.refText,
+        buffer,
+        dramaCfg: cfg.drama,
+      });
+      const voices = { ...(cfg.drama.voices || {}) };
+      voices[imported.id] = {
+        label: imported.label,
+        refAudio: imported.refAudio,
+        refText: imported.refText,
+      };
+      const saved = saveTtsSettings({
+        drama: {
+          voices,
+          voice: body.setActive ? imported.id : cfg.drama.voice,
+        },
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        voice: imported,
+        voices: listDramaVoices(saved.drama),
+        tts: publicTtsSettings(saved),
+      });
+    }
+
+    const voiceOne = url.pathname.match(/^\/api\/tts\/voices\/([^/]+)$/);
+    if (voiceOne && req.method === 'DELETE') {
+      const id = decodeURIComponent(voiceOne[1]);
+      deleteDramaVoice(id);
+      const cfg = loadTtsSettings();
+      const voices = { ...(cfg.drama.voices || {}) };
+      delete voices[id];
+      const nextVoice = cfg.drama.voice === id ? 'none' : cfg.drama.voice;
+      const saved = saveTtsSettings({ drama: { voices, voice: nextVoice } });
+      return sendJson(res, 200, {
+        ok: true,
+        id,
+        voices: listDramaVoices(saved.drama),
+        tts: publicTtsSettings(saved),
+      });
+    }
+
+    if (voiceOne && req.method === 'PATCH') {
+      const id = decodeURIComponent(voiceOne[1]);
+      const body = await readBody(req);
+      const renamed = renameDramaVoice(id, body.label);
+      const cfg = loadTtsSettings();
+      const voices = { ...(cfg.drama.voices || {}) };
+      if (voices[id]) {
+        voices[id] = { ...voices[id], label: renamed.label };
+      } else {
+        voices[id] = {
+          label: renamed.label,
+          refAudio: renamed.refAudio,
+          refText: renamed.refText,
+        };
+      }
+      const saved = saveTtsSettings({ drama: { voices } });
+      return sendJson(res, 200, {
+        ok: true,
+        voice: renamed,
+        voices: listDramaVoices(saved.drama),
+        tts: publicTtsSettings(saved),
+      });
+    }
+
+    const voiceAudio = url.pathname.match(/^\/api\/tts\/voices\/([^/]+)\/audio$/);
+    if (voiceAudio && req.method === 'GET') {
+      const id = decodeURIComponent(voiceAudio[1]);
+      if (fishDramaVoicePresetIds().includes(id)) {
+        try {
+          await ensureDramaVoicePreset(id);
+        } catch {
+          /* fall through to missing-audio check */
+        }
+      }
+      const audioPath = getDramaVoiceAudioPath(id);
+      if (!audioPath || !fs.existsSync(audioPath)) {
+        throw new ApexError(`voice audio missing for ${id}`, {
+          code: 'missing_drama_voice',
+          path: 'id',
+          rule: 'ref_audio',
+        });
+      }
+      const buf = fs.readFileSync(audioPath);
+      res.writeHead(200, {
+        'Content-Type': 'audio/wav',
+        'Cache-Control': 'no-store',
+        'Content-Length': buf.length,
+      });
+      return res.end(buf);
     }
 
     if (req.method === 'POST' && url.pathname === '/api/settings/gemma/download') {
@@ -392,9 +530,7 @@ async function handleApi(req, res, url) {
       const title = (body.title || video.title || path.basename(dir)).trim();
       const lang = body.lang || video.lang || 'en';
       video.title = title;
-      video.lang = lang;
-      if (lang === 'zh-CN') video.voice = video.voice || 'drama';
-      else if (lang === 'zh-HK') video.voice = video.voice || 'vocello';
+      video.voice = video.voice || defaultVoiceForLang(lang);
       const rawTarget =
         body.targetSeconds !== undefined && body.targetSeconds !== null && body.targetSeconds !== ''
           ? Number(body.targetSeconds)
@@ -838,11 +974,14 @@ async function handleApi(req, res, url) {
       const dir = projectDir(decodeURIComponent(chunksList[1]));
       const project = loadProject(dir);
       const listed = listVoiceChunks(project);
+      const tts = publicTtsSettings();
       return sendJson(res, 200, {
         ok: true,
         ...listed,
         dramaLanguages: DRAMA_LANGUAGES.slice(),
         emotions: DRAMA_EMOTION_PRESETS.slice(),
+        dramaVoices: tts.dramaVoices || [],
+        dramaVoice: tts.drama?.voice || 'none',
       });
     }
 
@@ -905,6 +1044,12 @@ async function handleApi(req, res, url) {
         text: body.text != null ? String(body.text) : undefined,
         language: body.language != null ? String(body.language) : undefined,
         emotion: body.emotion != null ? String(body.emotion) : undefined,
+        speaker:
+          body.speaker != null
+            ? String(body.speaker)
+            : body.dramaVoice != null
+              ? String(body.dramaVoice)
+              : undefined,
         log: (line) => logs.push(String(line)),
       });
       return sendJson(res, 200, { ok: true, preview: meta, logs });

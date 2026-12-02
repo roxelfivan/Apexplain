@@ -13,10 +13,8 @@ import {
   recreateChunk,
   replaceChunk,
 } from '../src/voice-chunks.js';
-import { sceneVoiceChunks, speechHash } from '../src/voice.js';
-import { loadTtsSettings, resolveTtsEngine, ttsCacheFingerprint } from '../src/tts/config.js';
-import { DRAMA_MODEL } from '../src/tts/drama.js';
-import { TTS_MODEL, ttsDtype } from '../src/models.js';
+import { engineMetaFor, sceneVoiceChunks, speechHash } from '../src/voice.js';
+import { parseScript } from '../src/script.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
@@ -76,18 +74,6 @@ describe('voice-only (mock TTS)', () => {
     assert.match(r.stdout, /measured/);
   });
 });
-
-function engineMeta(video) {
-  const ttsCfg = loadTtsSettings();
-  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
-  return {
-    engine,
-    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
-    dtype: process.env.APEXPLAIN_TTS === 'mock' ? 'mock' : ttsDtype(),
-    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
-    ttsFingerprint: ttsCacheFingerprint(ttsCfg),
-  };
-}
 
 describe('voice chunk finetune (mock TTS)', () => {
   let dir;
@@ -216,7 +202,7 @@ describe('voice chunk finetune (mock TTS)', () => {
     project = loadProject(dir);
     const scene = project.script.scenes.find((s) => s.id === row.sceneId);
     const chunks = sceneVoiceChunks(scene, project.video);
-    const expectedHash = speechHash(scene, chunks, project.video, engineMeta(project.video));
+    const expectedHash = speechHash(scene, chunks, project.video, engineMetaFor(project.video));
     const voiceJson = JSON.parse(
       fs.readFileSync(path.join(dir, 'build', 'voice', `${row.sceneId}.json`), 'utf8'),
     );
@@ -230,5 +216,24 @@ describe('voice chunk finetune (mock TTS)', () => {
       logs.some((l) => l.includes(`voice ${row.sceneId}:`) && /cache hit/.test(l)),
       logs.join('\n'),
     );
+  });
+});
+
+describe('scene speaker attrs', () => {
+  it('stamps speakerId on chunks and changes speechHash', () => {
+    const withSpeaker = parseScript(`## intro {speaker=expert}
+Hello world.
+`);
+    const without = parseScript(`## intro
+Hello world.
+`);
+    const video = { lang: 'en', pace: 1 };
+    const a = sceneVoiceChunks(withSpeaker.scenes[0], video);
+    const b = sceneVoiceChunks(without.scenes[0], video);
+    assert.equal(a[0].speakerId, 'expert');
+    assert.equal(b[0].speakerId, undefined);
+    const ha = speechHash(withSpeaker.scenes[0], a, video, engineMetaFor(video));
+    const hb = speechHash(without.scenes[0], b, video, engineMetaFor(video));
+    assert.notEqual(ha, hb);
   });
 });

@@ -12,17 +12,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { ApexError } from '../errors.js';
 import { cacheRoot, TTS_SAMPLE_RATE } from '../models.js';
-import { SCRIPTS_DIR } from '../paths.js';
+import { SCRIPTS_DIR, dirSizeBytes } from '../paths.js';
 import { readWavBuffer, resampleMono } from '../wav.js';
 import {
   DEFAULT_DRAMA_BASE_URL,
   loadTtsSettings,
   normalizeDramaBaseUrl,
 } from './config.js';
-import { ensureDramaVoicePreset, resolveDramaVoiceClone } from './drama-voices.js';
+import {
+  ensureDramaVoicePreset,
+  fishDramaVoicePresetIds,
+  resolveDramaSpeaker,
+  resolveDramaVoiceClone,
+} from './drama-voices.js';
 
 export { DEFAULT_DRAMA_BASE_URL, normalizeDramaBaseUrl };
-export { DRAMA_VOICE_PRESETS, ensureDramaVoicePreset, resolveDramaVoiceClone } from './drama-voices.js';
+export {
+  DRAMA_VOICE_PRESETS,
+  ensureDramaVoicePreset,
+  resolveDramaSpeaker,
+  resolveDramaVoiceClone,
+} from './drama-voices.js';
 
 export const DRAMA_ENGINE = 'drama';
 export const DRAMA_MODEL = 'mlx-community/fish-audio-drama-3-4bit';
@@ -71,33 +81,6 @@ export function dramaDefaultPort(baseUrl = DEFAULT_DRAMA_BASE_URL) {
   } catch {
     return 8000;
   }
-}
-
-function dirSizeBytes(root) {
-  if (!root || !fs.existsSync(root)) return 0;
-  const st = fs.statSync(root);
-  if (st.isFile()) return st.size;
-  let total = 0;
-  const stack = [root];
-  while (stack.length) {
-    const dir = stack.pop();
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      const full = path.join(dir, e.name);
-      try {
-        if (e.isDirectory()) stack.push(full);
-        else if (e.isFile()) total += fs.statSync(full).size;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return total;
 }
 
 export function hasDramaWeights(dir = dramaModelDir()) {
@@ -242,15 +225,6 @@ export function probeMlxAudio() {
     };
   }
   return { ok: true, detail: `${py} + mlx-audio`, bin: py, script };
-}
-
-/** @deprecated use probeMlxAudio — kept for older imports */
-export function probeSglOmni() {
-  return probeMlxAudio();
-}
-
-export function whichSglOmni() {
-  return whichDramaPython();
 }
 
 function languageHintForVideo(lang, dramaCfg) {
@@ -531,18 +505,24 @@ export function createDramaWorker({ log = () => {}, settings, videoLang = 'en' }
       .toLowerCase() === 'http';
 
   let cloneReady = null;
-  async function resolveClone() {
-    if (cloneReady) return cloneReady;
-    const voiceId = String(drama.voice || 'none').trim() || 'none';
-    if (voiceId !== 'none' && voiceId !== 'custom') {
+  async function resolveClone(speakerId) {
+    const voiceId =
+      String(speakerId || drama.voice || 'none').trim() || 'none';
+    // Cache only the default narrator resolve; per-speaker overrides resolve fresh.
+    if (!speakerId && cloneReady) return cloneReady;
+    if (fishDramaVoicePresetIds().includes(voiceId)) {
       try {
         await ensureDramaVoicePreset(voiceId, { log });
       } catch (e) {
         log(`drama voice preset warn: ${e.message}`);
       }
     }
-    cloneReady = resolveDramaVoiceClone(drama);
-    return cloneReady;
+    const resolved = resolveDramaSpeaker(voiceId, drama, {
+      // Mock TTS skips real audio; still resolve ids for logging.
+      requireAudio: process.env.APEXPLAIN_TTS !== 'mock',
+    });
+    if (!speakerId) cloneReady = resolved;
+    return resolved;
   }
 
   return {
@@ -555,7 +535,18 @@ export function createDramaWorker({ log = () => {}, settings, videoLang = 'en' }
         log(`drama mock: ${String(text || '').slice(0, 48)}`);
         return mockGenerate(text);
       }
-      const clone = await resolveClone();
+      const speakerId = opts.speakerId || opts.voiceId || '';
+      let clone;
+      if (opts.refAudio) {
+        clone = {
+          voiceId: speakerId || 'custom',
+          referenceId: opts.referenceId || '',
+          refAudio: opts.refAudio,
+          refText: opts.refText || '',
+        };
+      } else {
+        clone = await resolveClone(speakerId || undefined);
+      }
       const langOverride =
         opts.language && opts.language !== 'auto' ? opts.language : language;
       const cloneOpts = {

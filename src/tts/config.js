@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from '../errors.js';
 import { configDir } from '../llm/config.js';
+import { isBuiltinDramaVoice, listDramaVoices } from './drama-voices.js';
 
 export const DEFAULT_DRAMA_BASE_URL = 'http://127.0.0.1:8000';
 
@@ -72,11 +73,13 @@ export const DEFAULT_TTS = {
   drama: {
     baseUrl: DEFAULT_DRAMA_BASE_URL,
     language: 'auto',
-    /** none | mtr-cantonese | custom (via refAudio) */
+    /** none | mtr-cantonese | lam-suet | user library slug */
     voice: 'none',
     referenceId: '',
     refAudio: '',
     refText: '',
+    /** User-imported clones: { [id]: { label, refAudio, refText } } */
+    voices: {},
   },
   vocello: {
     voiceBrief: DEFAULT_VOCELLO_BRIEF,
@@ -89,6 +92,13 @@ export const DEFAULT_TTS = {
     speed: 1,
   },
 };
+
+/** Default video.json voice for a language (before per-engine settings). */
+export function defaultVoiceForLang(lang) {
+  if (lang === 'zh-CN') return 'drama';
+  if (lang === 'zh-HK') return 'vocello';
+  return DEFAULT_TTS.kokoro.voice;
+}
 
 export function ttsSettingsPath() {
   return path.join(configDir(), 'tts.json');
@@ -151,9 +161,8 @@ export function normalizeTtsSettings(raw = {}) {
 
   let dramaVoice = String(dIn.voice || DEFAULT_TTS.drama.voice).trim().toLowerCase();
   if (!dramaVoice) dramaVoice = 'none';
-  // Allow preset ids and "custom"; unknown → none
-  const knownVoices = new Set(['none', 'mtr-cantonese', 'custom']);
-  if (!knownVoices.has(dramaVoice) && !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(dramaVoice)) {
+  // Allow presets, custom, and library slugs
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(dramaVoice)) {
     dramaVoice = 'none';
   }
   let dramaReferenceId = typeof dIn.referenceId === 'string' ? dIn.referenceId.trim() : '';
@@ -162,6 +171,26 @@ export function normalizeTtsSettings(raw = {}) {
   if (dramaRefAudio.length > 1024) dramaRefAudio = dramaRefAudio.slice(0, 1024);
   let dramaRefText = typeof dIn.refText === 'string' ? dIn.refText.trim() : '';
   if (dramaRefText.length > 4000) dramaRefText = dramaRefText.slice(0, 4000);
+
+  const voicesIn = dIn.voices && typeof dIn.voices === 'object' ? dIn.voices : {};
+  const voices = {};
+  for (const [rawId, rawEntry] of Object.entries(voicesIn)) {
+    const id = String(rawId || '')
+      .trim()
+      .toLowerCase();
+    if (!id || isBuiltinDramaVoice(id) || id === 'custom' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) {
+      continue;
+    }
+    const entry = rawEntry && typeof rawEntry === 'object' ? rawEntry : {};
+    let label = typeof entry.label === 'string' ? entry.label.trim() : id;
+    if (label.length > 80) label = label.slice(0, 80);
+    let refAudio = typeof entry.refAudio === 'string' ? entry.refAudio.trim() : '';
+    if (refAudio.length > 1024) refAudio = refAudio.slice(0, 1024);
+    let refText = typeof entry.refText === 'string' ? entry.refText.trim() : '';
+    if (refText.length > 4000) refText = refText.slice(0, 4000);
+    voices[id] = { label: label || id, refAudio, refText };
+    if (Object.keys(voices).length >= 12) break;
+  }
 
   return {
     engines: {
@@ -176,6 +205,7 @@ export function normalizeTtsSettings(raw = {}) {
       referenceId: dramaReferenceId,
       refAudio: dramaRefAudio,
       refText: dramaRefText,
+      voices,
     },
     vocello: {
       voiceBrief,
@@ -194,7 +224,7 @@ export function normalizeTtsSettings(raw = {}) {
 export function applyTtsEnvOverrides(cfg) {
   const next = {
     engines: { ...cfg.engines },
-    drama: { ...cfg.drama },
+    drama: { ...cfg.drama, voices: { ...(cfg.drama?.voices || {}) } },
     vocello: { ...cfg.vocello },
     kokoro: { ...cfg.kokoro },
   };
@@ -298,18 +328,26 @@ export function saveTtsSettings(partial = {}) {
 }
 
 export function publicTtsSettings(cfg = loadTtsSettings()) {
+  const listed = listDramaVoices(cfg.drama || {});
   return {
     engines: { ...cfg.engines },
-    drama: { ...cfg.drama },
+    drama: {
+      ...cfg.drama,
+      voices: { ...(cfg.drama.voices || {}) },
+    },
     vocello: { ...cfg.vocello },
     kokoro: { ...cfg.kokoro },
     kokoroVoices: KOKORO_VOICES.slice(),
     vocelloLanguages: VOCELLO_LANGUAGES.slice(),
     dramaLanguages: DRAMA_LANGUAGES.slice(),
-    dramaVoices: [
-      { id: 'none', label: 'Default (no clone)' },
-      { id: 'mtr-cantonese', label: 'MTR Cantonese' },
-    ],
+    dramaVoices: listed.map((v) => ({
+      id: v.id,
+      label: v.label,
+      builtin: !!v.builtin,
+      ready: !!v.ready,
+      duration: v.duration || 0,
+      refText: v.refText || '',
+    })),
     engineOptions: {
       en: ENGINE_BY_LANG.en.slice(),
       'zh-HK': ENGINE_BY_LANG['zh-HK'].slice(),
@@ -320,6 +358,13 @@ export function publicTtsSettings(cfg = loadTtsSettings()) {
 
 /** Fingerprint for voice cache invalidation when Settings change. */
 export function ttsCacheFingerprint(cfg = loadTtsSettings()) {
+  const voices = cfg.drama?.voices || {};
+  const library = Object.keys(voices)
+    .sort()
+    .map((id) => {
+      const v = voices[id] || {};
+      return [id, v.label || '', v.refAudio || '', v.refText || ''];
+    });
   return {
     engines: { ...cfg.engines },
     dramaBaseUrl: cfg.drama.baseUrl,
@@ -328,6 +373,7 @@ export function ttsCacheFingerprint(cfg = loadTtsSettings()) {
     dramaReferenceId: cfg.drama.referenceId || '',
     dramaRefAudio: cfg.drama.refAudio || '',
     dramaRefText: cfg.drama.refText || '',
+    dramaVoicesLibrary: library,
     vocelloBrief: cfg.vocello.voiceBrief,
     vocelloSeed: cfg.vocello.seed,
     vocelloDelivery: cfg.vocello.delivery || '',

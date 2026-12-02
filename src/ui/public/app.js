@@ -510,6 +510,7 @@ async function refreshChunks() {
   const status = $('chunksStatus');
   if (!body || !current) return;
   const data = await api(`/api/projects/${encodeURIComponent(current)}/chunks`);
+  fillChunkDramaVoiceSelect(data.dramaVoices || [], '');
   body.innerHTML = '';
   const rows = data.chunks || [];
   if (!rows.length) {
@@ -610,17 +611,38 @@ async function refreshChunks() {
   }
 }
 
+function fillChunkDramaVoiceSelect(voices, selected) {
+  const sel = $('chunkDramaVoice');
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = 'Keep chunk / scene / Settings default';
+  sel.appendChild(none);
+  for (const v of voices || []) {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label || v.id;
+    sel.appendChild(opt);
+  }
+  const want = selected != null ? selected : keep;
+  if (want && [...sel.options].some((o) => o.value === want)) sel.value = want;
+  else sel.value = '';
+}
+
 function chunkRecreateOptions() {
   return {
     language: $('chunkDramaLanguage')?.value || 'auto',
     emotion: $('chunkEmotion')?.value || '',
+    speaker: $('chunkDramaVoice')?.value || '',
   };
 }
 
 async function recreateChunkRow(tr, sceneId, index, ta, recreateBtn, replaceBtn, previewBtn) {
   if (!current) return;
   const text = ta.value;
-  const { language, emotion } = chunkRecreateOptions();
+  const { language, emotion, speaker } = chunkRecreateOptions();
   recreateBtn.disabled = true;
   replaceBtn.disabled = true;
   previewBtn.disabled = true;
@@ -629,6 +651,7 @@ async function recreateChunkRow(tr, sceneId, index, ta, recreateBtn, replaceBtn,
   const optNote = [
     language && language !== 'auto' ? `lang=${language}` : null,
     emotion ? `emotion=${emotion}` : null,
+    speaker ? `speaker=${speaker}` : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -638,7 +661,12 @@ async function recreateChunkRow(tr, sceneId, index, ta, recreateBtn, replaceBtn,
       `/api/projects/${encodeURIComponent(current)}/chunks/${encodeURIComponent(sceneId)}/${index}/recreate`,
       {
         method: 'POST',
-        body: JSON.stringify({ text, language, emotion: emotion || undefined }),
+        body: JSON.stringify({
+          text,
+          language,
+          emotion: emotion || undefined,
+          speaker: speaker || undefined,
+        }),
       },
     );
     const key = chunkKey(sceneId, index);
@@ -1433,8 +1461,103 @@ async function openSettings() {
     setEngineError('vocello', e.message);
     setEngineError('drama', e.message);
   });
+  setSettingsTab('llm');
   $('settingsModal').classList.remove('hidden');
   $('settingsClose').focus();
+}
+
+function fillDramaVoiceSelect(tts) {
+  const dramaVoiceSel = $('dramaVoice');
+  if (!dramaVoiceSel) return;
+  const t = tts || {};
+  const drama = t.drama || {};
+  const voices = t.dramaVoices || [
+    { id: 'none', label: 'Default (no clone)' },
+    { id: 'mtr-cantonese', label: 'MTR Cantonese' },
+    { id: 'lam-suet', label: '林雪' },
+  ];
+  const current = dramaVoiceSel.value || drama.voice || 'none';
+  dramaVoiceSel.innerHTML = '';
+  for (const v of voices) {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label || v.id;
+    dramaVoiceSel.appendChild(opt);
+  }
+  dramaVoiceSel.value = voices.some((v) => v.id === current) ? current : drama.voice || 'none';
+}
+
+function formatVoiceDuration(sec) {
+  const n = Number(sec) || 0;
+  if (n <= 0) return '';
+  return `${n.toFixed(1)}s`;
+}
+
+function renderDramaVoiceLibrary(tts) {
+  const host = $('dramaVoiceLibrary');
+  if (!host) return;
+  const voices = (tts && tts.dramaVoices) || [];
+  const active = (tts && tts.drama && tts.drama.voice) || 'none';
+  host.innerHTML = '';
+  const custom = voices.filter((v) => v.id !== 'none');
+  if (!custom.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No imported voices yet.';
+    host.appendChild(empty);
+    return;
+  }
+  for (const v of custom) {
+    const row = document.createElement('div');
+    row.className = 'voice-row';
+    row.dataset.voiceId = v.id;
+    const meta = document.createElement('div');
+    meta.className = 'voice-meta';
+    const title = document.createElement('strong');
+    title.textContent = v.label || v.id;
+    if (v.id === active) title.textContent += ' · default';
+    meta.appendChild(title);
+    const sub = document.createElement('p');
+    sub.className = 'muted';
+    const bits = [v.builtin ? 'built-in' : 'imported', v.id];
+    const dur = formatVoiceDuration(v.duration);
+    if (dur) bits.push(dur);
+    if (!v.ready && !v.builtin) bits.push('missing audio');
+    if (v.refText) bits.push(v.refText.slice(0, 72) + (v.refText.length > 72 ? '…' : ''));
+    sub.textContent = bits.join(' · ');
+    meta.appendChild(sub);
+    row.appendChild(meta);
+    const actions = document.createElement('div');
+    actions.className = 'voice-actions';
+    if (v.ready || v.builtin) {
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'secondary';
+      play.textContent = 'Preview';
+      play.dataset.act = 'voice-preview';
+      play.dataset.voiceId = v.id;
+      actions.appendChild(play);
+    }
+    if (!v.builtin) {
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'secondary';
+      rename.textContent = 'Rename';
+      rename.dataset.act = 'voice-rename';
+      rename.dataset.voiceId = v.id;
+      rename.dataset.label = v.label || v.id;
+      actions.appendChild(rename);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'secondary';
+      del.textContent = 'Delete';
+      del.dataset.act = 'voice-delete';
+      del.dataset.voiceId = v.id;
+      actions.appendChild(del);
+    }
+    row.appendChild(actions);
+    host.appendChild(row);
+  }
 }
 
 function fillTtsSettings(tts) {
@@ -1463,21 +1586,70 @@ function fillTtsSettings(tts) {
   if ($('vocelloDelivery')) $('vocelloDelivery').value = vocello.delivery || '';
   if ($('dramaBaseUrl')) $('dramaBaseUrl').value = drama.baseUrl || 'http://127.0.0.1:8000';
   if ($('dramaLanguage')) $('dramaLanguage').value = drama.language || 'auto';
-  const dramaVoiceSel = $('dramaVoice');
-  if (dramaVoiceSel) {
-    const voices = t.dramaVoices || [
-      { id: 'none', label: 'Default (no clone)' },
-      { id: 'mtr-cantonese', label: 'MTR Cantonese' },
-    ];
-    dramaVoiceSel.innerHTML = '';
-    for (const v of voices) {
-      const opt = document.createElement('option');
-      opt.value = v.id;
-      opt.textContent = v.label || v.id;
-      dramaVoiceSel.appendChild(opt);
-    }
-    dramaVoiceSel.value = drama.voice || 'none';
-  }
+  fillDramaVoiceSelect(t);
+  renderDramaVoiceLibrary(t);
+}
+
+function setSettingsTab(tabId) {
+  const id = tabId || 'llm';
+  document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+    const on = btn.getAttribute('data-settings-tab') === id;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+    const on = panel.getAttribute('data-settings-panel') === id;
+    panel.classList.toggle('hidden', !on);
+  });
+}
+
+async function refreshDramaVoices() {
+  const data = await api('/api/tts/voices');
+  if (settingsCache) settingsCache.tts = data.tts;
+  fillDramaVoiceSelect(data.tts);
+  renderDramaVoiceLibrary(data.tts);
+  return data;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const i = result.indexOf(',');
+      resolve(i >= 0 ? result.slice(i + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('read failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function importDramaVoiceFromForm() {
+  const status = $('dramaVoiceImportStatus');
+  if (status) status.textContent = '';
+  const name = $('dramaVoiceName')?.value?.trim() || '';
+  const refText = $('dramaVoiceRefText')?.value?.trim() || '';
+  const file = $('dramaVoiceFile')?.files?.[0];
+  if (!name) throw new Error('Name is required');
+  if (!file) throw new Error('Choose a reference audio file');
+  if (!refText) throw new Error('Exact transcript is required');
+  if (status) status.textContent = 'Importing…';
+  const data = await fileToBase64(file);
+  const body = {
+    name,
+    label: name,
+    filename: file.name,
+    refText,
+    data,
+    setActive: !!$('dramaVoiceSetActive')?.checked,
+  };
+  const res = await api('/api/tts/voices', { method: 'POST', body: JSON.stringify(body) });
+  if (settingsCache) settingsCache.tts = res.tts;
+  fillTtsSettings(res.tts);
+  if ($('dramaVoiceName')) $('dramaVoiceName').value = '';
+  if ($('dramaVoiceRefText')) $('dramaVoiceRefText').value = '';
+  if ($('dramaVoiceFile')) $('dramaVoiceFile').value = '';
+  if (status) status.textContent = `Imported “${res.voice.label}” (${res.voice.id}).`;
 }
 
 function readTtsSettingsFromForm() {
@@ -1658,6 +1830,46 @@ $('settingsBtn').addEventListener('click', () => openSettings().catch((e) => win
 $('settingsClose').addEventListener('click', () => closeSettings());
 $('settingsCancel').addEventListener('click', () => closeSettings());
 $('settingsSave').addEventListener('click', () => saveSettings());
+document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => setSettingsTab(btn.getAttribute('data-settings-tab')));
+});
+$('dramaVoiceImport')?.addEventListener('click', () => {
+  importDramaVoiceFromForm().catch((e) => {
+    const status = $('dramaVoiceImportStatus');
+    if (status) status.textContent = e.message || 'Import failed';
+    else window.alert(e.message || 'Import failed');
+  });
+});
+$('dramaVoiceLibrary')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const id = btn.dataset.voiceId;
+  const act = btn.dataset.act;
+  (async () => {
+    if (act === 'voice-preview') {
+      const audio = new Audio(`/api/tts/voices/${encodeURIComponent(id)}/audio?t=${Date.now()}`);
+      await audio.play();
+      return;
+    }
+    if (act === 'voice-rename') {
+      const next = window.prompt('Rename voice', btn.dataset.label || id);
+      if (next == null || !String(next).trim()) return;
+      const res = await api(`/api/tts/voices/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ label: String(next).trim() }),
+      });
+      if (settingsCache) settingsCache.tts = res.tts;
+      fillTtsSettings(res.tts);
+      return;
+    }
+    if (act === 'voice-delete') {
+      if (!window.confirm(`Delete voice “${id}”?`)) return;
+      const res = await api(`/api/tts/voices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (settingsCache) settingsCache.tts = res.tts;
+      fillTtsSettings(res.tts);
+    }
+  })().catch((err) => window.alert(err.message || 'Voice action failed'));
+});
 $('llmProvider').addEventListener('change', (e) => {
   const id = e.target.value;
   const preset = (settingsCache?.providers || []).find((p) => p.id === id);
@@ -1781,7 +1993,7 @@ function dramaStatusText(d) {
   if (d.download?.resumable && !d.ok) return 'Incomplete — Continue download to resume';
   if (!d.ok) return 'Not downloaded';
   if (d.server?.ok) return 'Ready (weights + HTTP server)';
-  if (d.mlxAudio?.ok || d.sglOmni?.ok) return 'Weights ready — Make uses MLX in-process';
+  if (d.mlxAudio?.ok) return 'Weights ready — Make uses MLX in-process';
   return 'Weights ready — install mlx-audio for Make';
 }
 
@@ -1944,9 +2156,7 @@ function applyModels(models) {
       if (d.dir) parts.push(`Cache: ${d.dir}`);
       if (d.server?.detail) parts.push(d.server.detail);
       else if (d.serveHint) parts.push(d.serveHint);
-      if (d.mlxAudio && !d.mlxAudio.ok && d.sglOmni && !d.sglOmni.ok) {
-        parts.push('Install mlx-audio (Python 3.12): pip install -U "mlx-audio>=0.6.2"');
-      } else if (d.mlxAudio && !d.mlxAudio.ok) {
+      if (d.mlxAudio && !d.mlxAudio.ok) {
         parts.push(d.mlxAudio.fix || 'Install mlx-audio for Drama');
       }
       if (d.download?.resumable && !d.download?.ready) {

@@ -34,3 +34,31 @@ export function projectPaths(dir) {
     outVideo: path.join(root, 'out', 'video.mp4'),
   };
 }
+
+/** Recursive file-size total for a file or directory tree. */
+export function dirSizeBytes(root) {
+  if (!root || !fs.existsSync(root)) return 0;
+  const st = fs.statSync(root);
+  if (st.isFile()) return st.size;
+  let total = 0;
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      try {
+        if (e.isDirectory()) stack.push(full);
+        else if (e.isFile()) total += fs.statSync(full).size;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return total;
+}

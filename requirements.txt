@@ -17,7 +17,7 @@
 #                ~/.cache/apexplain/venvs/drama-mlx/bin/pip install -U "mlx-audio>=0.6.2" soundfile
 #              Make uses MLX in-process (~30 GB peak RAM). Optional HTTP:
 #                npm run drama:serve
-#              Voice clone presets (e.g. MTR Cantonese) cache under:
+#              Voice clone presets (e.g. MTR Cantonese / 林雪) cache under:
 #                ~/.cache/apexplain/voices/
 #   Save/load copies: see docs/settings.md
 #

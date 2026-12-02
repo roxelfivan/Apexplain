@@ -15,8 +15,14 @@ import { hasSpeakableAfterStrip, stripDramaMarkup } from './tts/drama-markup.js'
 import { concatAudio, trimSilence, writeWav, readWav } from './wav.js';
 import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
 
-const PIPELINE = 4;
+const PIPELINE = 5;
 const round = (v) => Math.round(v * 1000) / 1000;
+
+function normalizeSpeakerId(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase();
+}
 
 export function voicePaths(project, id) {
   const dir = path.join(project.paths.build, 'voice');
@@ -29,30 +35,65 @@ export function voicePaths(project, id) {
 
 export function sceneVoiceChunks(scene, video) {
   const pace = video.pace || 1;
-  return speechChunks(scene.units, {
+  const chunks = speechChunks(scene.units, {
     sentenceGap: video.sentenceGap ?? 0.3,
     paragraphGap: video.paragraphGap ?? 0.55,
     pace,
     splitOnMarks: true,
   });
+  const sceneSpeaker = normalizeSpeakerId(scene?.attrs?.speaker);
+  if (!sceneSpeaker) return chunks;
+  return chunks.map((c) => ({
+    ...c,
+    speakerId: normalizeSpeakerId(c.speakerId) || sceneSpeaker,
+  }));
+}
+
+/** Cache / hash metadata for the active TTS engine (single source of truth). */
+export function engineMetaFor(video, ttsCfg = loadTtsSettings()) {
+  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
+  return {
+    engine,
+    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
+    dtype:
+      process.env.APEXPLAIN_TTS === 'mock'
+        ? 'mock'
+        : engine === 'drama'
+          ? 'mlx-4bit'
+          : engine === 'vocello'
+            ? 'mlx'
+            : ttsDtype(),
+    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
+    ttsFingerprint: ttsCacheFingerprint(ttsCfg),
+  };
+}
+
+/** Effective narrator voice id for an engine (hash + synthesize). */
+export function resolveNarrationVoice(video, engine, ttsCfg = loadTtsSettings()) {
+  if (engine === 'drama') return video.voice || 'drama';
+  if (engine === 'vocello') return video.voice || 'vocello';
+  return video.voice || ttsCfg.kokoro?.voice || 'af_heart';
+}
+
+/** Effective playback speed including pace. */
+export function resolveNarrationSpeed(video, engine, ttsCfg = loadTtsSettings()) {
+  if (engine === 'kokoro') {
+    return (video.speed || ttsCfg.kokoro?.speed || 1) * (video.pace || 1);
+  }
+  return (video.speed || 1) * (video.pace || 1);
 }
 
 export function speechHash(scene, chunks, video, engineMeta = {}) {
-  const ttsFp = engineMeta.ttsFingerprint || ttsCacheFingerprint(loadTtsSettings());
+  const ttsCfg = loadTtsSettings();
+  const ttsFp = engineMeta.ttsFingerprint || ttsCacheFingerprint(ttsCfg);
   const lang = video.lang || 'en';
-  const engine =
-    engineMeta.engine ||
-    (lang === 'zh-CN' ? 'drama' : lang === 'zh-HK' ? 'vocello' : 'kokoro');
-  const effectiveVoice =
-    engine === 'drama'
-      ? video.voice || 'drama'
-      : lang === 'zh-HK'
-        ? video.voice || 'vocello'
-        : video.voice || ttsFp.kokoroVoice || 'af_heart';
-  const effectiveSpeed =
-    engine === 'drama' || lang === 'zh-HK' || lang === 'zh-CN'
-      ? (video.speed || 1) * (video.pace || 1)
-      : (video.speed || ttsFp.kokoroSpeed || 1) * (video.pace || 1);
+  const engine = engineMeta.engine || resolveTtsEngine(lang, ttsCfg);
+  const effectiveVoice = resolveNarrationVoice(video, engine, {
+    kokoro: { voice: ttsFp.kokoroVoice || ttsCfg.kokoro?.voice, speed: ttsFp.kokoroSpeed },
+  });
+  const effectiveSpeed = resolveNarrationSpeed(video, engine, {
+    kokoro: { speed: ttsFp.kokoroSpeed ?? ttsCfg.kokoro?.speed },
+  });
   return crypto
     .createHash('sha256')
     .update(
@@ -66,17 +107,38 @@ export function speechHash(scene, chunks, video, engineMeta = {}) {
         voice: effectiveVoice,
         speed: effectiveSpeed,
         tts: ttsFp,
-        chunks: chunks.map((c) => [c.gapBefore, c.text, c.marks || []]),
+        sceneSpeaker: normalizeSpeakerId(scene?.attrs?.speaker) || '',
+        chunks: chunks.map((c) => [
+          c.gapBefore,
+          c.text,
+          c.marks || [],
+          normalizeSpeakerId(c.speakerId) || '',
+        ]),
       }),
     )
     .digest('hex')
     .slice(0, 16);
 }
 
+/** Write JSON via a temp file + rename so readers never see a half-written file. */
+export function writeJsonAtomic(file, value) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  } finally {
+    if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+  }
+}
+
 function readCached(files) {
   try {
     if (!fs.existsSync(files.json) || !fs.existsSync(files.wav)) return null;
-    return JSON.parse(fs.readFileSync(files.json, 'utf8'));
+    const info = JSON.parse(fs.readFileSync(files.json, 'utf8'));
+    // A crash between the WAV write and the JSON write can leave a truncated
+    // WAV beside a stale JSON — treat a size mismatch as a cache miss.
+    if (info?.bytes != null && fs.statSync(files.wav).size !== info.bytes) return null;
+    return info;
   } catch {
     return null;
   }
@@ -97,24 +159,17 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
       sentences: [],
     };
     if (fs.existsSync(files.wav)) fs.rmSync(files.wav);
-    fs.writeFileSync(files.json, JSON.stringify(info, null, 2) + '\n');
+    writeJsonAtomic(files.json, info);
     return info;
   }
+
 
   const sr = TTS_SAMPLE_RATE;
   const ttsCfg = tts?.ttsSettings || loadTtsSettings();
   const lang = video.lang || 'en';
   const engine = tts?.engine || resolveTtsEngine(lang, ttsCfg);
-  const speed =
-    engine === 'kokoro'
-      ? (video.speed || ttsCfg.kokoro.speed || 1) * (video.pace || 1)
-      : (video.speed || 1) * (video.pace || 1);
-  const voice =
-    engine === 'drama'
-      ? video.voice || 'drama'
-      : engine === 'vocello'
-        ? video.voice || 'vocello'
-        : video.voice || ttsCfg.kokoro.voice || 'af_heart';
+  const speed = resolveNarrationSpeed(video, engine, ttsCfg);
+  const voice = resolveNarrationVoice(video, engine, ttsCfg);
   const pieces = [];
   let cursor = 0;
   const chunkInfo = [];
@@ -151,9 +206,18 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
       for (let j = 0; j < speakIdx.length; j++) {
         throwIfAborted(signal);
         const ci = speakIdx[j];
-        log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length}`);
+        const speakerId =
+          normalizeSpeakerId(chunks[ci].speakerId) ||
+          normalizeSpeakerId(scene?.attrs?.speaker) ||
+          '';
+        log(
+          `voice ${scene.id}: chunk ${ci + 1}/${chunks.length}` +
+            (engine === 'drama' && speakerId ? ` speaker=${speakerId}` : ''),
+        );
         await new Promise((r) => setImmediate(r));
-        const audio = await tts.generate(texts[j], { voice, speed });
+        const genOpts = { voice, speed };
+        if (engine === 'drama' && speakerId) genOpts.speakerId = speakerId;
+        const audio = await tts.generate(texts[j], genOpts);
         audioByCi.set(ci, audio);
         log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length} done`);
         await new Promise((r) => setImmediate(r));
@@ -184,6 +248,8 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
 
     const si = chunk.sentenceIndex ?? 0;
     const captionText = stripDramaMarkup(chunk.text);
+    const speakerId =
+      normalizeSpeakerId(chunk.speakerId) || normalizeSpeakerId(scene?.attrs?.speaker) || '';
     chunkInfo.push({
       index: ci,
       start: round(start),
@@ -194,6 +260,7 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
       marks: chunk.marks || [],
       sentence: !!chunk.sentence,
       sentenceIndex: si,
+      ...(speakerId ? { speakerId } : {}),
     });
 
     const acc = sentenceAcc.get(si) || { index: si, start, end: start + dur, texts: [] };
@@ -219,11 +286,12 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
     id: scene.id,
     duration: round(cursor / sr),
     sampleRate: sr,
+    bytes: fs.statSync(files.wav).size,
     chunks: chunkInfo,
     marks,
     sentences,
   };
-  fs.writeFileSync(files.json, JSON.stringify(info, null, 2) + '\n');
+  writeJsonAtomic(files.json, info);
   return info;
 }
 
@@ -239,21 +307,7 @@ export async function synthesize(project, { force = false, log = () => {}, signa
   if (estimate) log(`voice: ${estimateLine(estimate)}`);
 
   const ttsCfg = loadTtsSettings();
-  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
-  const engineMeta = {
-    engine,
-    model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
-    dtype:
-      process.env.APEXPLAIN_TTS === 'mock'
-        ? 'mock'
-        : engine === 'drama'
-          ? 'int4'
-          : engine === 'vocello'
-            ? 'mlx'
-            : ttsDtype(),
-    baseUrl: engine === 'drama' ? ttsCfg.drama?.baseUrl : null,
-    ttsFingerprint: ttsCacheFingerprint(ttsCfg),
-  };
+  const engineMeta = engineMetaFor(video, ttsCfg);
 
   const result = {};
   const todo = [];

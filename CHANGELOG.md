@@ -1,8 +1,42 @@
 # Changelog
 
+## 0.1.6 — 2026-12-02
+
+### Added
+- **Drama voice library** — import custom clones (WAV/MP3/M4A + exact transcript + label) from Settings → **Voice clone**; cached under `~/.cache/apexplain/voices/<slug>/` (mono 44.1 kHz) with preview, rename, and delete. Limits: ≤12 imported voices, ≤25 MB reference audio, ~2–30 s clips preferred (60 s hard cap). Voice ids are validated slugs (`a-z`, `0-9`, hyphen) and reserved ids (`none`, `custom`, `mtr-cantonese`, `lam-suet`) are rejected.
+- New `GET`/`POST /api/tts/voices` endpoints; `tts.json` now stores `drama.voices` (imports) alongside `drama.voice` (active id). Importing never overwrites the library map unless the client explicitly sends one.
+- **Multi-speaker Drama videos** — `## scene-id {speaker=expert}` sets the scene default and `@expert: line` overrides a single line (stripped from captions). Chunks carry `speakerId`, which feeds the speech hash, so switching speakers invalidates the voice cache.
+- **林雪** (`lam-suet`) Drama clone preset alongside **MTR Cantonese**, both cached under `~/.cache/apexplain/voices/<id>/`.
+- Chunks tab **Recreate** can now pick a library voice for a single take; **Replace** keeps `speakerId`.
+- `test/render-atomic.test.js` — regression coverage for atomic publish and voice-cache integrity.
+- `test/drama-voices.test.js` — coverage for voice slugs, library limits, and reference-audio validation.
+- GitHub Actions CI (syntax check + `npm test` + package sanity).
+
+### Fixed
+- **Crash safety:** `out/video.mp4` is now muxed to a temp file and renamed, so an interrupted render (UI **Stop**, Ctrl+C) no longer truncates the previous good MP4 to a 48-byte stub.
+- **Crash safety:** voice WAV/JSON writes are atomic (temp file + rename), and a truncated WAV is detected on read and re-synthesized instead of being trusted as a cache hit.
+- Corrupt voice files now raise a typed error (`code: bad_wav`) with a hint instead of a bare `RangeError`.
+- `src/ui/server.js`: removed a duplicate `DRAMA_LANGUAGES` import that broke the module at load time.
+
+### Changed
+- Single source of truth for TTS engine metadata (`engineMetaFor`), narration voice (`resolveNarrationVoice`), playback speed (`resolveNarrationSpeed`), the layout allowlist (`LAYOUTS` in `scenes.js`), project slugs (`asciiSlug`, new `src/slug.js`), directory sizing (`dirSizeBytes`), and language defaults (`defaultVoiceForLang`).
+- `speechHash` now resolves the engine through `resolveTtsEngine` instead of a hard-coded language fallback; the Drama `dtype` label is unified to `mlx-4bit`.
+- Drama TTS synthesis pipeline concurrency raised from 4 to 5.
+- Settings is now tabbed: **Autogenerate** | **Narration** | **Voice clone** | **Models**.
+
+### Removed
+- The unused Wikipedia fetch/parse pipeline in `generate.js` (Autogenerate copy comes from the Settings LLM; `APEXPLAIN_ALLOW_NET` was already dead).
+- Deprecated `probeSglOmni` / `whichSglOmni` / the `sglOmni` alias in the models snapshot.
+
+### Docs
+- Documented `APEXPLAIN_TTS_DTYPE`, `APEXPLAIN_FFMPEG`, `APEXPLAIN_CONFIG`, `APEXPLAIN_VIDEOS`, `APEXPLAIN_FONT`, `APEXPLAIN_OFFLINE`, `APEXPLAIN_DRAMA_REFERENCE_ID`, and the `MINIMAX_API_KEY` alias.
+- Corrected the voice-cache wording in `docs/settings.md` (changing a voice updates the hash but Make still reuses on-disk audio unless `--force`).
+- Listed the `--estimate`, `--dry-run`, `--force`, and `--json` flags in the README.
+
 ## 0.1.5 — 2026-12-01
 
 ### Added
+- Drama voice clone built-in **林雪** (`lam-suet`, Fish `a9237c8735574944a617e372b0edd61e`) alongside **MTR Cantonese** in the Voice clone dropdown
 - **Chunks** tab: list TTS takes per scene, listen, **Recreate** (new take; optional Drama language + emotion), and **Replace** (new take and/or edit spoken text synced into `script.md`)
 - Make **voice reuse** by default (keep on-disk / cache hits); UI modal to reuse vs recreate-all (`--force`); **Stop** cancels in-flight Make
 - Autogenerate **live model thinking** in the Output pane (MiniMax / tagged reasoning stream)

@@ -27,7 +27,7 @@ Make/TTS are local-first (no Hugging Face unless APEXPLAIN_ALLOW_HF=1).
 Autogenerate uses the UI Settings LLM (local Gemma or MiniMax API key).
 Default engines: en→Kokoro, zh-HK→Vocello, zh-CN→Drama 3 MLX. Settings can select Drama for en/zh-HK.
 Drama needs local MLX weights (npm run setup:drama) + mlx-audio (Python 3.12).
-Optional Drama voice clone (e.g. MTR Cantonese) is local ref_audio — see docs/settings.md.
+Optional Drama voice clone (e.g. MTR Cantonese / 林雪) is local ref_audio — see docs/settings.md.
 TTS weights are not in git — download on demand (CLI or UI Settings).
 Twemoji SVG art: npm run setup:twemoji (or apexplain setup twemoji) → use "image":"emoji:rocket".
 APEXPLAIN_TTS=mock skips models (tests).

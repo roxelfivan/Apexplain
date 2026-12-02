@@ -306,10 +306,16 @@
                     <option value="whisper">Whisper</option>
                   </select>
                 </label>
+                <label for="chunkDramaVoice"
+                  >Voice clone
+                  <select id="chunkDramaVoice" title="Drama library voice for this take">
+                    <option value="">Keep chunk / scene / Settings default</option>
+                  </select>
+                </label>
               </div>
               <p class="hint muted">
-                Language hint and emotion apply on <strong>Recreate</strong> (Drama). Emotion prepends a
-                <code>[direction]</code>; Replace writes it into the chunk text / script.
+                Language, emotion, and voice clone apply on <strong>Recreate</strong> (Drama). Emotion prepends a
+                <code>[direction]</code>; Replace writes text into the chunk / script and keeps the voice id.
               </p>
               <p id="chunksStatus" class="hint muted" role="status"></p>
               <audio id="chunkPlayer" controls class="chunk-player" preload="none"></audio>
@@ -386,6 +392,22 @@
         </div>
         <div class="modal-body">
           <p class="hint">Autogenerate LLM and TTS weights are not in git. Download only what you need.</p>
+          <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+            <button type="button" class="settings-tab active" role="tab" aria-selected="true" data-settings-tab="llm">
+              Autogenerate
+            </button>
+            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="narration">
+              Narration
+            </button>
+            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="voice-clone">
+              Voice clone
+            </button>
+            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="models">
+              Models
+            </button>
+          </div>
+
+          <div data-settings-panel="llm">
           <label for="llmProvider"
             >Provider
             <select id="llmProvider"></select>
@@ -431,8 +453,9 @@
             </div>
             <pre id="gemmaLog" class="log gemma-log hidden"></pre>
           </div>
+          </div>
 
-          <h3 class="settings-section">Narration voice</h3>
+          <div data-settings-panel="narration" class="hidden">
           <p class="hint">
             Pick the TTS engine per language. Defaults: English→Kokoro, zh-HK→Vocello, zh-CN→Drama.
             Drama 3 (MLX) covers English, Mandarin, and Cantonese on Apple Silicon.
@@ -452,7 +475,7 @@
               <option value="drama">drama</option>
             </select>
           </label>
-          <p class="muted">zh-CN always uses Drama.</p>
+          <p class="muted">zh-CN always uses Drama. Voice clones apply when the engine is Drama — see Voice clone.</p>
           <label for="kokoroVoice"
             >Kokoro — voice
             <select id="kokoroVoice"></select>
@@ -481,21 +504,6 @@
             >Vocello — delivery (optional)
             <textarea id="vocelloDelivery" rows="2" spellcheck="true" placeholder="e.g. Speak 粵語 only, clear explainer pacing"></textarea>
           </label>
-          <label for="dramaVoice"
-            >Drama — voice clone
-            <select id="dramaVoice">
-              <option value="none">Default (no clone)</option>
-              <option value="mtr-cantonese">MTR Cantonese</option>
-            </select>
-          </label>
-          <p class="muted">
-            MTR Cantonese clones
-            <a href="https://fish.audio/m/cd860b06748049c190fd0a6d2d92aeb6/" target="_blank" rel="noopener noreferrer"
-              >Fish library sample</a
-            >
-            via local <code>ref_audio</code> + transcript (cached under
-            <code>~/.cache/apexplain/voices/</code>).
-          </p>
           <label for="dramaBaseUrl"
             >Drama — local server URL
             <input id="dramaBaseUrl" type="url" placeholder="http://127.0.0.1:8000" autocomplete="off" />
@@ -509,7 +517,59 @@
               <option value="zh-HK">zh-HK</option>
             </select>
           </label>
+          </div>
 
+          <div data-settings-panel="voice-clone" class="hidden">
+          <p class="hint">
+            Drama clones a voice from a short reference WAV + its exact transcript (prefer ≥44.1 kHz, ~2–30 s).
+            Requires Drama weights on Apple Silicon. Cached under <code>~/.cache/apexplain/voices/</code>.
+          </p>
+          <label for="dramaVoice"
+            >Default narrator
+            <select id="dramaVoice">
+              <option value="none">Default (no clone)</option>
+              <option value="mtr-cantonese">MTR Cantonese</option>
+              <option value="lam-suet">林雪</option>
+            </select>
+          </label>
+          <p class="muted">
+            Built-in
+            <a href="https://fish.audio/m/cd860b06748049c190fd0a6d2d92aeb6/" target="_blank" rel="noopener noreferrer"
+              >MTR Cantonese</a
+            >
+            and
+            <a href="https://fish.audio/m/a9237c8735574944a617e372b0edd61e/" target="_blank" rel="noopener noreferrer"
+              >林雪</a
+            >
+            download once from Fish. Import your own clips below (max 12).
+          </p>
+          <div id="dramaVoiceLibrary" class="voice-library" aria-live="polite"></div>
+          <div class="voice-import">
+            <h3 class="settings-section">Import clone</h3>
+            <label for="dramaVoiceName"
+              >Name
+              <input id="dramaVoiceName" spellcheck="true" placeholder="Narrator" autocomplete="off" />
+            </label>
+            <label for="dramaVoiceFile"
+              >Reference audio (wav / mp3 / m4a)
+              <input id="dramaVoiceFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac" />
+            </label>
+            <label for="dramaVoiceRefText"
+              >Exact transcript of the clip
+              <textarea id="dramaVoiceRefText" rows="3" spellcheck="true" placeholder="Type exactly what is spoken in the reference…"></textarea>
+            </label>
+            <label class="check-row">
+              <input id="dramaVoiceSetActive" type="checkbox" checked />
+              Set as default narrator after import
+            </label>
+            <div class="actions">
+              <button id="dramaVoiceImport" type="button" class="primary">Import voice</button>
+            </div>
+            <p id="dramaVoiceImportStatus" class="muted" role="status"></p>
+          </div>
+          </div>
+
+          <div data-settings-panel="models" class="hidden">
           <h3 class="settings-section">TTS models</h3>
           <section class="model-card" data-engine="kokoro">
             <h3>English — Kokoro-82M</h3>
@@ -621,6 +681,7 @@
               <button type="button" class="primary" data-act="drama-import-go">Load</button>
             </label>
           </section>
+          </div>
         </div>
         <div class="modal-foot">
           <button id="settingsCancel" type="button">Cancel</button>

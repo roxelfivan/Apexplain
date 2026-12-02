@@ -8,6 +8,7 @@ import { resolveMotion, validateMotion } from './motion.js';
 import { projectPaths } from './paths.js';
 import { parseScript } from './script.js';
 import { crossCheck, validateScenes } from './scenes.js';
+import { defaultVoiceForLang } from './tts/config.js';
 
 const SIZES = new Set(['16:9', '9:16']);
 const THEMES = new Set(['studio', 'dark']);
@@ -87,7 +88,7 @@ function validateVideo(video) {
     targetSeconds = Math.round(n);
   }
   const lang = video.lang || 'en';
-  const defaultVoice = lang === 'zh-CN' ? 'drama' : lang === 'zh-HK' ? 'vocello' : 'af_heart';
+  const defaultVoice = defaultVoiceForLang(lang);
   if (video.progress !== undefined && typeof video.progress !== 'boolean') {
     throw new ApexError('video.json/progress must be true or false', {
       code: 'bad_video',

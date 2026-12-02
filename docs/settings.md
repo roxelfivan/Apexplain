@@ -17,31 +17,51 @@ Same provider choice as [apeditor](https://github.com/roxelfivan/apeditor):
 
 ## Narration voice
 
-Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes both LLM and TTS prefs.
+Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes both LLM and TTS prefs. Settings uses tabs: **Autogenerate** | **Narration** | **Voice clone** | **Models**.
 
 | Field | Purpose |
 |-------|---------|
 | **English / zh-HK engine** | `kokoro` or `drama` (en); `vocello` or `drama` (zh-HK). **zh-CN** always uses Drama. |
 | **Kokoro voice** + **speed** | Fixed speaker id across chunks when engine is Kokoro. |
 | **Vocello brief / seed / language / delivery** | Voice Design when engine is Vocello (Cantonese brief + fixed seed). |
-| **Drama voice clone** | `none` (default voice) or **MTR Cantonese** (local clone from Fish sample `cd860b06748049c190fd0a6d2d92aeb6`). Cached under `~/.cache/apexplain/voices/mtr-cantonese/`. |
 | **Drama base URL** | Optional MLX HTTP server (default `http://127.0.0.1:8000`). Make prefers in-process MLX; if this URL is healthy, Make uses it and passes `ref_audio` / `ref_text` for cloning. |
 | **Drama language hint** | `auto` (from project lang) or `en` / `zh-CN` / `zh-HK`. |
 
-Changing engine, seed/brief, Drama voice, or Drama URL invalidates voice cache on the next Make.
+Changing engine, seed/brief, Drama voice, library refs, or Drama URL changes the voice **hash**, so Make reports the scene as "script/settings differ". Make still **reuses the on-disk audio** by default — pick **recreate-all** (`make --force`) to hear the new voice.
+
+### Voice clone (Drama library)
+
+Settings → **Voice clone** (requires Drama as the narration engine for that language):
+
+| Control | Purpose |
+|---------|---------|
+| **Default narrator** | `none` (model default), **MTR Cantonese**, **林雪**, or any imported library id |
+| **Library** | Import short WAV/MP3/M4A + **exact transcript** + name (≤12 custom voices). Preview / rename / delete. Cached under `~/.cache/apexplain/voices/<id>/` (mono 44.1 kHz). Prefer ~2–30 s clips. |
+| **Built-in Fish clones** | **MTR Cantonese** (`cd860b06748049c190fd0a6d2d92aeb6`) and **林雪** (`a9237c8735574944a617e372b0edd61e`) — each sample fetched once into `~/.cache/apexplain/voices/<id>/`. |
+
+`tts.json` keeps `drama.voice` (active id) and `drama.voices` (user imports: `{ label, refAudio, refText }`).
+
+**Multi-speaker in one video** (Drama only):
+
+- Scene default: `## scene-id {speaker=expert}`
+- Line override: `@expert: Spoken line here.` (stripped from captions; not Drama `[direction]` markup)
+- Fallback: Settings default narrator
+- Chunks tab **Recreate** can pick a library voice for one take
+
+Do **not** use Fish `<|speaker:N|>` tags in `script.md` — apexplain resolves one `ref_audio` per TTS chunk instead.
 
 ### Chunks + Make voice
 
-The **Chunks** tab lists TTS takes after Make (listen / recreate / replace). Recreate can override Drama language and emotion; Replace may edit spoken text and sync `script.md`. Make **reuses** on-disk voice by default; the Make modal offers recreate-all (`--force`). **Stop** cancels an in-flight Make.
+The **Chunks** tab lists TTS takes after Make (listen / recreate / replace). Recreate can override Drama language, emotion, and voice clone; Replace may edit spoken text and sync `script.md` (keeps `speakerId`). Make **reuses** on-disk voice by default; the Make modal offers recreate-all (`--force`). **Stop** cancels an in-flight Make.
 
-### MTR Cantonese (local Drama clone)
+### Built-in Cantonese clones (MTR / 林雪)
 
 1. Install Drama weights + mlx-audio (`npm run setup:drama`, Python 3.12).
-2. Settings → **zh-HK — engine** → `drama` (or use Drama for en / zh-CN).
-3. **Drama — voice clone** → `MTR Cantonese` → Save.
+2. Settings → **Narration** → **zh-HK — engine** → `drama` (or use Drama for en / zh-CN).
+3. Settings → **Voice clone** → default narrator **MTR Cantonese** or **林雪** → Save.
 4. Make a project. Apexplain passes local `ref_audio` + `ref_text` to mlx-audio (in-process or via `npm run drama:serve` if that URL is healthy).
 
-The first run may fetch the public Fish library sample once into `~/.cache/apexplain/voices/mtr-cantonese/`; afterward cloning is offline. Override with `APEXPLAIN_DRAMA_REF_AUDIO` / `APEXPLAIN_DRAMA_REF_TEXT` for a custom WAV + transcript.
+The first run may fetch the public Fish library sample once into `~/.cache/apexplain/voices/mtr-cantonese/` or `…/lam-suet/`; afterward cloning is offline. Import custom clips in **Voice clone**, or override with `APEXPLAIN_DRAMA_REF_AUDIO` / `APEXPLAIN_DRAMA_REF_TEXT` for the active resolve.
 
 ## TTS engines (on demand)
 
@@ -105,11 +125,19 @@ Load/save use **absolute paths on this machine** (localhost Node UI). The browse
 | `APEXPLAIN_KOKORO_SPEED` | Override default Kokoro speed |
 | `APEXPLAIN_DRAMA_BASE_URL` | Override Drama HTTP base URL |
 | `APEXPLAIN_DRAMA_LANGUAGE` | Override Drama language hint |
-| `APEXPLAIN_DRAMA_VOICE` | Override Drama voice preset (`none`, `mtr-cantonese`) |
-| `APEXPLAIN_DRAMA_REF_AUDIO` | Absolute path to a custom clone WAV |
+| `APEXPLAIN_DRAMA_VOICE` | Override active Drama voice id (`none`, `mtr-cantonese`, `lam-suet`, or library slug) |
+| `APEXPLAIN_DRAMA_REF_AUDIO` | Absolute path to a custom clone WAV (overrides active voice files) |
 | `APEXPLAIN_DRAMA_REF_TEXT` | Transcript of the custom clone WAV |
 | `APEXPLAIN_DRAMA_BACKEND=http` | Force HTTP server (skip in-process MLX) |
 | `APEXPLAIN_TTS_ENGINE_EN` | Override English engine (`kokoro` / `drama`) |
 | `APEXPLAIN_TTS_ENGINE_ZH_HK` | Override zh-HK engine (`vocello` / `drama`) |
 | `APEXPLAIN_PYTHON` | Python binary for mlx-audio / Drama helper |
 | `APEXPLAIN_TTS=mock` | Skip real TTS weights (tests) |
+| `APEXPLAIN_TTS_DTYPE` | Kokoro ONNX dtype: `fp32`, `fp16`, `q8` (default), `q4`, `q4f16` |
+| `APEXPLAIN_FFMPEG` | Path to an ffmpeg binary (default: `ffmpeg` on PATH, else bundled `ffmpeg-static`) |
+| `APEXPLAIN_CONFIG` | Override the config directory (default `~/.config/apexplain`) |
+| `APEXPLAIN_VIDEOS` | Override the UI project root (default `<package>/videos`) |
+| `APEXPLAIN_FONT` | Absolute path to a CJK-capable `.ttf` / `.otf` / `.ttc` font |
+| `APEXPLAIN_OFFLINE=1` | Report offline-only posture in `doctor` |
+| `APEXPLAIN_DRAMA_REFERENCE_ID` | Override the active Drama clone reference id |
+| `MINIMAX_API_KEY` | Alias for `APEXPLAIN_MINIMAX_API_KEY` |

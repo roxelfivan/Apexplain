@@ -25,6 +25,28 @@ Bye.
     assert.equal(script.scenes[1].attrs.hold, 1.5);
   });
 
+  it('parses string speaker scene attribute', () => {
+    const script = parseScript(`## intro {speaker=expert}
+Hello world.
+`);
+    assert.equal(script.scenes[0].attrs.speaker, 'expert');
+  });
+
+  it('parses @speaker: line prefixes into chunks', () => {
+    const script = parseScript(`## dialog
+@narrator: Hello there.
+@expert: Here is the answer.
+`);
+    const chunks = speechChunks(script.scenes[0].units, { splitOnMarks: true });
+    assert.ok(chunks.length >= 2);
+    assert.equal(chunks[0].speakerId, 'narrator');
+    assert.match(chunks[0].text, /Hello/);
+    assert.ok(!/@narrator/.test(chunks[0].text));
+    assert.equal(chunks[1].speakerId, 'expert');
+    assert.match(script.scenes[0].text, /Hello there/);
+    assert.ok(!/@expert/.test(script.scenes[0].text));
+  });
+
   it('ignores > notes and HTML comments', () => {
     const script = parseScript(`## main
 > director note

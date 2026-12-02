@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.5** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.6** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -40,7 +40,7 @@ Clone / `npm install` does **not** download full TTS weights. Install any combin
 
 Settings can switch **en** → Drama and **zh-HK** → Drama. **zh-CN** always uses Drama.
 
-Vocello is an **external Mac CLI**. Drama runs **in-process via mlx-audio** (optional HTTP: `npm run drama:serve`). Voice-clone presets (e.g. **MTR Cantonese**) cache a short reference WAV under `~/.cache/apexplain/voices/` — still fully local.
+Vocello is an **external Mac CLI**. Drama runs **in-process via mlx-audio** (optional HTTP: `npm run drama:serve`). Settings **Voice clone** imports a local library (plus **MTR Cantonese** / **林雪**) under `~/.cache/apexplain/voices/` — still fully local.
 
 Save/load local copies from **Settings** (gear). See [docs/settings.md](docs/settings.md).
 
@@ -56,7 +56,7 @@ After setup, **make / UI / preview / voice** use only on-disk assets — no Hugg
 | `npm run setup:gemma` | **Once** — Gemma 2 2B Instruct ONNX (~2 GB) for Autogenerate |
 | `npm run setup:vocello` | **Once** — Vocello downloads ~2.23 GB Voice Design weights |
 | `npm run drama:serve` | Local only — serves cached Drama checkpoint (no HF if already downloaded) |
-| First use of **MTR Cantonese** clone | **Once** — fetches the public Fish sample into `~/.cache/apexplain/voices/mtr-cantonese/` (then offline) |
+| First use of **MTR Cantonese** / **林雪** clone | **Once** — fetches the public Fish sample into `~/.cache/apexplain/voices/<id>/` (then offline) |
 | `npm run setup:twemoji` or UI Setup Twemoji | **Once** — copies Twemoji SVG (~8 MB) into `~/.cache/apexplain/twemoji/` |
 
 Env knobs:
@@ -67,9 +67,14 @@ Env knobs:
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests); no Gemma/MiniMax |
 | `APEXPLAIN_MINIMAX_API_KEY` | Overrides the MiniMax key stored in `~/.config/apexplain/llm.json` |
 | `APEXPLAIN_TTS=mock` | No TTS models (tests) |
-| `APEXPLAIN_DRAMA_VOICE` | Drama voice preset (`none`, `mtr-cantonese`) |
+| `APEXPLAIN_DRAMA_VOICE` | Drama voice id (`none`, `mtr-cantonese`, `lam-suet`, or library slug) |
 | `APEXPLAIN_DRAMA_BACKEND=http` | Force Drama HTTP server (skip in-process MLX) |
 | `APEXPLAIN_TWEMOJI` | Override Twemoji cache root (default `~/.cache/apexplain/twemoji`) |
+| `APEXPLAIN_TTS_DTYPE` | Kokoro ONNX dtype (`q8` default) |
+| `APEXPLAIN_FFMPEG` | Path to an ffmpeg binary |
+| `APEXPLAIN_CONFIG` | Override the config dir (default `~/.config/apexplain`) |
+| `APEXPLAIN_VIDEOS` | Override the UI project root (default `<package>/videos`) |
+| `APEXPLAIN_FONT` | Path to a CJK-capable font file |
 
 Full env list: [docs/settings.md](docs/settings.md#environment).
 
@@ -99,7 +104,7 @@ npm run setup:vocello   # runs: vocello models install pro_design_speed
 node bin/apexplain.js doctor --lang zh-HK
 ```
 
-Or use **Drama** for zh-HK instead (Settings → zh-HK engine → drama), with optional **MTR Cantonese** voice clone.
+Or use **Drama** for zh-HK instead (Settings → zh-HK engine → drama), with optional **MTR Cantonese** / **林雪** voice clone.
 
 ### 4. Drama 3 MLX (optional — required for `lang=zh-CN`, or when Settings engine is Drama)
 
@@ -152,8 +157,8 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 - **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
-- **Narration voice** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, **Drama voice clone** (none or MTR Cantonese).
-- **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` is title/lang/size/voice only.
+- **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports; multi-speaker via `{speaker=}` / `@id:`).
+- **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` holds title/lang/size/voice plus optional `targetSeconds`, `motion`, `progress` and `chapters`.
 - **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`. Autogenerate can vision-tag photos (MiniMax key) and place them; prefer photo-first layouts `split` / `figure` / rare `bleed`.
 - **Chunks / Make** — after voice exists, finetune takes in the Chunks tab; Make reuses on-disk audio unless you choose recreate-all (`--force`); Stop cancels Make; Autogenerate can show model thinking in Output.
 
@@ -169,14 +174,18 @@ node bin/apexplain.js init videos/demo-cn --lang zh-CN --title "闰年"
 node bin/apexplain.js make videos/demo-cn
 ```
 
-**MTR Cantonese (local Drama clone):** Settings → zh-HK engine **drama** → Drama voice clone **MTR Cantonese** → Save. Make uses a cached reference WAV + transcript under `~/.cache/apexplain/voices/mtr-cantonese/` (no Fish cloud TTS).
+**Drama voice clone:** Settings → Narration (engine **drama**) → **Voice clone** tab → pick **MTR Cantonese**, **林雪**, or import a WAV+transcript → Save. Multi-speaker: `## scene {speaker=id}` or `@id: line` in `script.md`.
 
 ### Useful flags
 
 ```bash
 node bin/apexplain.js make videos/demo --draft       # faster encode while iterating
 node bin/apexplain.js make videos/demo --voice-only  # TTS only
+node bin/apexplain.js make videos/demo --estimate    # length estimate, no render
+node bin/apexplain.js make videos/demo --dry-run     # validate only
+node bin/apexplain.js make videos/demo --force       # re-synthesize voice
 node bin/apexplain.js preview videos/demo            # still PNGs in build/stills/
+node bin/apexplain.js make videos/demo --json        # machine-readable result
 ```
 
 `APEXPLAIN_TTS=mock` skips real TTS (tests). Example project: `examples/leap-years`.

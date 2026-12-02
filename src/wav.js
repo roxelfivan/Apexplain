@@ -1,5 +1,6 @@
 /** Minimal mono PCM16 WAV helpers. */
 import fs from 'node:fs';
+import { ApexError } from './errors.js';
 
 /** Encode mono float samples as a PCM16 WAV Buffer. */
 export function encodeWavBuffer(samples, sampleRate) {
@@ -26,7 +27,15 @@ export function encodeWavBuffer(samples, sampleRate) {
 }
 
 export function writeWav(file, samples, sampleRate) {
-  fs.writeFileSync(file, encodeWavBuffer(samples, sampleRate));
+  // Write to a temp file, then rename — a crash mid-write must not leave a
+  // truncated WAV that later runs would trust as a cache hit.
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, encodeWavBuffer(samples, sampleRate));
+    fs.renameSync(tmp, file);
+  } finally {
+    if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+  }
 }
 
 /** Parse a mono/stereo PCM or float WAV from a Buffer. */
@@ -71,7 +80,17 @@ export function readWavBuffer(buf, label = 'audio') {
 }
 
 export function readWav(file) {
-  return readWavBuffer(fs.readFileSync(file), file);
+  try {
+    return readWavBuffer(fs.readFileSync(file), file);
+  } catch (e) {
+    if (e instanceof ApexError) throw e;
+    throw new ApexError(`corrupt or unreadable WAV: ${file}`, {
+      code: 'bad_wav',
+      path: file,
+      rule: 'readable',
+      hint: 'Re-run Make with --force to re-synthesize this scene.',
+    });
+  }
 }
 
 export function trimSilence(samples, sampleRate, { threshold = 0.004, keep = 0.04 } = {}) {
