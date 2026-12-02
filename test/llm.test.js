@@ -98,6 +98,24 @@ describe('parse LLM explainer JSON', () => {
     assert.throws(() => parseLlmExplainer('{"scenes":{}}'), /missing string "script"/);
   });
 
+  it('accepts script.md alias and prefers explainer JSON over echoed outline', () => {
+    const payload = {
+      'script.md': `# Cats\n\n## open\n[#hook] Hello.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: { layout: 'title', title: 'Cats', subtitle: 'Hello' },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+      },
+    };
+    const echoed =
+      `Here:\n` +
+      JSON.stringify({ title: 'Cats', outline: [], speakers: [{ id: 'host' }], contentQuota: {} }) +
+      `\n` +
+      JSON.stringify(payload);
+    const parsed = parseLlmExplainer(echoed);
+    assert.match(parsed.script, /## open/);
+    assert.equal(parsed.scenes.open.layout, 'title');
+  });
+
   it('extractReasoning separates think blocks from JSON body', () => {
     const { reasoning, body } = extractReasoning(
       `<think>\nPlan the outline carefully.\n</think>\n{"script":"x","scenes":{}}`,

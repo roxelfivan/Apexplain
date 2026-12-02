@@ -47,6 +47,17 @@ Hello world.
     assert.ok(!/@expert/.test(script.scenes[0].text));
   });
 
+  it('clears @speaker: at paragraph boundaries so scene default resumes', () => {
+    const script = parseScript(`## intro {speaker=host}
+@guest: Only this line.
+
+Back to the host narrator.
+`);
+    const chunks = speechChunks(script.scenes[0].units, { splitOnMarks: true });
+    assert.equal(chunks[0].speakerId, 'guest');
+    assert.equal(chunks[1].speakerId, undefined);
+  });
+
   it('ignores > notes and HTML comments', () => {
     const script = parseScript(`## main
 > director note

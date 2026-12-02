@@ -14,6 +14,7 @@ Usage:
   apexplain make <dir> --dry-run [--json]
   apexplain make <dir> --estimate [--json]
   apexplain make <dir> --voice-only [--force] [--json]
+  apexplain export <dir> [--wav] [--force] [--json]
   apexplain preview <dir> [--json]
   apexplain ui [--port 3847]
   apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--estimate') flags.estimate = true;
     else if (a === '--voice-only') flags.voiceOnly = true;
+    else if (a === '--wav') flags.wav = true;
     else if (a === '--force') flags.force = true;
     else if (a === '--draft') flags.draft = true;
     else if (a === '--title') flags.title = argv[++i];
@@ -137,6 +139,31 @@ export async function run(argv) {
 
     if (cmd === 'docs') {
       const result = getDoc(positionals[1]);
+      report(json ? result : result.message, { json });
+      return;
+    }
+
+    if (cmd === 'export') {
+      const dir = positionals[1];
+      if (!dir) {
+        throw new ApexError('usage: apexplain export <dir> [--wav]', {
+          code: 'usage',
+          rule: 'args',
+        });
+      }
+      // Default (and only) export today is the narration WAV.
+      if (flags.wav === false) {
+        throw new ApexError('usage: apexplain export <dir> [--wav]', {
+          code: 'usage',
+          rule: 'args',
+          hint: 'Pass --wav to write out/script.wav (synthesizes voice if needed).',
+        });
+      }
+      const { exportScriptWav } = await import('./audio-export.js');
+      const result = await exportScriptWav(dir, {
+        force: !!flags.force,
+        log: json ? () => {} : (line) => process.stderr.write(line + '\n'),
+      });
       report(json ? result : result.message, { json });
       return;
     }

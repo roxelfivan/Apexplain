@@ -152,6 +152,14 @@
               <button id="dryBtn" type="button" class="secondary">Dry-run</button>
               <button id="makeBtn" type="button" class="primary">Make video</button>
               <button
+                id="exportWavBtn"
+                type="button"
+                class="secondary"
+                title="Build narration WAV (live status in Output; synthesizes voice if needed; preview when done)"
+              >
+                Export WAV
+              </button>
+              <button
                 id="stopMakeBtn"
                 type="button"
                 class="secondary"
@@ -178,6 +186,9 @@
             </button>
             <button type="button" class="tab" role="tab" id="tab-script" data-tab="script" aria-controls="panel-script" aria-selected="false" tabindex="-1">
               script.md
+            </button>
+            <button type="button" class="tab" role="tab" id="tab-speakers" data-tab="speakers" aria-controls="panel-speakers" aria-selected="false" tabindex="-1">
+              Speakers
             </button>
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
               scenes.json
@@ -229,6 +240,9 @@
                   Optional. Progress strip draws a bottom chapter bar (chapter names come from
                   <code>storyboard.md</code> headings when these are blank).
                 </p>
+                <p class="hint muted">
+                  Multi-speaker casting lives on the <strong>Speakers</strong> tab (next to script.md).
+                </p>
               </div>
               <label for="videoEditor">Project JSON (title, lang, size, voice, targetSeconds…)</label>
               <textarea id="videoEditor" spellcheck="false" autocomplete="off"></textarea>
@@ -241,7 +255,46 @@
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-script" data-panel="script" aria-labelledby="tab-script" hidden>
               <label for="scriptEditor">Narration — use ## scene-id blocks</label>
+              <p id="scriptSpeakersHint" class="hint muted" hidden></p>
               <textarea id="scriptEditor" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="pane tab-panel" role="tabpanel" id="panel-speakers" data-panel="speakers" aria-labelledby="tab-speakers" hidden>
+              <div class="speakers-block speakers-panel">
+                <div class="speakers-head">
+                  <div>
+                    <h3 class="settings-section">Speakers</h3>
+                    <p class="hint muted">
+                      Assign script ids (<code>{speaker=id}</code> / <code>@id:</code>) to a Kokoro voice or any
+                      Drama voice clone from Settings. Autogenerate uses <strong>all</strong> ids listed here
+                      when the storyboard asks for dialogue — rotate turns evenly (not host/guest only).
+                      Import clones under Settings → Voice clone, then reopen this tab.
+                    </p>
+                  </div>
+                  <button id="speakersAddBtn" type="button" class="secondary" title="Add a speaker id for multi-voice casting">
+                    Add speaker
+                  </button>
+                </div>
+                <p id="speakersVoiceStatus" class="hint muted" hidden></p>
+                <div class="speakers-table-wrap">
+                  <table class="speakers-table" aria-label="Project speakers">
+                    <thead>
+                      <tr>
+                        <th scope="col">Id</th>
+                        <th scope="col">Label</th>
+                        <th scope="col">Kokoro</th>
+                        <th scope="col">Drama clone</th>
+                        <th scope="col"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="speakersBody"></tbody>
+                  </table>
+                </div>
+                <p class="hint">
+                  In <code>script.md</code>: <code>## scene {speaker=id}</code> or
+                  <code>@id: line</code> for every Speakers id. Save after editing. Vocello stays
+                  single-voice (Drama/Kokoro use these assignments).
+                </p>
+              </div>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-scenes" data-panel="scenes" aria-labelledby="tab-scenes" hidden>
               <label for="scenesEditor">On-screen layouts — keys must match script scene ids</label>
@@ -307,15 +360,16 @@
                   </select>
                 </label>
                 <label for="chunkDramaVoice"
-                  >Voice clone
-                  <select id="chunkDramaVoice" title="Drama library voice for this take">
+                  >Speaker / voice
+                  <select id="chunkDramaVoice" title="Speaker or voice override for this take">
                     <option value="">Keep chunk / scene / Settings default</option>
                   </select>
                 </label>
               </div>
               <p class="hint muted">
-                Language, emotion, and voice clone apply on <strong>Recreate</strong> (Drama). Emotion prepends a
-                <code>[direction]</code>; Replace writes text into the chunk / script and keeps the voice id.
+                Language and emotion apply on <strong>Recreate</strong> (Drama). Speaker / voice picks a project
+                speaker id, Drama clone, or Kokoro voice. Emotion prepends a <code>[direction]</code>; Replace keeps
+                the speaker id.
               </p>
               <p id="chunksStatus" class="hint muted" role="status"></p>
               <audio id="chunkPlayer" controls class="chunk-player" preload="none"></audio>
@@ -325,6 +379,7 @@
                     <tr>
                       <th scope="col">Scene</th>
                       <th scope="col">#</th>
+                      <th scope="col">Speaker</th>
                       <th scope="col">Text</th>
                       <th scope="col">Dur</th>
                       <th scope="col">Actions</th>
@@ -343,6 +398,11 @@
             </div>
             <pre id="log" class="log"></pre>
             <video id="player" controls playsinline></video>
+            <audio id="wavPlayer" controls preload="metadata" aria-label="Narration WAV"></audio>
+            <div id="wavPlayerBar" class="wav-player-bar hidden">
+              <span id="wavPlayerLabel" class="muted">Narration WAV</span>
+              <a id="wavDownloadLink" class="btn-link" href="#" download>Download WAV</a>
+            </div>
           </section>
         </div>
       </main>
@@ -484,6 +544,10 @@
             >Kokoro — speed
             <input id="kokoroSpeed" type="number" min="0.5" max="2" step="0.05" />
           </label>
+          <p class="hint">
+            Default Kokoro narrator for the whole project. Per-speaker casting (all Speakers-tab ids → voices)
+            lives on the <strong>Speakers</strong> tab next to script.md — not here.
+          </p>
           <label for="vocelloBrief"
             >Vocello — Voice Design brief
             <textarea id="vocelloBrief" rows="3" spellcheck="true"></textarea>

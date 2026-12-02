@@ -9,19 +9,116 @@ import { ApexError, throwIfAborted } from './errors.js';
 import { joinSpoken, speechChunks } from './script.js';
 import { estimateLength, estimateLine } from './timeline.js';
 import { loadSpeechEngine } from './tts/index.js';
-import { loadTtsSettings, resolveTtsEngine, ttsCacheFingerprint } from './tts/config.js';
+import {
+  KOKORO_VOICES,
+  loadTtsSettings,
+  resolveTtsEngine,
+  ttsCacheFingerprint,
+} from './tts/config.js';
 import { DRAMA_MODEL } from './tts/drama.js';
 import { hasSpeakableAfterStrip, stripDramaMarkup } from './tts/drama-markup.js';
+import { listDramaVoices } from './tts/drama-voices.js';
 import { concatAudio, trimSilence, writeWav, readWav } from './wav.js';
 import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
 
 const PIPELINE = 5;
 const round = (v) => Math.round(v * 1000) / 1000;
 
-function normalizeSpeakerId(raw) {
+export function normalizeSpeakerId(raw) {
   return String(raw || '')
     .trim()
     .toLowerCase();
+}
+
+/** Collect unique speaker ids from scene attrs + @id: chunks. */
+export function collectSpeakerIds(script, video = {}) {
+  const ids = new Set();
+  for (const scene of script?.scenes || []) {
+    const sceneSpeaker = normalizeSpeakerId(scene?.attrs?.speaker);
+    if (sceneSpeaker) ids.add(sceneSpeaker);
+    for (const c of sceneVoiceChunks(scene, video)) {
+      const sid = normalizeSpeakerId(c.speakerId);
+      if (sid) ids.add(sid);
+    }
+  }
+  return [...ids].sort();
+}
+
+/**
+ * Validate speaker ids against the active TTS engine / project speakers map.
+ * Throws ApexError when Drama refs are missing; returns notes for soft warnings.
+ */
+export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {}) {
+  const { script, video } = project;
+  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
+  const speakerIds = collectSpeakerIds(script, video);
+  const notes = [];
+  if (!speakerIds.length) return { ok: true, speakerIds, notes };
+
+  const speakersMap =
+    video.speakers && typeof video.speakers === 'object' && !Array.isArray(video.speakers)
+      ? video.speakers
+      : {};
+
+  if (engine === 'vocello') {
+    notes.push(
+      `speakers ${speakerIds.join(', ')} ignored — Vocello uses a single designed voice`,
+    );
+    return { ok: true, speakerIds, notes };
+  }
+
+  if (engine === 'kokoro') {
+    const bad = [];
+    for (const id of speakerIds) {
+      const mapped = speakersMap[id]?.kokoro || speakersMap[id]?.voice || '';
+      if (mapped && !KOKORO_VOICES.includes(mapped)) {
+        bad.push(`${id}→${mapped}`);
+      }
+    }
+    if (bad.length) {
+      throw new ApexError(
+        `unknown Kokoro voice in speakers map: ${bad.join(', ')}. Use one of: ${KOKORO_VOICES.slice(0, 8).join(', ')}, …`,
+        {
+          code: 'bad_speaker',
+          path: 'video.json/speakers',
+          rule: 'kokoro_voice',
+          hint: 'Pick a Kokoro voice id from Settings → Narration.',
+        },
+      );
+    }
+    return { ok: true, speakerIds, notes };
+  }
+
+  // Drama: each speaker id (or mapped drama voice) must exist in the library / presets.
+  const listed = listDramaVoices(ttsCfg.drama || {});
+  const known = new Set(listed.map((v) => v.id));
+  known.add('none');
+  const missing = [];
+  for (const id of speakerIds) {
+    const mapped = normalizeSpeakerId(speakersMap[id]?.drama || speakersMap[id]?.voice || id);
+    if (!mapped || mapped === 'none') continue;
+    if (!known.has(mapped)) {
+      missing.push(mapped === id ? id : `${id}→${mapped}`);
+      continue;
+    }
+    const entry = listed.find((v) => v.id === mapped);
+    if (entry && !entry.ready && process.env.APEXPLAIN_TTS !== 'mock') {
+      missing.push(`${mapped} (no reference audio)`);
+    }
+  }
+  if (missing.length) {
+    const knownList = [...known].filter((k) => k !== 'none').slice(0, 12).join(', ');
+    throw new ApexError(
+      `unknown or unready Drama speaker(s): ${missing.join(', ')}. Known: ${knownList || '(import in Settings → Voice clone)'}`,
+      {
+        code: 'bad_speaker',
+        path: 'script.md',
+        rule: 'drama_voice',
+        hint: 'Import the clone in Settings → Voice clone, or map the id in video.json speakers.',
+      },
+    );
+  }
+  return { ok: true, speakerIds, notes };
 }
 
 export function voicePaths(project, id) {
@@ -68,19 +165,76 @@ export function engineMetaFor(video, ttsCfg = loadTtsSettings()) {
   };
 }
 
+/** True when video.json explicitly set `voice` (not just the validateVideo default). */
+function hasExplicitVoice(video) {
+  return video?.raw != null && Object.prototype.hasOwnProperty.call(video.raw, 'voice');
+}
+
+/** True when video.json explicitly set `speed` (not just the validateVideo default). */
+function hasExplicitSpeed(video) {
+  return video?.raw != null && Object.prototype.hasOwnProperty.call(video.raw, 'speed');
+}
+
 /** Effective narrator voice id for an engine (hash + synthesize). */
 export function resolveNarrationVoice(video, engine, ttsCfg = loadTtsSettings()) {
   if (engine === 'drama') return video.voice || 'drama';
   if (engine === 'vocello') return video.voice || 'vocello';
-  return video.voice || ttsCfg.kokoro?.voice || 'af_heart';
+  // Settings Kokoro voice wins unless the project explicitly sets video.json/voice.
+  if (hasExplicitVoice(video) && video.voice) return video.voice;
+  return ttsCfg.kokoro?.voice || video.voice || 'af_heart';
 }
 
 /** Effective playback speed including pace. */
 export function resolveNarrationSpeed(video, engine, ttsCfg = loadTtsSettings()) {
+  const pace = video.pace || 1;
   if (engine === 'kokoro') {
-    return (video.speed || ttsCfg.kokoro?.speed || 1) * (video.pace || 1);
+    // Settings Kokoro speed wins unless the project explicitly sets video.json/speed.
+    const base = hasExplicitSpeed(video)
+      ? video.speed
+      : ttsCfg.kokoro?.speed ?? video.speed ?? 1;
+    return (Number.isFinite(base) ? base : 1) * pace;
   }
-  return (video.speed || 1) * (video.pace || 1);
+  return (video.speed || 1) * pace;
+}
+
+/**
+ * Resolve the engine voice / Drama clone id for a chunk speaker.
+ * Falls back to the project narrator when the speaker is unmapped.
+ */
+export function resolveChunkVoice(video, engine, ttsCfg = loadTtsSettings(), speakerId = '') {
+  const sid = normalizeSpeakerId(speakerId);
+  const entry = sid && video.speakers?.[sid] ? video.speakers[sid] : null;
+  const narrator = resolveNarrationVoice(video, engine, ttsCfg);
+
+  if (engine === 'kokoro') {
+    const mapped = entry?.kokoro || entry?.voice || '';
+    if (mapped && KOKORO_VOICES.includes(mapped)) return mapped;
+    // Bare speaker id that matches a Kokoro voice (e.g. @am_michael:).
+    if (sid && KOKORO_VOICES.includes(sid)) return sid;
+    return narrator;
+  }
+
+  if (engine === 'drama') {
+    const mapped = normalizeSpeakerId(entry?.drama || entry?.voice || '');
+    if (mapped) return mapped;
+    // Bare speaker id is treated as a Drama library / preset id.
+    if (sid) return sid;
+    return normalizeSpeakerId(ttsCfg.drama?.voice) || 'none';
+  }
+
+  // Vocello: single designed voice — ignore per-speaker casting.
+  return narrator;
+}
+
+/** Stable fingerprint of video.json speakers for the voice cache. */
+export function speakersFingerprint(video) {
+  const speakers = video?.speakers || {};
+  return Object.keys(speakers)
+    .sort()
+    .map((id) => {
+      const s = speakers[id] || {};
+      return [id, s.label || '', s.kokoro || '', s.drama || '', s.voice || ''];
+    });
 }
 
 export function speechHash(scene, chunks, video, engineMeta = {}) {
@@ -94,6 +248,10 @@ export function speechHash(scene, chunks, video, engineMeta = {}) {
   const effectiveSpeed = resolveNarrationSpeed(video, engine, {
     kokoro: { speed: ttsFp.kokoroSpeed ?? ttsCfg.kokoro?.speed },
   });
+  const hashCfg = {
+    kokoro: { voice: ttsFp.kokoroVoice || ttsCfg.kokoro?.voice, speed: ttsFp.kokoroSpeed },
+    drama: ttsCfg.drama,
+  };
   return crypto
     .createHash('sha256')
     .update(
@@ -107,13 +265,18 @@ export function speechHash(scene, chunks, video, engineMeta = {}) {
         voice: effectiveVoice,
         speed: effectiveSpeed,
         tts: ttsFp,
+        speakers: speakersFingerprint(video),
         sceneSpeaker: normalizeSpeakerId(scene?.attrs?.speaker) || '',
-        chunks: chunks.map((c) => [
-          c.gapBefore,
-          c.text,
-          c.marks || [],
-          normalizeSpeakerId(c.speakerId) || '',
-        ]),
+        chunks: chunks.map((c) => {
+          const sid = normalizeSpeakerId(c.speakerId) || '';
+          return [
+            c.gapBefore,
+            c.text,
+            c.marks || [],
+            sid,
+            resolveChunkVoice(video, engine, hashCfg, sid),
+          ];
+        }),
       }),
     )
     .digest('hex')
@@ -210,13 +373,20 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
           normalizeSpeakerId(chunks[ci].speakerId) ||
           normalizeSpeakerId(scene?.attrs?.speaker) ||
           '';
-        log(
-          `voice ${scene.id}: chunk ${ci + 1}/${chunks.length}` +
-            (engine === 'drama' && speakerId ? ` speaker=${speakerId}` : ''),
-        );
+        const chunkVoice = resolveChunkVoice(video, engine, ttsCfg, speakerId);
+        const voiceTag =
+          engine === 'drama' && speakerId
+            ? ` speaker=${speakerId}`
+            : engine === 'kokoro' && speakerId && chunkVoice !== voice
+              ? ` voice=${chunkVoice}`
+              : '';
+        log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length}${voiceTag}`);
         await new Promise((r) => setImmediate(r));
-        const genOpts = { voice, speed };
-        if (engine === 'drama' && speakerId) genOpts.speakerId = speakerId;
+        const genOpts = { voice: chunkVoice || voice, speed };
+        if (engine === 'drama') {
+          const dramaId = chunkVoice && chunkVoice !== 'none' ? chunkVoice : speakerId;
+          if (dramaId && dramaId !== 'none') genOpts.speakerId = dramaId;
+        }
         const audio = await tts.generate(texts[j], genOpts);
         audioByCi.set(ci, audio);
         log(`voice ${scene.id}: chunk ${ci + 1}/${chunks.length} done`);
@@ -263,10 +433,11 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
       ...(speakerId ? { speakerId } : {}),
     });
 
-    const acc = sentenceAcc.get(si) || { index: si, start, end: start + dur, texts: [] };
+    const acc = sentenceAcc.get(si) || { index: si, start, end: start + dur, texts: [], speakerId: '' };
     if (!sentenceAcc.has(si)) acc.start = start;
     acc.end = start + dur;
     if (captionText) acc.texts.push(captionText);
+    if (!acc.speakerId && speakerId) acc.speakerId = speakerId;
     sentenceAcc.set(si, acc);
   }
 
@@ -277,6 +448,7 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
       start: round(s.start),
       dur: round(s.end - s.start),
       text: s.texts.reduce((a, b) => joinSpoken(a, b), ''),
+      ...(s.speakerId ? { speakerId: s.speakerId } : {}),
     }));
 
   writeWav(files.wav, concatAudio(pieces), sr);

@@ -48,6 +48,9 @@ describe('tts settings', () => {
     assert.match(cfg.drama.baseUrl, /^http:\/\/127\.0\.0\.1:8000$/);
     assert.equal(cfg.drama.voice, 'none');
     assert.ok(publicTtsSettings(cfg).kokoroVoices.includes('af_heart'));
+    assert.ok(publicTtsSettings(cfg).kokoroVoices.includes('af_sky'));
+    assert.ok(publicTtsSettings(cfg).kokoroVoices.includes('bm_daniel'));
+    assert.equal(publicTtsSettings(cfg).kokoroVoices.length, 28);
     assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'mtr-cantonese'));
     assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'lam-suet'));
     assert.equal(resolveTtsEngine('zh-CN', cfg), 'drama');

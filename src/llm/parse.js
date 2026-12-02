@@ -99,36 +99,39 @@ function candidateJsonSlices(body) {
 function scoreCandidate(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return -1;
   let score = 0;
-  if (typeof obj.script === 'string') score += 2;
+  const script = coerceScriptValue(obj);
+  if (typeof script === 'string' && script.trim()) score += 2;
   if (obj.scenes && typeof obj.scenes === 'object' && !Array.isArray(obj.scenes)) score += 2;
+  // Prefer real explainer payloads over echoed outline / speakers blobs.
+  if (score >= 2 && (obj.outline || obj.speakers || obj.scriptSkeleton || obj.contentQuota)) {
+    score -= 1;
+  }
   return score;
 }
 
-export function extractJsonObject(text) {
-  const stripped = stripReasoning(text);
-  if (!stripped) {
-    throw new ApexError('LLM returned empty text', {
-      code: 'bad_llm',
-      path: 'autogenerate',
-      rule: 'json',
-    });
+/** Accept common mis-shaped script fields from LLMs. */
+export function coerceScriptValue(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  let script =
+    raw.script ?? raw['script.md'] ?? raw.Script ?? raw.narration ?? raw.markdown ?? null;
+  if (typeof script === 'string') return script;
+  if (Array.isArray(script)) {
+    return script.map((x) => (typeof x === 'string' ? x : '')).join('\n');
   }
-  const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const body = (fence ? fence[1] : stripped).trim();
-  if (!body.includes('{')) {
-    throw new ApexError('LLM reply is not a JSON object', {
-      code: 'bad_llm',
-      path: 'autogenerate',
-      rule: 'json',
-      hint: 'The model must return { "script": "...", "scenes": { ... } }.',
-    });
+  if (script && typeof script === 'object') {
+    if (typeof script.text === 'string') return script.text;
+    if (typeof script.content === 'string') return script.content;
+    if (typeof script.markdown === 'string') return script.markdown;
   }
+  return null;
+}
 
+function tryParseSlices(body) {
   const slices = candidateJsonSlices(body);
-  // Prefer later objects (payload usually follows prose / reasoning leftovers).
   let best = null;
   let bestScore = -1;
   let lastError = null;
+  // Prefer later objects (payload usually follows prose / reasoning leftovers).
   for (let i = slices.length - 1; i >= 0; i--) {
     try {
       const obj = JSON.parse(slices[i]);
@@ -142,25 +145,74 @@ export function extractJsonObject(text) {
       lastError = e;
     }
   }
+  return { best, bestScore, lastError };
+}
+
+export function extractJsonObject(text) {
+  const stripped = stripReasoning(text);
+  if (!stripped) {
+    throw new ApexError('LLM returned empty text', {
+      code: 'bad_llm',
+      path: 'autogenerate',
+      rule: 'json',
+    });
+  }
+
+  // Try every fenced block, then the full body (first fence is often a tiny example).
+  const bodies = [];
+  for (const m of stripped.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const b = String(m[1] || '').trim();
+    if (b.includes('{')) bodies.push(b);
+  }
+  bodies.push(stripped.trim());
+
+  let best = null;
+  let bestScore = -1;
+  let lastError = null;
+  for (const body of bodies) {
+    if (!body.includes('{')) continue;
+    const got = tryParseSlices(body);
+    if (got.lastError) lastError = got.lastError;
+    if (got.best && got.bestScore > bestScore) {
+      best = got.best;
+      bestScore = got.bestScore;
+      if (bestScore >= 4) break;
+    }
+    // Legacy fallback on this body only when nothing scored yet.
+    if (bestScore < 2) {
+      const start = body.indexOf('{');
+      const end = body.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          const obj = JSON.parse(body.slice(start, end + 1));
+          const score = scoreCandidate(obj);
+          if (score > bestScore) {
+            best = obj;
+            bestScore = score;
+          }
+        } catch (e) {
+          lastError = e;
+        }
+      }
+    }
+  }
 
   if (best && bestScore >= 0) return best;
 
-  // Legacy fallback: first `{` through last `}` (helps odd truncated replies in tests).
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    try {
-      return JSON.parse(body.slice(start, end + 1));
-    } catch (e) {
-      lastError = e;
-    }
+  if (!stripped.includes('{')) {
+    throw new ApexError('LLM reply is not a JSON object', {
+      code: 'bad_llm',
+      path: 'autogenerate',
+      rule: 'json',
+      hint: 'The model must return { "script": "...", "scenes": { ... } }. Try Autogenerate again, or switch provider in Settings.',
+    });
   }
 
   throw new ApexError(`LLM JSON parse failed: ${lastError?.message || 'no JSON object'}`, {
     code: 'bad_llm',
     path: 'autogenerate',
     rule: 'json',
-    hint: 'The model must return { "script": "...", "scenes": { ... } }.',
+    hint: 'The model must return { "script": "...", "scenes": { ... } }. Output may be truncated — shorten the storyboard or retry.',
   });
 }
 
@@ -286,8 +338,8 @@ export function normalizeLlmScenes(scenes) {
 
 export function parseLlmExplainer(text) {
   const raw = extractJsonObject(text);
-  let script = raw.script;
-  let scenes = raw.scenes;
+  let script = coerceScriptValue(raw);
+  let scenes = raw.scenes ?? raw['scenes.json'] ?? raw.Scenes;
   if (typeof scenes === 'string') {
     try {
       scenes = JSON.parse(scenes);
@@ -300,10 +352,15 @@ export function parseLlmExplainer(text) {
     }
   }
   if (typeof script !== 'string' || !script.trim()) {
+    const keys = raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 12).join(', ') : '';
     throw new ApexError('LLM JSON missing string "script"', {
       code: 'bad_llm',
       path: 'script.md',
       rule: 'required',
+      hint:
+        `Expected { "script": "## scene…", "scenes": { … } }.` +
+        (keys ? ` Got keys: ${keys}.` : '') +
+        ' Retry Autogenerate; if it keeps failing, the model may be truncating — shorten storyboard or raise max tokens.',
     });
   }
   if (!scenes || typeof scenes !== 'object' || Array.isArray(scenes)) {

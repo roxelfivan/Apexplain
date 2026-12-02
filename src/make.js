@@ -10,7 +10,7 @@ import {
 import { checkProjectAssets } from './assets.js';
 import { checkProjectLayouts } from './engine.js';
 import { renderVideo } from './render.js';
-import { synthesize, verifyVoiceDuration } from './voice.js';
+import { checkProjectSpeakers, synthesize, verifyVoiceDuration } from './voice.js';
 
 function writeTimeline(paths, timeline) {
   fs.mkdirSync(paths.build, { recursive: true });
@@ -27,8 +27,10 @@ function logLine(msg) {
  * Validate + estimate. Writes build/timeline.json (estimated).
  */
 export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
-  const { paths, video, script, scenes, notes } = loadProject(dir);
+  const project = loadProject(dir);
+  const { paths, video, script, scenes, notes } = project;
   checkProjectAssets(paths.root, scenes);
+  const speakerCheck = checkProjectSpeakers(project);
   const timeline = buildEstimatedTimeline({ script, video, scenes });
   const timelineFile = writeTimeline(paths, timeline);
   const estimate = timeline.estimate;
@@ -53,6 +55,9 @@ export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
     push(
       `title: ${video.title ?? '(none)'} · lang: ${video.lang || 'en'} · size: ${video.size} · theme: ${video.theme}`,
     );
+    if (speakerCheck.speakerIds.length) {
+      push(`speakers: ${speakerCheck.speakerIds.join(', ')}`);
+    }
     for (const sc of script.scenes) {
       const layout = scenes[sc.id]?.layout;
       const marks = Object.keys(sc.marks);
@@ -64,6 +69,7 @@ export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
       );
     }
     for (const note of notes) push(`note: ${note}`);
+    for (const note of speakerCheck.notes) push(`note: ${note}`);
   } else {
     push(`estimate ${displayPath(paths.root)}`);
   }
@@ -118,6 +124,8 @@ export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
 export async function makeVoiceOnly(dir, { force = false, log = logLine, signal } = {}) {
   throwIfAborted(signal);
   const project = loadProject(dir);
+  const speakerCheck = checkProjectSpeakers(project);
+  for (const note of speakerCheck.notes) log(`note: ${note}`);
   const voices = await synthesize(project, { force, log, signal });
   const timeline = buildMeasuredTimeline(project, voices);
   const timelineFile = writeTimeline(project.paths, timeline);
@@ -170,6 +178,8 @@ export async function makeFull(dir, { force = false, draft = false, log = logLin
   const project = loadProject(dir);
   log(`make ${displayPath(project.paths.root)}`);
   checkProjectAssets(project.paths.root, project.scenes);
+  const speakerCheck = checkProjectSpeakers(project);
+  for (const note of speakerCheck.notes) log(`note: ${note}`);
 
   // Layout check on estimated timeline first (cheap fail before TTS).
   const estimated = buildEstimatedTimeline(project);

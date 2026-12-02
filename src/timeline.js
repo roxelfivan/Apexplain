@@ -25,6 +25,7 @@ const VOICE_RATES = {
   af_alloy: 0.98,
   af_jessica: 1.11,
   af_river: 1.09,
+  af_sky: 1.0,
   am_michael: 0.88,
   am_fenrir: 0.97,
   am_puck: 0.97,
@@ -33,12 +34,15 @@ const VOICE_RATES = {
   am_liam: 1.05,
   am_onyx: 1.03,
   am_santa: 0.87,
+  am_adam: 1.0,
   bf_emma: 1.02,
   bf_alice: 0.96,
   bf_lily: 0.97,
+  bf_isabella: 0.98,
   bm_george: 0.87,
   bm_fable: 0.9,
   bm_lewis: 0.91,
+  bm_daniel: 0.95,
 };
 
 const tenth = (v) => Math.round(v * 10) / 10;

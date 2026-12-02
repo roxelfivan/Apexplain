@@ -4,6 +4,7 @@ import {
   buildAutogenerateSystemPrompt,
   loadSkillMarkdown,
   skillBodyForAutogenerate,
+  storyboardRequestsDialogue,
   stripFrontmatter,
 } from '../src/skill-guidance.js';
 import { layoutFor } from '../src/generate.js';
@@ -76,6 +77,46 @@ describe('skill-guidance', () => {
     const kokoro = buildAutogenerateSystemPrompt({ lang: 'en', ttsEngine: 'kokoro' });
     assert.doesNotMatch(kokoro, /Drama 3 performance \(this run/);
     assert.match(kokoro, /TTS is not Drama/);
+  });
+
+  it('includes multi-speaker casting with known ids', () => {
+    const p = buildAutogenerateSystemPrompt({
+      lang: 'en',
+      ttsEngine: 'kokoro',
+      speakerIds: ['host', 'guest'],
+    });
+    assert.match(p, /Multi-speaker casting/);
+    assert.match(p, /host, guest/);
+    assert.match(p, /\{speaker=/);
+    assert.doesNotMatch(p, /HARD: give each/);
+    const dialogue = buildAutogenerateSystemPrompt({
+      lang: 'en',
+      ttsEngine: 'kokoro',
+      speakerIds: ['host', 'guest', 'expert'],
+      speakers: {
+        host: { label: 'Host' },
+        guest: { label: 'Guest' },
+        expert: { label: 'Expert' },
+      },
+      dialogueRequested: true,
+    });
+    assert.match(dialogue, /host \(Host\)/);
+    assert.match(dialogue, /every id in \[host, guest, expert\]/);
+    assert.match(dialogue, /even distribution/);
+    assert.match(dialogue, /ALL Speakers-tab ids/);
+    const vocello = buildAutogenerateSystemPrompt({
+      lang: 'zh-HK',
+      ttsEngine: 'vocello',
+      speakerIds: ['host'],
+    });
+    assert.match(vocello, /Vocello/);
+    assert.match(vocello, /single-voice/);
+  });
+
+  it('detects dialogue asks including dialog / 所有 Speakers', () => {
+    assert.equal(storyboardRequestsDialogue('Add dialog of each speaker'), true);
+    assert.equal(storyboardRequestsDialogue('MULTI-SPEAKER：用所有 Speakers'), true);
+    assert.equal(storyboardRequestsDialogue('## open\nHook only'), false);
   });
 
   it('documents Drama craft in the skill body', () => {

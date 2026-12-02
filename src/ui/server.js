@@ -18,6 +18,7 @@ import {
   DRAMA_LANGUAGES,
   loadTtsSettings,
   publicTtsSettings,
+  resolveTtsEngine,
   saveTtsSettings,
 } from '../tts/config.js';
 import {
@@ -68,6 +69,7 @@ import {
   TWEMOJI_NOTICE,
 } from '../twemoji.js';
 import { DRAMA_EMOTION_PRESETS } from '../tts/drama-markup.js';
+import { exportScriptWav } from '../audio-export.js';
 import {
   chunkAudioToWavBuffer,
   listVoiceChunks,
@@ -527,6 +529,20 @@ async function handleApi(req, res, url) {
     async function runProjectGenerate(dir, body, { log = () => {}, signal } = {}) {
       const paths = projectPaths(dir);
       const video = JSON.parse(fs.readFileSync(paths.video, 'utf8'));
+      // Prefer Speakers from the client (UI tab) so unsaved casting is not wiped.
+      if (body.speakers && typeof body.speakers === 'object' && !Array.isArray(body.speakers)) {
+        video.speakers = body.speakers;
+      } else if (body.video != null) {
+        try {
+          const fromBody =
+            typeof body.video === 'string' ? JSON.parse(body.video) : body.video;
+          if (fromBody?.speakers && typeof fromBody.speakers === 'object') {
+            video.speakers = fromBody.speakers;
+          }
+        } catch {
+          /* ignore bad body.video */
+        }
+      }
       const title = (body.title || video.title || path.basename(dir)).trim();
       const lang = body.lang || video.lang || 'en';
       video.title = title;
@@ -550,6 +566,10 @@ async function handleApi(req, res, url) {
           storyboard.endsWith('\n') ? storyboard : storyboard + '\n',
         );
       }
+      const speakersForGen =
+        video.speakers && typeof video.speakers === 'object' && !Array.isArray(video.speakers)
+          ? video.speakers
+          : null;
       const {
         script,
         scenes,
@@ -565,9 +585,13 @@ async function handleApi(req, res, url) {
         storyboard,
         targetSeconds: video.targetSeconds,
         projectRoot: dir,
+        speakers: speakersForGen,
         log,
         signal,
       });
+      // Always persist speakers map (including empty → omit) so Autogenerate never resets Speakers.
+      if (speakersForGen && Object.keys(speakersForGen).length) video.speakers = speakersForGen;
+      else delete video.speakers;
       const videoText = JSON.stringify(video, null, 2) + '\n';
       const scenesText = JSON.stringify(scenes, null, 2) + '\n';
       fs.writeFileSync(paths.video, videoText);
@@ -679,6 +703,7 @@ async function handleApi(req, res, url) {
         script: fs.readFileSync(paths.script, 'utf8'),
         scenes: fs.readFileSync(paths.scenes, 'utf8'),
         hasVideo: fs.existsSync(paths.outVideo),
+        hasScriptWav: fs.existsSync(path.join(paths.out, 'script.wav')),
       });
     }
 
@@ -975,6 +1000,7 @@ async function handleApi(req, res, url) {
       const project = loadProject(dir);
       const listed = listVoiceChunks(project);
       const tts = publicTtsSettings();
+      const speakers = project.video.speakers || {};
       return sendJson(res, 200, {
         ok: true,
         ...listed,
@@ -982,6 +1008,15 @@ async function handleApi(req, res, url) {
         emotions: DRAMA_EMOTION_PRESETS.slice(),
         dramaVoices: tts.dramaVoices || [],
         dramaVoice: tts.drama?.voice || 'none',
+        kokoroVoices: tts.kokoroVoices || [],
+        speakers: Object.entries(speakers).map(([id, s]) => ({
+          id,
+          label: s.label || id,
+          kokoro: s.kokoro || '',
+          drama: s.drama || '',
+        })),
+        lang: project.video.lang || 'en',
+        engine: resolveTtsEngine(project.video.lang || 'en', loadTtsSettings()),
       });
     }
 
@@ -1068,6 +1103,122 @@ async function handleApi(req, res, url) {
         log: (line) => logs.push(String(line)),
       });
       return sendJson(res, 200, { ...result, logs });
+    }
+
+    const scriptWav = url.pathname.match(/^\/api\/projects\/([^/]+)\/script\.wav$/);
+    if (scriptWav && req.method === 'GET') {
+      const name = decodeURIComponent(scriptWav[1]);
+      const dir = projectDir(name);
+      let file = path.join(projectPaths(dir).out, 'script.wav');
+      if (!fs.existsSync(file)) {
+        const built = await exportScriptWav(dir, {
+          force: url.searchParams.get('force') === '1',
+        });
+        file = built.file;
+      }
+      const stat = fs.statSync(file);
+      const safeName = `${name.replace(/[^A-Za-z0-9_-]+/g, '-')}.wav`;
+      const asDownload = url.searchParams.get('download') === '1';
+      const headers = {
+        'Content-Type': 'audio/wav',
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      };
+      if (asDownload) {
+        headers['Content-Disposition'] = `attachment; filename="${safeName}"`;
+      } else {
+        headers['Content-Disposition'] = `inline; filename="${safeName}"`;
+      }
+      res.writeHead(200, headers);
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+
+    const exportWav = url.pathname.match(/^\/api\/projects\/([^/]+)\/export\/wav$/);
+    if (exportWav && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(exportWav[1]));
+      const body = await readBody(req).catch(() => ({}));
+      const logs = [];
+      const result = await exportScriptWav(dir, {
+        force: !!body?.force,
+        log: (line) => logs.push(String(line)),
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        ...result,
+        logs,
+        url: `/api/projects/${encodeURIComponent(path.basename(dir))}/script.wav`,
+      });
+    }
+
+    const exportWavStream = url.pathname.match(/^\/api\/projects\/([^/]+)\/export\/wav-stream$/);
+    if (exportWavStream && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(exportWavStream[1]));
+      const body = await readBody(req).catch(() => ({}));
+      const ac = new AbortController();
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+      };
+      res.on('close', onDisconnect);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (res.socket) res.socket.setNoDelay(true);
+      const send = (event, data) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
+      };
+      const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
+        send('log', { line: String(line) });
+        await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
+      };
+      send('status', { state: 'started' });
+      try {
+        const result = await exportScriptWav(dir, {
+          force: !!body?.force,
+          log: logLine,
+          signal: ac.signal,
+        });
+        send('status', { state: 'done' });
+        send('done', {
+          ok: true,
+          ...result,
+          url: `/api/projects/${encodeURIComponent(path.basename(dir))}/script.wav`,
+        });
+      } catch (err) {
+        const cancelled =
+          err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'Export WAV stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
+      }
+      return;
     }
 
     const videoMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/video\.mp4$/);

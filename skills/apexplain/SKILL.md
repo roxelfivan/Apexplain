@@ -30,13 +30,13 @@ In a checkout: `node bin/apexplain.js …`.
 - **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Python 3.12, Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
   - Settings tabs: Autogenerate | Narration | **Voice clone** | Models — see `docs/settings.md`
   - **Voice clone library:** default narrator (`none` / **MTR Cantonese** / **林雪** / imported ids); import WAV+transcript under `~/.cache/apexplain/voices/<id>/` (≤12 customs)
-  - **Multi-speaker (Drama):** `## scene {speaker=id}` or line `@id: …` (not Fish `<|speaker:N|>` tags); Chunks Recreate can override voice
+  - **Multi-speaker (Kokoro + Drama):** map ids in `video.json` `speakers` (**Speakers** tab); `## scene {speaker=id}` or line `@id: …` (not Fish `<|speaker:N|>` tags). Autogenerate dialogue uses **all** Speakers-tab ids with roughly even turns — not a host/guest-only subset. Vocello stays single-voice (ids ignored for TTS). Chunks Recreate can override voice/speaker.
   - Weights on-demand: install Kokoro, Vocello, Drama, or any combination
 
 ## Files
 
 - `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, optional `targetSeconds` (15–600; rough finished length), optional `motion` (see below), optional chrome `progress` / `chapters` (see below)
-- `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty
+- `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them).
 - `scenes.json` — one layout per scene id; optional per-scene `motion` overrides `video.json`
 
@@ -152,7 +152,7 @@ Markup lives in `script.md` (Script editor) — users can view and edit it. On-s
 | Timeline silence | `[pause]` / `[pause 0.8]` | Apexplain gap (silence samples); keep for heavy beats |
 | Paired tags | `<emphasis>locality</emphasis>` | Only: whisper, emphasis, soft, fast, slow, stress, forceful — ~1–2 per video |
 
-Do not emit Fish `<|speaker:N|>` / phoneme / language-switch tags. For multi-narrator explainers (Drama only), use apexplain `## scene {speaker=library-id}` or `@library-id: line` — only when the user asked for dialogue / multiple voices; default is a single narrator. When TTS is Kokoro or Vocello, omit Drama markup and speaker overrides.
+Do not emit Fish `<|speaker:N|>` / phoneme / language-switch tags. For multi-narrator explainers, use apexplain `## scene {speaker=id}` or `@id: line` with **every** id from `video.json` `speakers` / Speakers tab (Kokoro voice / Drama clone) — only when the user asked for dialogue / multiple voices; rotate turns roughly evenly; default is a single narrator. When TTS is Vocello, speaker ids are caption-only (single designed voice). When TTS is not Drama, omit Drama performance markup.
 
 ## Visual coherence
 

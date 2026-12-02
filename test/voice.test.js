@@ -13,7 +13,14 @@ import {
   recreateChunk,
   replaceChunk,
 } from '../src/voice-chunks.js';
-import { engineMetaFor, sceneVoiceChunks, speechHash } from '../src/voice.js';
+import {
+  engineMetaFor,
+  resolveChunkVoice,
+  resolveNarrationSpeed,
+  resolveNarrationVoice,
+  sceneVoiceChunks,
+  speechHash,
+} from '../src/voice.js';
 import { parseScript } from '../src/script.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -235,5 +242,112 @@ Hello world.
     const ha = speechHash(withSpeaker.scenes[0], a, video, engineMetaFor(video));
     const hb = speechHash(without.scenes[0], b, video, engineMetaFor(video));
     assert.notEqual(ha, hb);
+  });
+
+  it('applies scene speaker after a one-line @id: override ends', () => {
+    const script = parseScript(`## intro {speaker=host}
+@guest: Guest line only.
+
+Host continues here.
+`);
+    const video = { lang: 'en', pace: 1 };
+    const chunks = sceneVoiceChunks(script.scenes[0], video);
+    assert.equal(chunks[0].speakerId, 'guest');
+    assert.equal(chunks[1].speakerId, 'host');
+  });
+});
+
+describe('Settings Kokoro precedence', () => {
+  it('uses Settings voice/speed when video.json omits them', () => {
+    const video = {
+      lang: 'en',
+      voice: 'af_heart',
+      speed: 1,
+      pace: 1,
+      raw: { title: 'T', lang: 'en' },
+    };
+    const cfg = { kokoro: { voice: 'am_michael', speed: 1.3 } };
+    assert.equal(resolveNarrationVoice(video, 'kokoro', cfg), 'am_michael');
+    assert.equal(resolveNarrationSpeed(video, 'kokoro', cfg), 1.3);
+  });
+
+  it('keeps explicit video.json voice/speed over Settings', () => {
+    const video = {
+      lang: 'en',
+      voice: 'af_bella',
+      speed: 0.9,
+      pace: 1,
+      raw: { title: 'T', lang: 'en', voice: 'af_bella', speed: 0.9 },
+    };
+    const cfg = { kokoro: { voice: 'am_michael', speed: 1.3 } };
+    assert.equal(resolveNarrationVoice(video, 'kokoro', cfg), 'af_bella');
+    assert.equal(resolveNarrationSpeed(video, 'kokoro', cfg), 0.9);
+  });
+});
+
+describe('listVoiceChunks speakerId', () => {
+  it('exposes speakerId from on-disk voice JSON', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-spk-'));
+    const dir = path.join(tmp, 'demo');
+    const init = run(['init', dir, '--title', 'Speaker list']);
+    assert.equal(init.status, 0, init.stderr);
+    const scriptPath = path.join(dir, 'script.md');
+    const before = fs.readFileSync(scriptPath, 'utf8');
+    fs.writeFileSync(scriptPath, before.replace('## intro', '## intro {speaker=host}'));
+    await makeVoiceOnly(dir, { force: true, log: () => {} });
+    const project = loadProject(dir);
+    const listed = listVoiceChunks(project);
+    const row = listed.chunks.find((c) => c.sceneId === 'intro');
+    assert.ok(row);
+    assert.equal(row.speakerId, 'host');
+  });
+});
+
+describe('resolveChunkVoice / speakers map', () => {
+  it('maps speaker ids to Kokoro voices and changes speechHash', () => {
+    const script = parseScript(`## intro
+@host: Hello from the host.
+@guest: And from the guest.
+`);
+    const video = {
+      lang: 'en',
+      pace: 1,
+      speakers: {
+        host: { label: 'Host', kokoro: 'af_heart' },
+        guest: { label: 'Guest', kokoro: 'am_michael' },
+      },
+      raw: { lang: 'en', speakers: { host: { kokoro: 'af_heart' }, guest: { kokoro: 'am_michael' } } },
+    };
+    const cfg = { kokoro: { voice: 'af_bella', speed: 1 }, drama: { voice: 'none' } };
+    assert.equal(resolveChunkVoice(video, 'kokoro', cfg, 'host'), 'af_heart');
+    assert.equal(resolveChunkVoice(video, 'kokoro', cfg, 'guest'), 'am_michael');
+    assert.equal(resolveChunkVoice(video, 'kokoro', cfg, ''), 'af_bella');
+
+    const chunks = sceneVoiceChunks(script.scenes[0], video);
+    const ha = speechHash(script.scenes[0], chunks, video, engineMetaFor(video));
+    const video2 = {
+      ...video,
+      speakers: {
+        host: { label: 'Host', kokoro: 'af_heart' },
+        guest: { label: 'Guest', kokoro: 'am_fenrir' },
+      },
+    };
+    const hb = speechHash(script.scenes[0], chunks, video2, engineMetaFor(video2));
+    assert.notEqual(ha, hb);
+  });
+
+  it('rejects bad Kokoro voice in video.json speakers', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-spk-map-'));
+    const dir = path.join(tmp, 'demo');
+    assert.equal(run(['init', dir, '--title', 'Bad map']).status, 0);
+    const videoPath = path.join(dir, 'video.json');
+    const video = JSON.parse(fs.readFileSync(videoPath, 'utf8'));
+    video.speakers = { host: { kokoro: 'not_a_voice' } };
+    fs.writeFileSync(videoPath, JSON.stringify(video, null, 2));
+    assert.throws(() => loadProject(dir), (err) => {
+      assert.equal(err.rule, 'kokoro_voice');
+      return true;
+    });
   });
 });

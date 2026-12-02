@@ -3,13 +3,16 @@
   "lang": "en",
   "size": "{{size}}",
   "theme": "{{theme}}",
-  "voice": "af_heart",
   "fps": 30,
   "lead": 0.4,
   "hold": 1.0,
   "end": 1.0,
   "targetSeconds": "{{targetSeconds}}",
   "captions": "auto",
+  "speakers": {
+    "host": { "label": "Host", "kokoro": "af_heart", "drama": "none" },
+    "guest": { "label": "Guest", "kokoro": "am_michael", "drama": "none" }
+  },
   "motion": {
     "enabled": true,
     "fade": 0.4,

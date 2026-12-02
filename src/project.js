@@ -8,11 +8,12 @@ import { resolveMotion, validateMotion } from './motion.js';
 import { projectPaths } from './paths.js';
 import { parseScript } from './script.js';
 import { crossCheck, validateScenes } from './scenes.js';
-import { defaultVoiceForLang } from './tts/config.js';
+import { defaultVoiceForLang, KOKORO_VOICES } from './tts/config.js';
 
 const SIZES = new Set(['16:9', '9:16']);
 const THEMES = new Set(['studio', 'dark']);
 const LANGS = new Set(['en', 'zh-HK', 'zh-CN']);
+const SPEAKER_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export { LANGS };
 
@@ -112,6 +113,68 @@ function validateVideo(video) {
       .filter(Boolean);
     if (!chapters.length) chapters = null;
   }
+  let speakers = null;
+  if (video.speakers !== undefined && video.speakers !== null) {
+    if (typeof video.speakers !== 'object' || Array.isArray(video.speakers)) {
+      throw new ApexError('video.json/speakers must be an object map of speaker id → voice', {
+        code: 'bad_video',
+        path: 'video.json/speakers',
+        rule: 'object',
+        hint: 'Example: "speakers": { "host": { "label": "Host", "kokoro": "af_heart", "drama": "none" } }',
+      });
+    }
+    speakers = {};
+    for (const [rawId, rawEntry] of Object.entries(video.speakers)) {
+      const id = String(rawId || '')
+        .trim()
+        .toLowerCase();
+      if (!SPEAKER_ID_RE.test(id)) {
+        throw new ApexError(
+          `speaker id "${rawId}" must be lowercase letters, digits, or hyphens (max 40)`,
+          {
+            code: 'bad_video',
+            path: `video.json/speakers/${rawId}`,
+            rule: 'pattern',
+          },
+        );
+      }
+      const entry = rawEntry && typeof rawEntry === 'object' ? rawEntry : {};
+      let label = typeof entry.label === 'string' ? entry.label.trim() : id;
+      if (label.length > 80) label = label.slice(0, 80);
+      let kokoro =
+        typeof entry.kokoro === 'string'
+          ? entry.kokoro.trim()
+          : typeof entry.voice === 'string'
+            ? entry.voice.trim()
+            : '';
+      if (kokoro && !KOKORO_VOICES.includes(kokoro)) {
+        throw new ApexError(`unknown Kokoro voice "${kokoro}" for speaker "${id}"`, {
+          code: 'bad_video',
+          path: `video.json/speakers/${id}/kokoro`,
+          rule: 'kokoro_voice',
+          hint: `Use one of: ${KOKORO_VOICES.slice(0, 6).join(', ')}, …`,
+        });
+      }
+      let drama =
+        typeof entry.drama === 'string'
+          ? entry.drama.trim().toLowerCase()
+          : '';
+      if (drama && !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(drama)) {
+        throw new ApexError(`bad Drama voice id "${drama}" for speaker "${id}"`, {
+          code: 'bad_video',
+          path: `video.json/speakers/${id}/drama`,
+          rule: 'pattern',
+        });
+      }
+      speakers[id] = {
+        label: label || id,
+        ...(kokoro ? { kokoro } : {}),
+        ...(drama ? { drama } : {}),
+      };
+      if (Object.keys(speakers).length >= 24) break;
+    }
+    if (!Object.keys(speakers).length) speakers = null;
+  }
   return {
     title: typeof video.title === 'string' ? video.title : null,
     lang,
@@ -132,6 +195,8 @@ function validateVideo(video) {
     /** Phase 3 chrome: opt-in progress strip + chapter labels. */
     progress: video.progress === true,
     chapters,
+    /** Optional multi-speaker casting: id → { label, kokoro, drama }. */
+    speakers,
     /** Resolved motion defaults (video.json/motion merged onto built-ins). */
     motion: resolveMotion(video.motion),
     raw: video,

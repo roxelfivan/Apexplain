@@ -18,7 +18,10 @@ import {
   parseLlmExplainer,
 } from './llm/parse.js';
 import { isCjkLang } from './project.js';
-import { buildAutogenerateSystemPrompt } from './skill-guidance.js';
+import {
+  buildAutogenerateSystemPrompt,
+  storyboardRequestsDialogue,
+} from './skill-guidance.js';
 import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { LAYOUTS } from './scenes.js';
 import { asciiSlug } from './slug.js';
@@ -391,6 +394,8 @@ export function buildExplainerMessages({
   storyboard = '',
   targetSeconds = null,
   assetCatalog = null,
+  speakerIds = null,
+  speakers = null,
 }) {
   const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
@@ -409,6 +414,15 @@ export function buildExplainerMessages({
     [unitKey]: minUnitsForBeat(b.role, quota),
     notes: b.notes || undefined,
   }));
+  const ids = Array.isArray(speakerIds)
+    ? speakerIds
+    : speakers && typeof speakers === 'object'
+      ? Object.keys(speakers)
+      : [];
+  // ≥2 speakers alone does not force dialogue (starters ship host/guest).
+  // Storyboard / title must ask for multi-voice; then ALL listed ids must be used.
+  const dialogueRequested =
+    storyboardRequestsDialogue(boardText) || storyboardRequestsDialogue(topic);
   const ttsEngine = resolveTtsEngine(lang, loadTtsSettings());
   const system = buildAutogenerateSystemPrompt({
     lang,
@@ -416,6 +430,9 @@ export function buildExplainerMessages({
     targetSeconds,
     lengthHint: length,
     ttsEngine,
+    speakerIds: ids,
+    speakers,
+    dialogueRequested,
   });
   const tSec = Number(targetSeconds);
   const target =
@@ -444,6 +461,15 @@ export function buildExplainerMessages({
       'Expand scriptSkeleton into full narration: hit minSentences and minWords/minChars on EVERY beat. ' +
       'Scenes must be as rich as the script (items/series ≈ sentence count). Under-writing vs targetSeconds fails.',
   };
+  if (ids.length) {
+    payload.speakers = ids.map((id) => ({
+      id,
+      label: speakers?.[id]?.label || id,
+    }));
+    payload.speakerPick = dialogueRequested
+      ? `Cast with ALL Speakers-tab ids (${ids.join(', ')}). Rotate turns for roughly even line counts — do not limit to host/guest if more ids are listed. Each id must speak ≥1 time. Use {speaker=} / @id: only with these ids.`
+      : `Speaker ids available: ${ids.join(', ')}. Use them only if the brief asks for dialogue; otherwise one narrator.`;
+  }
   if (boardActive) payload.storyboard = boardText;
   const catalog = Array.isArray(assetCatalog) ? assetCatalog.filter(Boolean) : [];
   if (catalog.length) {
@@ -537,6 +563,7 @@ export async function generateExplainer({
   storyboard = '',
   targetSeconds = null,
   projectRoot = null,
+  speakers = null,
   complete,
   completeMatch,
   completeVision,
@@ -611,6 +638,9 @@ export async function generateExplainer({
     }
   }
 
+  const speakersMap =
+    speakers && typeof speakers === 'object' && !Array.isArray(speakers) ? speakers : null;
+  const speakerIds = speakersMap ? Object.keys(speakersMap) : [];
   const messages = buildExplainerMessages({
     topic,
     subject,
@@ -620,6 +650,8 @@ export async function generateExplainer({
     storyboard: boardActive ? storyboard : '',
     targetSeconds,
     assetCatalog,
+    speakerIds,
+    speakers: speakersMap,
   });
   const maxTokens = llmMaxOutputTokens(targetSeconds);
   const middleN = outline.filter((b) => b.role === 'middle').length;
@@ -755,8 +787,10 @@ export async function generateExplainer({
         {
           role: 'user',
           content:
-            `The previous reply was invalid (${first.message}). Reply with ONLY valid JSON: ` +
-            `{ "script": "...markdown...", "scenes": { ... } }. Keep the FULL length budget — do not shorten. No markdown fences if possible.`,
+            `The previous reply was invalid (${first.message}). Reply with ONLY one JSON object and nothing else: ` +
+            `{ "script": "<full script.md markdown string>", "scenes": { "<scene-id>": { "layout": "…", … } } }. ` +
+            `CRITICAL: "script" must be a non-empty STRING (the whole narration with ## scene headings), not an object. ` +
+            `Do not echo the outline/speakers request payload. Keep the FULL length budget — do not shorten.`,
         },
       ],
       { log, settings, maxTokens, signal },

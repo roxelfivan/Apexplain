@@ -67,8 +67,65 @@ export function dramaAutogenerateContract(lang = 'en') {
     'Paired tags (wrap words only): <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use sparingly — about 1–2 tagged phrases in the whole video (takeaway or contrast), not every sentence.',
     'Example: [calm, clear explainer] Cache cuts latency. The win is <emphasis>locality</emphasis>. [pause] Keep hot answers close.',
     'Default: one narrator. Do NOT emit Fish <|speaker:N|> tags, phoneme tags, or mid-line language wrappers.',
-    'Only if the user explicitly asked for multiple voices/dialogue: use apexplain ## scene {speaker=library-id} or @library-id: line (library ids from Settings Voice clone). Never invent speaker ids.',
   ].join('\n');
+}
+
+/**
+ * Multi-speaker casting guidance when the project has a speakers map
+ * and/or the user asked for dialogue.
+ * @param {{ speakerIds?: string[], speakers?: Record<string, { label?: string }>|null, ttsEngine?: string|null, dialogueRequested?: boolean }} opts
+ */
+export function multiSpeakerAutogenerateContract({
+  speakerIds = [],
+  speakers = null,
+  ttsEngine = null,
+  dialogueRequested = false,
+} = {}) {
+  const ids = (speakerIds || []).map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+  const labeled =
+    speakers && typeof speakers === 'object' && !Array.isArray(speakers)
+      ? ids.map((id) => {
+          const label = speakers[id]?.label != null ? String(speakers[id].label).trim() : '';
+          return label && label !== id ? `${id} (${label})` : id;
+        })
+      : ids;
+  const idList = labeled.length
+    ? labeled.join(', ')
+    : '(none configured — invent short ids like host, guest only if the user asked for dialogue)';
+  const lines = [
+    '## Multi-speaker casting',
+    dialogueRequested
+      ? 'Dialogue / multiple voices requested: USE speaker markup in script.md.'
+      : 'Default: one narrator — omit {speaker=} / @id: unless the user asked for dialogue or multiple voices.',
+    `Speakers tab cast (source of truth — use ALL of these when dialogue is on, not a host/guest subset): ${idList}.`,
+    'Markup: ## scene-id {speaker=id} for a scene default and/or @id: Spoken line for a turn. Never invent Fish <|speaker:N|> tags or ids missing from the list above.',
+  ];
+  if (dialogueRequested && ids.length >= 2) {
+    lines.push(
+      `HARD: every id in [${ids.join(', ')}] must speak at least once (preferably in open and again in a middle beat).`,
+      `HARD even distribution: rotate @id: turns so spoken lines are roughly even across those ids — do not confine the script to host/guest when more Speakers exist, and no single id should take more than about half the turns when there are 3+ speakers.`,
+      'If the storyboard only names host/guest but Speakers tab lists more ids, still cast ALL Speakers-tab ids unless the storyboard explicitly excludes some.',
+    );
+  }
+  if (ttsEngine === 'vocello') {
+    lines.push(
+      'This run uses Vocello — it is single-voice. Still write {speaker=}/@id: for captions if dialogue is on; TTS will ignore per-speaker casting.',
+    );
+  } else if (ttsEngine === 'kokoro' || ttsEngine === 'drama') {
+    lines.push(
+      `Engine ${ttsEngine}: per-speaker casting comes from video.json speakers (Kokoro voice id / Drama clone id).`,
+    );
+  }
+  return lines.join('\n');
+}
+
+/** Rough detect: storyboard / title asks for multi-voice dialogue. */
+export function storyboardRequestsDialogue(text = '') {
+  const s = String(text || '');
+  if (!s.trim()) return false;
+  return /multi[\s-]?speaker|dialogu?e|host\s*\/\s*guest|@host:|@guest:|\{speaker=|speakers?\s+host|cast(ing)?\s*:|所有\s*speakers?|speakers?\s*頁|每人|each\s+speaker|多人對[话話]|對話|对话|輪流|轮流/i.test(
+    s,
+  );
 }
 
 /**
@@ -81,6 +138,9 @@ export function buildAutogenerateSystemPrompt({
   targetSeconds = null,
   lengthHint = null,
   ttsEngine = null,
+  speakerIds = null,
+  speakers = null,
+  dialogueRequested = false,
 } = {}) {
   const skill = skillBodyForAutogenerate(loadSkillMarkdown());
   const t = Number(targetSeconds);
@@ -122,6 +182,12 @@ export function buildAutogenerateSystemPrompt({
     dramaOn
       ? dramaAutogenerateContract(lang)
       : 'HARD: TTS is not Drama this run — do NOT emit Drama directions like [warm, steady] / [sigh] / [short pause], and do NOT emit paired tags <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use only [pause], [#marker], and rare {shown|spoken}.',
+    multiSpeakerAutogenerateContract({
+      speakerIds: Array.isArray(speakerIds) ? speakerIds : [],
+      speakers,
+      ttsEngine,
+      dialogueRequested: !!dialogueRequested,
+    }),
     'Checklist before finishing: emoji (or assets/) on every visual point; item count = sentence count when cue sentence; per-scene motion present with one personality; returning token on open+middle+close; reading floor; cover minimal.',
     boardActive
       ? 'The user storyboard is authoritative for beat order, scene ids, and notes. Still pick layout by what each beat shows (layoutHints) and obey Professional layout / copy rules.'

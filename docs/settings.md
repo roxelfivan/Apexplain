@@ -22,7 +22,7 @@ Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes bo
 | Field | Purpose |
 |-------|---------|
 | **English / zh-HK engine** | `kokoro` or `drama` (en); `vocello` or `drama` (zh-HK). **zh-CN** always uses Drama. |
-| **Kokoro voice** + **speed** | Fixed speaker id across chunks when engine is Kokoro. |
+| **Kokoro voice** + **speed** | Default narrator when engine is Kokoro. Applies unless `video.json` **explicitly** sets `voice` / `speed`. Per-speaker casting lives on the Project tab (`video.json` `speakers`). |
 | **Vocello brief / seed / language / delivery** | Voice Design when engine is Vocello (Cantonese brief + fixed seed). |
 | **Drama base URL** | Optional MLX HTTP server (default `http://127.0.0.1:8000`). Make prefers in-process MLX; if this URL is healthy, Make uses it and passes `ref_audio` / `ref_text` for cloning. |
 | **Drama language hint** | `auto` (from project lang) or `en` / `zh-CN` / `zh-HK`. |
@@ -41,14 +41,23 @@ Settings → **Voice clone** (requires Drama as the narration engine for that la
 
 `tts.json` keeps `drama.voice` (active id) and `drama.voices` (user imports: `{ label, refAudio, refText }`).
 
-**Multi-speaker in one video** (Drama only):
+**Multi-speaker in one video** (Kokoro + Drama; Vocello stays single-voice):
 
-- Scene default: `## scene-id {speaker=expert}`
-- Line override: `@expert: Spoken line here.` (stripped from captions; not Drama `[direction]` markup)
-- Fallback: Settings default narrator
-- Chunks tab **Recreate** can pick a library voice for one take
+- **Speakers** tab (next to script.md) → `video.json` `speakers` map (`id` → `{ label, kokoro, drama }`). Drama dropdown lists every Settings voice clone (built-ins + imports).
+- Scene default: `## scene-id {speaker=id}`
+- Line override: `@id: Spoken line here.` (clears at the next paragraph so the scene default resumes; prefix stripped from captions)
+- Fallback: Settings / video default narrator when an id is unmapped
+- Opening **Speakers** refreshes the clone list from Settings so newly imported voices appear
+- **Autogenerate:** when the storyboard asks for dialogue / MULTI-SPEAKER / 所有 Speakers, the model must use **every** Speakers-tab id with roughly even turns (not host/guest only)
+- Chunks tab shows a **Speaker** column; **Recreate** can override Kokoro voice or Drama clone for one take
+- Captions / SRT prefix `Label: text` when a scene has ≥2 speakers
+- **Vocello:** speaker ids are ignored for TTS (one designed voice); Make dry-run notes this
 
-Do **not** use Fish `<|speaker:N|>` tags in `script.md` — apexplain resolves one `ref_audio` per TTS chunk instead.
+Do **not** use Fish `<|speaker:N|>` tags in `script.md` — apexplain resolves one `ref_audio` (Drama) or Kokoro voice id per TTS chunk instead.
+
+### Export WAV
+
+Use the toolbar **Export WAV** button or `apexplain export <dir> --wav`. If voice is missing, Export synthesizes it first (same as `make --voice-only`), then builds a timeline-accurate `out/script.wav` (same lead + voice + hold as the MP4 soundtrack). Download also via `GET /api/projects/:name/script.wav`.
 
 ### Chunks + Make voice
 

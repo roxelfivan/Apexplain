@@ -35,6 +35,7 @@ export const KOKORO_VOICES = [
   'af_alloy',
   'af_jessica',
   'af_river',
+  'af_sky',
   'am_michael',
   'am_fenrir',
   'am_puck',
@@ -43,12 +44,15 @@ export const KOKORO_VOICES = [
   'am_liam',
   'am_onyx',
   'am_santa',
+  'am_adam',
   'bf_emma',
   'bf_alice',
   'bf_lily',
+  'bf_isabella',
   'bm_george',
   'bm_fable',
   'bm_lewis',
+  'bm_daniel',
 ];
 
 export const VOCELLO_LANGUAGES = ['chinese', 'auto', 'english'];

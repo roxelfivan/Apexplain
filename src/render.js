@@ -7,70 +7,12 @@ import { createCanvas } from '@napi-rs/canvas';
 import { captionAt, drawCaption, toSrt } from './captions.js';
 import { chapterAt, chromeGeometry, drawProgressChrome, resolveChapters } from './chrome.js';
 import { createFrameContext, drawSceneFrame } from './engine.js';
-import { ApexError, throwIfAborted } from './errors.js';
+import { throwIfAborted } from './errors.js';
 import { frameEncoder, runFfmpeg } from './ffmpeg.js';
 import { preloadProjectImages } from './images.js';
-import { concatAudio, readWav, writeWav } from './wav.js';
-import { voicePaths } from './voice.js';
+import { buildSoundtrack } from './soundtrack.js';
 
-/**
- * Build a single mono WAV matching the timeline (lead + voice + hold per scene).
- */
-export function buildSoundtrack(project, timeline) {
-  const sampleRate = 24000;
-  const pieces = [];
-  let cursor = 0;
-
-  const silence = (sec) => new Float32Array(Math.max(0, Math.round(sec * sampleRate)));
-
-  for (const sc of timeline.scenes) {
-    const targetStart = Math.round(sc.start * sampleRate);
-    if (cursor < targetStart) {
-      pieces.push(silence((targetStart - cursor) / sampleRate));
-      cursor = targetStart;
-    }
-
-    const leadSamples = silence(sc.lead || 0);
-    pieces.push(leadSamples);
-    cursor += leadSamples.length;
-
-    if (sc.voice?.dur > 0) {
-      const files = voicePaths(project, sc.id);
-      if (!fs.existsSync(files.wav)) {
-        throw new ApexError(`missing voice wav for "${sc.id}"`, {
-          code: 'missing_voice',
-          path: `build/voice/${sc.id}.wav`,
-          rule: 'voice',
-        });
-      }
-      const wav = readWav(files.wav);
-      let samples = wav.samples;
-      if (wav.sampleRate !== sampleRate) {
-        const ratio = wav.sampleRate / sampleRate;
-        const out = new Float32Array(Math.floor(samples.length / ratio));
-        for (let i = 0; i < out.length; i++) out[i] = samples[Math.floor(i * ratio)];
-        samples = out;
-      }
-      pieces.push(samples);
-      cursor += samples.length;
-    }
-
-    const sceneEnd = Math.round((sc.start + sc.dur) * sampleRate);
-    if (cursor < sceneEnd) {
-      pieces.push(silence((sceneEnd - cursor) / sampleRate));
-      cursor = sceneEnd;
-    }
-  }
-
-  const totalFrames = Math.round(timeline.duration * sampleRate);
-  if (cursor < totalFrames) pieces.push(silence((totalFrames - cursor) / sampleRate));
-
-  const audio = concatAudio(pieces);
-  const out = path.join(project.paths.build, 'soundtrack.wav');
-  fs.mkdirSync(project.paths.build, { recursive: true });
-  writeWav(out, audio.subarray(0, Math.min(audio.length, totalFrames)), sampleRate);
-  return out;
-}
+export { buildSoundtrack };
 
 function sceneAt(timeline, t) {
   for (let i = timeline.scenes.length - 1; i >= 0; i--) {
@@ -160,7 +102,7 @@ export async function renderVideo(
         });
       }
       if (burnCaptions) {
-        drawCaption(ctx, captionAt(sc, localT), {
+        drawCaption(ctx, captionAt(sc, localT, { speakers: project.video.speakers }), {
           width,
           height,
           theme,
@@ -212,7 +154,7 @@ export async function renderVideo(
   }
 
   const srtPath = path.join(project.paths.out, 'video.srt');
-  fs.writeFileSync(srtPath, toSrt(timeline));
+  fs.writeFileSync(srtPath, toSrt(timeline, { speakers: project.video.speakers }));
 
   const secs = (Date.now() - t0) / 1000;
   log(`render: wrote ${out} in ${secs.toFixed(1)}s`);

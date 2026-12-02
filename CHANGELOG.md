@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.8 — 2026-12-02
+
+### Added
+- **Export WAV** — toolbar button + `apexplain export <dir> --wav` builds a timeline-accurate `out/script.wav` (same soundtrack as the MP4). Synthesizes voice automatically when missing. Live status streams to Output; in-window audio player under the log (same shell as the video player) with Download link. `GET /api/projects/:name/script.wav` supports inline preview or `?download=1` attachment.
+- **Multi-speaker (Kokoro + Drama)** — optional `video.json` `speakers` map (`id` → `{ label, kokoro, drama }`); dedicated **Speakers** tab (next to script.md) with Drama clone + Kokoro selects; Chunks **Speaker** column + engine-aware Recreate override; per-chunk voice resolution in TTS.
+- Captions / SRT prefix `Label: text` when a scene has ≥2 speakers.
+- Autogenerate multi-speaker guidance: Speakers tab is the full cast (all ids, roughly even turns) when the storyboard asks for dialogue. Vocello remains single-voice (speaker ids noted on dry-run).
+- Starter templates ship sample `speakers` (host/guest) and MULTI-SPEAKER storyboard variants (en / zh-HK / zh-CN).
+
+### Fixed
+- Settings Kokoro voice/speed now apply unless `video.json` **explicitly** sets `voice` / `speed` (templates no longer pin a dead default).
+- `@id:` line overrides clear at paragraph boundaries so scene `{speaker=}` resumes (docs said “single line”).
+- Expanded Kokoro voice list to the 28 English voices kokoro-js exposes.
+- Autogenerate no longer wipes Speakers edits (save + send speakers map; restore after generate).
+- Hardened LLM JSON parse (alternate `script` keys, prefer explainer payload over echoed outline; clearer retry).
+
+### Changed
+- Soundtrack builder lives in `src/soundtrack.js` (shared by render + audio export); export uses proper resampling.
+- Docs: README, `docs/settings.md`, SKILL.md, CLI help, and overview cover Export WAV + Speakers casting.
+
 ## 0.1.6 — 2026-12-02
 
 ### Added

@@ -10,6 +10,10 @@
   "end": 1.0,
   "targetSeconds": "{{targetSeconds}}",
   "captions": "auto",
+  "speakers": {
+    "host": { "label": "主持", "drama": "none" },
+    "guest": { "label": "嘉宾", "drama": "none" }
+  },
   "motion": {
     "enabled": true,
     "fade": 0.4,

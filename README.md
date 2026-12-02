@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.6** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4`.
+**v0.1.8** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4` (plus **Export WAV** + multi-speaker casting).
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -157,10 +157,11 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 - **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
-- **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports; multi-speaker via `{speaker=}` / `@id:`).
-- **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` holds title/lang/size/voice plus optional `targetSeconds`, `motion`, `progress` and `chapters`.
+- **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports).
+- **Speakers / Export WAV** — **Speakers** tab map for multi-voice Kokoro/Drama (`{speaker=}` / `@id:`); toolbar **Export WAV** (or `apexplain export <dir> --wav`) synthesizes voice if needed, streams status, and previews in Output.
+- **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` holds title/lang/size/voice plus optional `speakers`, `targetSeconds`, `motion`, `progress` and `chapters`.
 - **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`. Autogenerate can vision-tag photos (MiniMax key) and place them; prefer photo-first layouts `split` / `figure` / rare `bleed`.
-- **Chunks / Make** — after voice exists, finetune takes in the Chunks tab; Make reuses on-disk audio unless you choose recreate-all (`--force`); Stop cancels Make; Autogenerate can show model thinking in Output.
+- **Chunks / Make** — after voice exists, finetune takes in the Chunks tab (Speaker column + engine-aware Recreate); Make reuses on-disk audio unless you choose recreate-all (`--force`); Stop cancels Make; Autogenerate can show model thinking in Output.
 
 ### Chinese projects
 
@@ -174,13 +175,14 @@ node bin/apexplain.js init videos/demo-cn --lang zh-CN --title "闰年"
 node bin/apexplain.js make videos/demo-cn
 ```
 
-**Drama voice clone:** Settings → Narration (engine **drama**) → **Voice clone** tab → pick **MTR Cantonese**, **林雪**, or import a WAV+transcript → Save. Multi-speaker: `## scene {speaker=id}` or `@id: line` in `script.md`.
+**Drama voice clone:** Settings → Narration (engine **drama**) → **Voice clone** tab → pick **MTR Cantonese**, **林雪**, or import a WAV+transcript → Save. Multi-speaker (Kokoro/Drama): **Speakers** tab map + `## scene {speaker=id}` or `@id: line` in `script.md`.
 
 ### Useful flags
 
 ```bash
 node bin/apexplain.js make videos/demo --draft       # faster encode while iterating
 node bin/apexplain.js make videos/demo --voice-only  # TTS only
+node bin/apexplain.js export videos/demo --wav       # soundtrack WAV (synths voice if needed)
 node bin/apexplain.js make videos/demo --estimate    # length estimate, no render
 node bin/apexplain.js make videos/demo --dry-run     # validate only
 node bin/apexplain.js make videos/demo --force       # re-synthesize voice

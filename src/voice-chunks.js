@@ -14,6 +14,8 @@ import { concatAudio, encodeWavBuffer, readWav, trimSilence, writeWav } from './
 import { TTS_SAMPLE_RATE } from './models.js';
 import {
   engineMetaFor,
+  normalizeSpeakerId,
+  resolveChunkVoice,
   resolveNarrationSpeed,
   resolveNarrationVoice,
   sceneVoiceChunks,
@@ -79,10 +81,21 @@ function rebuildMarksAndSentences(chunks) {
     }
     const si = c.sentenceIndex ?? 0;
     const captionText = c.caption ?? stripDramaMarkup(c.text || '');
-    const acc = sentenceAcc.get(si) || { index: si, start: c.start, end: c.end, texts: [] };
+    const speakerId =
+      c.speakerId != null && String(c.speakerId).trim()
+        ? String(c.speakerId).trim().toLowerCase()
+        : '';
+    const acc = sentenceAcc.get(si) || {
+      index: si,
+      start: c.start,
+      end: c.end,
+      texts: [],
+      speakerId: '',
+    };
     if (!sentenceAcc.has(si)) acc.start = c.start;
     acc.end = c.end;
     if (captionText) acc.texts.push(captionText);
+    if (!acc.speakerId && speakerId) acc.speakerId = speakerId;
     sentenceAcc.set(si, acc);
   }
   const sentences = [...sentenceAcc.values()]
@@ -92,6 +105,7 @@ function rebuildMarksAndSentences(chunks) {
       start: round(s.start),
       dur: round(s.end - s.start),
       text: s.texts.reduce((a, b) => joinSpoken(a, b), ''),
+      ...(s.speakerId ? { speakerId: s.speakerId } : {}),
     }));
   return { marks, sentences };
 }
@@ -131,6 +145,10 @@ export function listVoiceChunks(project) {
     }
     scenes.push({ id: sceneId, duration: info.duration ?? 0, chunkCount: (info.chunks || []).length });
     for (const c of info.chunks || []) {
+      const speakerId =
+        c.speakerId != null && String(c.speakerId).trim()
+          ? String(c.speakerId).trim().toLowerCase()
+          : '';
       chunks.push({
         sceneId,
         index: c.index,
@@ -141,6 +159,7 @@ export function listVoiceChunks(project) {
         dur: c.dur,
         marks: c.marks || [],
         sentenceIndex: c.sentenceIndex ?? 0,
+        ...(speakerId ? { speakerId } : {}),
       });
     }
   }
@@ -231,17 +250,16 @@ export async function recreateChunk(
   }
 
   const scene = (project.script?.scenes || []).find((s) => s.id === sceneId);
-  const speakerId = String(
+  const speakerId = normalizeSpeakerId(
     speaker != null && String(speaker).trim() !== ''
       ? speaker
       : chunk.speakerId || scene?.attrs?.speaker || ttsCfg.drama?.voice || '',
-  )
-    .trim()
-    .toLowerCase();
+  );
 
   const tts = await loadSpeechEngine(video, { log, settings: ttsCfg });
   try {
     const { engine, speed, voice } = ttsOpts(video, tts);
+    const chunkVoice = resolveChunkVoice(video, engine, ttsCfg, speakerId);
     const speak = engine === 'drama' ? rawText : stripDramaMarkup(rawText);
     if (!/[\p{L}\p{N}]/u.test(speak)) {
       throw new ApexError('chunk text has nothing speakable after stripping markup', {
@@ -250,16 +268,18 @@ export async function recreateChunk(
         rule: 'chunk',
       });
     }
-    const genOpts = { voice, speed };
+    const genOpts = { voice: chunkVoice || voice, speed };
     if (engine === 'drama' && langHint && langHint !== 'auto') {
       genOpts.language = langHint;
     }
-    if (engine === 'drama' && speakerId && speakerId !== 'none') {
-      genOpts.speakerId = speakerId;
+    if (engine === 'drama') {
+      const dramaId = chunkVoice && chunkVoice !== 'none' ? chunkVoice : speakerId;
+      if (dramaId && dramaId !== 'none') genOpts.speakerId = dramaId;
     }
     const optBits = [];
     if (engine === 'drama' && langHint) optBits.push(`lang=${langHint}`);
     if (engine === 'drama' && speakerId && speakerId !== 'none') optBits.push(`speaker=${speakerId}`);
+    if (engine === 'kokoro' && chunkVoice && chunkVoice !== voice) optBits.push(`voice=${chunkVoice}`);
     if (emotion) optBits.push(`emotion=${emotion}`);
     log(
       `voice ${sceneId}: recreating chunk ${index + 1}` +

@@ -132,6 +132,232 @@ function syncChromeToEditor() {
   $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
 }
 
+/** @type {{ kokoro: string[], drama: {id:string,label:string}[] }} */
+let speakerVoiceOptions = { kokoro: [], drama: [] };
+
+function readSpeakersFromTable() {
+  const body = $('speakersBody');
+  if (!body) return {};
+  const out = {};
+  for (const tr of body.querySelectorAll('tr')) {
+    const id = String(tr.querySelector('[data-field="id"]')?.value || '')
+      .trim()
+      .toLowerCase();
+    if (!id || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) continue;
+    const label = String(tr.querySelector('[data-field="label"]')?.value || '').trim() || id;
+    const kokoro = String(tr.querySelector('[data-field="kokoro"]')?.value || '').trim();
+    const drama = String(tr.querySelector('[data-field="drama"]')?.value || '').trim();
+    out[id] = {
+      label,
+      ...(kokoro ? { kokoro } : {}),
+      ...(drama && drama !== 'none' ? { drama } : drama === 'none' ? { drama: 'none' } : {}),
+    };
+  }
+  return out;
+}
+
+function syncSpeakersToEditor() {
+  let video;
+  try {
+    video = parseVideoEditor();
+  } catch {
+    return;
+  }
+  const speakers = readSpeakersFromTable();
+  if (Object.keys(speakers).length) video.speakers = speakers;
+  else delete video.speakers;
+  $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+  updateScriptSpeakersHint(speakers);
+}
+
+function syncSpeakersFromEditor() {
+  try {
+    const video = parseVideoEditor();
+    renderSpeakersEditor(video.speakers || {});
+    updateScriptSpeakersHint(video.speakers || {});
+  } catch {
+    /* leave as-is while JSON is mid-edit */
+  }
+}
+
+function updateScriptSpeakersHint(speakers) {
+  const el = $('scriptSpeakersHint');
+  if (!el) return;
+  const ids = Object.keys(speakers || {});
+  if (!ids.length) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = `Known speakers (all used in dialogue Autogenerate): ${ids.join(', ')} — ## scene {speaker=id} or @id: line`;
+}
+
+function fillVoiceSelect(sel, options, selected, { includeNone = false, noneLabel = '—' } = {}) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  const blank = document.createElement('option');
+  blank.value = '';
+  blank.textContent = noneLabel;
+  sel.appendChild(blank);
+  if (includeNone) {
+    const none = document.createElement('option');
+    none.value = 'none';
+    none.textContent = 'none (model default)';
+    sel.appendChild(none);
+  }
+  for (const opt of options || []) {
+    const id = typeof opt === 'string' ? opt : opt.id;
+    const label = typeof opt === 'string' ? opt : opt.label || opt.id;
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  if (selected) sel.value = selected;
+}
+
+function renderSpeakersEditor(speakers) {
+  const body = $('speakersBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const entries = Object.entries(speakers || {});
+  if (!entries.length) {
+    const tr = document.createElement('tr');
+    tr.className = 'speakers-empty';
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'muted';
+    td.textContent =
+      'No speakers yet — Add speaker, pick a Drama clone / Kokoro voice, then use @id: in script.md.';
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const [id, entry] of entries) {
+    body.appendChild(makeSpeakerRow(id, entry || {}));
+  }
+}
+
+function makeSpeakerRow(id, entry) {
+  const tr = document.createElement('tr');
+  const tdId = document.createElement('td');
+  const idInput = document.createElement('input');
+  idInput.type = 'text';
+  idInput.dataset.field = 'id';
+  idInput.value = id || '';
+  idInput.placeholder = 'host';
+  idInput.autocomplete = 'off';
+  idInput.spellcheck = false;
+  idInput.addEventListener('change', () => syncSpeakersToEditor());
+  idInput.addEventListener('blur', () => syncSpeakersToEditor());
+  tdId.appendChild(idInput);
+
+  const tdLabel = document.createElement('td');
+  const labelInput = document.createElement('input');
+  labelInput.type = 'text';
+  labelInput.dataset.field = 'label';
+  labelInput.value = entry.label || id || '';
+  labelInput.placeholder = 'Label';
+  labelInput.addEventListener('change', () => syncSpeakersToEditor());
+  labelInput.addEventListener('blur', () => syncSpeakersToEditor());
+  tdLabel.appendChild(labelInput);
+
+  const tdKokoro = document.createElement('td');
+  const kokoroSel = document.createElement('select');
+  kokoroSel.dataset.field = 'kokoro';
+  fillVoiceSelect(kokoroSel, speakerVoiceOptions.kokoro, entry.kokoro || '', {
+    noneLabel: 'Default narrator',
+  });
+  kokoroSel.addEventListener('change', () => syncSpeakersToEditor());
+  tdKokoro.appendChild(kokoroSel);
+
+  const tdDrama = document.createElement('td');
+  const dramaSel = document.createElement('select');
+  dramaSel.dataset.field = 'drama';
+  fillVoiceSelect(dramaSel, speakerVoiceOptions.drama, entry.drama || '', {
+    includeNone: true,
+    noneLabel: 'Default narrator',
+  });
+  dramaSel.addEventListener('change', () => syncSpeakersToEditor());
+  tdDrama.appendChild(dramaSel);
+
+  const tdAct = document.createElement('td');
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'secondary icon-btn';
+  del.title = 'Remove speaker';
+  del.innerHTML = TRASH_ICON;
+  del.addEventListener('click', () => {
+    tr.remove();
+    if (!$('speakersBody')?.querySelector('tr:not(.speakers-empty)')) {
+      renderSpeakersEditor({});
+    }
+    syncSpeakersToEditor();
+  });
+  tdAct.appendChild(del);
+
+  tr.appendChild(tdId);
+  tr.appendChild(tdLabel);
+  tr.appendChild(tdKokoro);
+  tr.appendChild(tdDrama);
+  tr.appendChild(tdAct);
+  return tr;
+}
+
+async function ensureSpeakerVoiceOptions({ force = false } = {}) {
+  if (!force && speakerVoiceOptions.kokoro.length && speakerVoiceOptions.drama.length) return;
+  try {
+    const [settings, voices] = await Promise.all([
+      api('/api/settings'),
+      api('/api/tts/voices').catch(() => null),
+    ]);
+    speakerVoiceOptions.kokoro = settings.tts?.kokoroVoices || [];
+    const dramaList =
+      voices?.voices ||
+      settings.tts?.dramaVoices ||
+      [];
+    // Skip the synthetic "none" row — fillVoiceSelect already adds Default narrator / none.
+    speakerVoiceOptions.drama = dramaList
+      .filter((v) => v && v.id && v.id !== 'none')
+      .map((v) => ({
+        id: v.id,
+        label: v.ready === false ? `${v.label || v.id} (not ready)` : v.label || v.id,
+      }));
+    const status = $('speakersVoiceStatus');
+    if (status) {
+      const n = speakerVoiceOptions.drama.length;
+      status.hidden = false;
+      status.textContent =
+        n > 0
+          ? `${n} Drama voice clone(s) available from Settings (built-ins + imports).`
+          : 'No Drama clones yet — import under Settings → Voice clone, then reopen Speakers.';
+    }
+  } catch {
+    /* keep empty — selects still work with blank */
+  }
+}
+
+/** Refresh Speakers tab: reload clone list + re-render rows from video.json. */
+async function refreshSpeakersTab() {
+  await ensureSpeakerVoiceOptions({ force: true });
+  syncSpeakersFromEditor();
+}
+
+function addSpeakerRow() {
+  const body = $('speakersBody');
+  if (!body) return;
+  const empty = body.querySelector('tr.speakers-empty');
+  if (empty) empty.remove();
+  let n = 1;
+  const used = new Set(
+    [...body.querySelectorAll('[data-field="id"]')].map((el) => el.value.trim().toLowerCase()),
+  );
+  while (used.has(`speaker${n}`)) n += 1;
+  body.appendChild(makeSpeakerRow(`speaker${n}`, { label: `Speaker ${n}` }));
+  syncSpeakersToEditor();
+}
+
 /** Write the number input into video.json textarea (keeps other fields). */
 function syncTargetSecondsToEditor() {
   const input = $('targetSeconds');
@@ -247,6 +473,54 @@ function refreshPlayer(hasVideo) {
   player.src = `/api/projects/${encodeURIComponent(current)}/video.mp4?t=${Date.now()}`;
   player.classList.add('visible');
   player.load();
+}
+
+function hideWavPreview() {
+  const player = $('wavPlayer');
+  const bar = $('wavPlayerBar');
+  const link = $('wavDownloadLink');
+  const label = $('wavPlayerLabel');
+  if (player) {
+    player.pause?.();
+    player.removeAttribute('src');
+    player.classList.remove('visible');
+    player.load?.();
+  }
+  if (link) {
+    link.removeAttribute('href');
+    link.removeAttribute('download');
+  }
+  if (label) label.textContent = 'Narration WAV';
+  bar?.classList.add('hidden');
+}
+
+function refreshWavPreview({ url, duration, filename, autoplay = false } = {}) {
+  const player = $('wavPlayer');
+  const bar = $('wavPlayerBar');
+  const link = $('wavDownloadLink');
+  const label = $('wavPlayerLabel');
+  if (!player || !current) return;
+  const src =
+    url ||
+    `/api/projects/${encodeURIComponent(current)}/script.wav?t=${Date.now()}`;
+  const downloadUrl = src.includes('?') ? `${src}&download=1` : `${src}?download=1`;
+  player.src = src;
+  player.classList.add('visible');
+  player.load();
+  if (label) {
+    label.textContent =
+      duration != null
+        ? `Narration WAV (${Number(duration).toFixed(1)}s)`
+        : 'Narration WAV';
+  }
+  if (link) {
+    link.href = downloadUrl;
+    link.download = filename || `${current}.wav`;
+    link.textContent = 'Download WAV';
+  }
+  bar?.classList.remove('hidden');
+  revealOutput();
+  if (autoplay) player.play?.().catch(() => {});
 }
 
 async function api(path, opts = {}) {
@@ -371,6 +645,7 @@ function showEmpty({ fromHash = false } = {}) {
   $('editor').classList.add('hidden');
   $('empty').classList.remove('hidden');
   refreshPlayer(false);
+  hideWavPreview();
   clearLog();
   setOutputStatus('idle');
   if (!fromHash) syncHash(null);
@@ -411,6 +686,8 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   let lang = 'en';
   const t = ensureTargetSeconds(targetSeconds);
   syncChromeFromEditor();
+  await ensureSpeakerVoiceOptions();
+  syncSpeakersFromEditor();
   try {
     lang = parseVideoEditor().lang || 'en';
   } catch {
@@ -422,9 +699,16 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   $('scenesEditor').value = data.scenes;
   setTab('script');
   clearLog();
+  hideWavPreview();
   setOutputStatus(data.hasVideo ? 'ready' : 'idle', data.hasVideo ? 'ok' : '');
   log(`Opened ${name}. Edit the tabs, Save, then Make video.`);
   refreshPlayer(!!data.hasVideo);
+  if (data.hasScriptWav) {
+    refreshWavPreview({
+      url: `/api/projects/${encodeURIComponent(name)}/script.wav?t=${Date.now()}`,
+      filename: `${name}.wav`,
+    });
+  }
   revealOutput();
   await refreshProjects();
   await refreshAssets().catch(() => {});
@@ -510,7 +794,14 @@ async function refreshChunks() {
   const status = $('chunksStatus');
   if (!body || !current) return;
   const data = await api(`/api/projects/${encodeURIComponent(current)}/chunks`);
-  fillChunkDramaVoiceSelect(data.dramaVoices || [], '');
+  if (data.kokoroVoices?.length) speakerVoiceOptions.kokoro = data.kokoroVoices;
+  if (data.dramaVoices?.length) {
+    speakerVoiceOptions.drama = data.dramaVoices.map((v) => ({
+      id: v.id,
+      label: v.label || v.id,
+    }));
+  }
+  fillChunkVoiceSelect(data);
   body.innerHTML = '';
   const rows = data.chunks || [];
   if (!rows.length) {
@@ -537,6 +828,10 @@ async function refreshChunks() {
     const tdIdx = document.createElement('td');
     tdIdx.className = 'chunk-idx';
     tdIdx.textContent = String(row.index + 1);
+
+    const tdSpeaker = document.createElement('td');
+    tdSpeaker.className = 'chunk-speaker';
+    tdSpeaker.textContent = row.speakerId || '—';
 
     const tdText = document.createElement('td');
     const ta = document.createElement('textarea');
@@ -604,6 +899,7 @@ async function refreshChunks() {
 
     tr.appendChild(tdScene);
     tr.appendChild(tdIdx);
+    tr.appendChild(tdSpeaker);
     tr.appendChild(tdText);
     tr.appendChild(tdDur);
     tr.appendChild(tdAct);
@@ -611,7 +907,7 @@ async function refreshChunks() {
   }
 }
 
-function fillChunkDramaVoiceSelect(voices, selected) {
+function fillChunkVoiceSelect(data) {
   const sel = $('chunkDramaVoice');
   if (!sel) return;
   const keep = sel.value;
@@ -620,14 +916,44 @@ function fillChunkDramaVoiceSelect(voices, selected) {
   none.value = '';
   none.textContent = 'Keep chunk / scene / Settings default';
   sel.appendChild(none);
-  for (const v of voices || []) {
-    const opt = document.createElement('option');
-    opt.value = v.id;
-    opt.textContent = v.label || v.id;
-    sel.appendChild(opt);
+
+  const speakers = data.speakers || [];
+  if (speakers.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Project speakers';
+    for (const s of speakers) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = s.label ? `${s.label} (${s.id})` : s.id;
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
   }
-  const want = selected != null ? selected : keep;
-  if (want && [...sel.options].some((o) => o.value === want)) sel.value = want;
+
+  const engine = data.engine || 'kokoro';
+  if (engine === 'kokoro') {
+    const group = document.createElement('optgroup');
+    group.label = 'Kokoro voices';
+    for (const id of data.kokoroVoices || speakerVoiceOptions.kokoro || []) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = id;
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+  } else {
+    const group = document.createElement('optgroup');
+    group.label = 'Drama voice clones';
+    for (const v of data.dramaVoices || []) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.label || v.id;
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+  }
+
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
   else sel.value = '';
 }
 
@@ -897,6 +1223,7 @@ async function saveProject() {
   if (!current) return;
   syncTargetSecondsToEditor();
   syncChromeToEditor();
+  syncSpeakersToEditor();
   const data = await api(`/api/projects/${encodeURIComponent(current)}/files`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -929,13 +1256,13 @@ async function saveProject() {
   }
 }
 
-function runGenerateStream({ title, lang, storyboard, targetSeconds, signal }) {
+function runGenerateStream({ title, lang, storyboard, targetSeconds, speakers, video, signal }) {
   return new Promise(async (resolve, reject) => {
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(current)}/generate-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, lang, storyboard, targetSeconds }),
+        body: JSON.stringify({ title, lang, storyboard, targetSeconds, speakers, video }),
         signal,
       });
       if (!res.ok || !res.body) {
@@ -1050,6 +1377,11 @@ async function autogenerate() {
   makeAbort = new AbortController();
   setMakeRunning(true);
   try {
+    // Persist Speakers tab → video.json before generate so casting is not lost.
+    syncSpeakersToEditor();
+    syncTargetSecondsToEditor();
+    syncChromeToEditor();
+    await saveProject();
     let video;
     try {
       video = parseVideoEditor();
@@ -1066,17 +1398,25 @@ async function autogenerate() {
     const title = video.title || current;
     const lang = video.lang || 'en';
     const storyboard = $('storyboardEditor') ? $('storyboardEditor').value : '';
+    const speakers = video.speakers && typeof video.speakers === 'object' ? video.speakers : {};
+    const speakerIds = Object.keys(speakers);
+    if (speakerIds.length) {
+      log(`Speakers for casting: ${speakerIds.join(', ')}`);
+    }
     log(`Target length ${targetSeconds}s (Project tab)…`);
     const data = await runGenerateStream({
       title,
       lang,
       storyboard,
       targetSeconds,
+      speakers,
+      video: $('videoEditor').value,
       signal: makeAbort.signal,
     });
     $('videoEditor').value = data.video;
     ensureTargetSeconds(targetSeconds);
     syncChromeFromEditor();
+    syncSpeakersFromEditor();
     if ($('storyboardEditor') && data.storyboard != null) {
       $('storyboardEditor').value = data.storyboard;
     }
@@ -1125,6 +1465,175 @@ async function projectHasVoiceChunks() {
     return (data.chunks?.length || 0) > 0;
   } catch {
     return false;
+  }
+}
+
+function runExportWavStream({ force = false, signal } = {}) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(current)}/export/wav-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: !!force }),
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        try {
+          const body = JSON.parse(text);
+          reject(Object.assign(new Error(body.error || body.message || text), { body }));
+        } catch {
+          reject(new Error(text || res.statusText));
+        }
+        return;
+      }
+      const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(
+            Object.assign(new Error('Export WAV stopped.'), {
+              name: 'AbortError',
+              body: { code: 'cancelled' },
+            }),
+          );
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload = null;
+      let errPayload = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const lines = part.split('\n');
+          let event = 'message';
+          let data = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (event === 'status') {
+            if (payload.state === 'started') setOutputStatus('exporting wav…', 'busy');
+            else if (payload.state === 'done') setOutputStatus('wav ready', 'ok');
+            else if (payload.state === 'cancelled') setOutputStatus('stopped', '');
+            else if (payload.state === 'error') setOutputStatus('error', 'err');
+            revealOutput();
+          } else if (event === 'log') {
+            log(payload.line || '');
+            setOutputStatus('exporting wav…', 'busy');
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            errPayload = payload;
+          }
+        }
+      }
+      signal?.removeEventListener?.('abort', onAbort);
+      if (errPayload) {
+        const err = new Error(errPayload.message || 'export failed');
+        err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(
+          Object.assign(new Error('Export WAV stopped.'), {
+            name: 'AbortError',
+            body: { code: 'cancelled' },
+          }),
+        );
+        return;
+      }
+      resolve(donePayload || { ok: true });
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
+      reject(e);
+    }
+  });
+}
+
+async function exportWav() {
+  if (!current) return;
+  if (makeAbort) {
+    makeAbort.abort();
+    makeAbort = null;
+  }
+  const btn = $('exportWavBtn');
+  if (btn) btn.disabled = true;
+  clearLog();
+  hideWavPreview();
+  setOutputStatus('exporting wav…', 'busy');
+  revealOutput();
+  makeAbort = new AbortController();
+  setMakeRunning(true);
+  try {
+    await saveProject().catch(() => {});
+    const hasVoice = await projectHasVoiceChunks();
+    if (!hasVoice) {
+      log('No voice yet — synthesizing, then exporting WAV…');
+    } else {
+      log('Building soundtrack WAV…');
+    }
+    const data = await runExportWavStream({ signal: makeAbort.signal });
+    const previewUrl =
+      (data.url || `/api/projects/${encodeURIComponent(current)}/script.wav`) +
+      `?t=${Date.now()}`;
+    refreshWavPreview({
+      url: previewUrl,
+      duration: data.duration,
+      filename: `${current}.wav`,
+      autoplay: true,
+    });
+    setOutputStatus('wav ready', 'ok');
+    log(
+      `Exported WAV` +
+        (data.duration != null ? ` (${Number(data.duration).toFixed(1)}s)` : '') +
+        (data.file ? ` → ${data.file}` : '') +
+        ' — preview below (or Download WAV)',
+      'ok',
+    );
+    revealOutput();
+  } catch (err) {
+    const b = err.body || {};
+    if (err?.name === 'AbortError' || b.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      log('Export WAV stopped.', '');
+      revealOutput();
+      return;
+    }
+    setOutputStatus('error', 'err');
+    log(
+      [err.message, b.path && `path: ${b.path}`, b.rule && `rule: ${b.rule}`, b.hint && `hint: ${b.hint}`]
+        .filter(Boolean)
+        .join('\n'),
+      'err',
+    );
+    revealOutput();
+  } finally {
+    makeAbort = null;
+    setMakeRunning(false);
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1371,10 +1880,18 @@ if ($('chapters')) {
 if ($('progressChrome')) {
   $('progressChrome').addEventListener('change', () => syncChromeToEditor());
 }
+if ($('speakersAddBtn')) {
+  $('speakersAddBtn').addEventListener('click', () => {
+    ensureSpeakerVoiceOptions({ force: true })
+      .then(() => addSpeakerRow())
+      .catch(() => addSpeakerRow());
+  });
+}
 if ($('videoEditor')) {
   $('videoEditor').addEventListener('input', () => {
     syncTargetSecondsFromEditor();
     syncChromeFromEditor();
+    syncSpeakersFromEditor();
   });
 }
 
@@ -1766,6 +2283,9 @@ $('saveBtn').addEventListener('click', () => saveProject().catch((e) => log(e.me
 $('generateBtn').addEventListener('click', () => autogenerate());
 $('dryBtn').addEventListener('click', () => runMake({ dryRun: true }));
 $('makeBtn').addEventListener('click', () => runMake({ dryRun: false }));
+if ($('exportWavBtn')) {
+  $('exportWavBtn').addEventListener('click', () => exportWav());
+}
 if ($('stopMakeBtn')) {
   $('stopMakeBtn').addEventListener('click', () => stopMake());
 }
@@ -1823,6 +2343,11 @@ document.querySelectorAll('.tab').forEach((t) => {
   if (t.dataset.tab === 'chunks') {
     t.addEventListener('click', () => {
       refreshChunks().catch((e) => log(e.message, 'err'));
+    });
+  }
+  if (t.dataset.tab === 'speakers') {
+    t.addEventListener('click', () => {
+      refreshSpeakersTab().catch((e) => log(e.message, 'err'));
     });
   }
 });

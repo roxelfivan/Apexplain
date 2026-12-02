@@ -244,6 +244,9 @@ export function speechChunks(
     }
     if (u.type === 'pause') {
       close({ endedSentence: !!cur });
+      // Line-level @id: overrides apply until the next paragraph (or another @id:).
+      // Clearing here lets scene {speaker=} resume as the fallback.
+      if (u.paragraph) pendingSpeaker = '';
       gapBefore = u.paragraph
         ? Math.max(gapBefore, paragraphGap / pace)
         : gapBefore + (u.sec ?? 0) / pace;
