@@ -55,9 +55,13 @@ Settings → **Voice clone** (requires Drama as the narration engine for that la
 
 Do **not** use Fish `<|speaker:N|>` tags in `script.md` — apexplain resolves one `ref_audio` (Drama) or Kokoro voice id per TTS chunk instead.
 
+### Exact Speech
+
+Optional project file `exact-speech.md` (UI tab next to **scenes.json**). Same format as `script.md`. Autogenerate fills it from **storyboard** wording and adds pauses / Drama emotions when the storyboard is active. **Make video** still uses `script.md` only.
+
 ### Export WAV
 
-Use the toolbar **Export WAV** button or `apexplain export <dir> --wav`. If voice is missing, Export synthesizes it first (same as `make --voice-only`), then builds a timeline-accurate `out/script.wav` (same lead + voice + hold as the MP4 soundtrack). Download also via `GET /api/projects/:name/script.wav`.
+Use the toolbar **Export WAV** button or `apexplain export <dir> --wav` (optional `--exact-speech`). If Exact Speech has real `##` scenes, the UI asks whether to adopt Exact Speech or `script.md`. Exact Speech synthesizes into `build/voice-exact/` (does not overwrite Make’s `build/voice/`). If voice is missing for `script.md`, Export synthesizes it first. Builds timeline-accurate `out/script.wav`. Preview plays under Output; `GET /api/projects/:name/script.wav` supports inline or `?download=1`.
 
 ### Chunks + Make voice
 

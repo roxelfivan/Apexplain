@@ -160,8 +160,13 @@ export function buildAutogenerateSystemPrompt({
   const dramaOn = ttsEngine === 'drama';
   const contract = [
     '## Autogenerate output contract',
-    'Return ONLY a JSON object: { "script": string, "scenes": object }.',
-    'script = full script.md text. scenes = scenes.json object keyed by scene id.',
+    'Return ONLY a JSON object: { "script": string, "scenes": object, "exactSpeech": string }.',
+    'script = full script.md text (normal explainer narration for the MP4 / captions).',
+    'scenes = scenes.json object keyed by scene id.',
+    'exactSpeech = optional script.md-format narration for Export WAV Exact Speech tab.',
+    boardActive
+      ? 'HARD Exact Speech: when storyboard is present, exactSpeech MUST preserve the storyboard’s exact spoken wording (do not paraphrase away the user’s lines). Same ## scene-id structure as script. Add performance: apexplain [pause] / [pause N], and when Drama TTS is on also light [direction], [sigh]/[short pause], sparingly <emphasis>…</emphasis>. Include {speaker=}/@id: when multi-speaker casting applies. If the storyboard has no spoken lines, set exactSpeech to "".'
+      : 'exactSpeech may be "" when there is no storyboard; otherwise mirror script with light pauses/emotions for Export WAV.',
     'Follow every Layout / Script / Language / Professional layout rule in the Apexplain skill above.',
     langContractLine(lang),
     `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}.`,

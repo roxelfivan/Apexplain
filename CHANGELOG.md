@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.9 — 2026-12-04
+
+### Added
+- **Exact Speech** — optional `exact-speech.md` (UI tab next to scenes.json, same format as `script.md`). Autogenerate fills it from storyboard wording plus pauses/emotions. **Export WAV** asks Exact Speech vs `script.md` (CLI: `--exact-speech`); Exact Speech synthesizes into `build/voice-exact/` so Make’s `build/voice/` is untouched. Make video still uses `script.md` only.
+
+### Fixed
+- Autogenerate JSON parse no longer treats nested motion `{ fade, slidePx, stagger }` as the root payload; clearer truncation errors.
+- Drop misplaced `scenes.motion` blobs and prune scene keys not present in `script.md` before validate.
+- Coerce item/compare `label`/`title`/`content` into required `"text"`.
+- Larger LLM max-token budget when storyboard Exact Speech is active; retry asks for JSON only (no `<think>` tags) and requires item `"text"`.
+- Soundtrack / Export WAV honor `voiceSubdir` so Exact Speech reads `build/voice-exact/`.
+
+### Changed
+- Docs: README, `docs/settings.md`, SKILL.md, CLI help cover Exact Speech + Export WAV choice.
+
 ## 0.1.8 — 2026-12-02
 
 ### Added

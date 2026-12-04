@@ -14,7 +14,7 @@ Usage:
   apexplain make <dir> --dry-run [--json]
   apexplain make <dir> --estimate [--json]
   apexplain make <dir> --voice-only [--force] [--json]
-  apexplain export <dir> [--wav] [--force] [--json]
+  apexplain export <dir> [--wav] [--exact-speech] [--force] [--json]
   apexplain preview <dir> [--json]
   apexplain ui [--port 3847]
   apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
@@ -45,6 +45,7 @@ function parseArgs(argv) {
     else if (a === '--estimate') flags.estimate = true;
     else if (a === '--voice-only') flags.voiceOnly = true;
     else if (a === '--wav') flags.wav = true;
+    else if (a === '--exact-speech') flags.exactSpeech = true;
     else if (a === '--force') flags.force = true;
     else if (a === '--draft') flags.draft = true;
     else if (a === '--title') flags.title = argv[++i];
@@ -162,6 +163,7 @@ export async function run(argv) {
       const { exportScriptWav } = await import('./audio-export.js');
       const result = await exportScriptWav(dir, {
         force: !!flags.force,
+        speechSource: flags.exactSpeech ? 'exact' : 'script',
         log: json ? () => {} : (line) => process.stderr.write(line + '\n'),
       });
       report(json ? result : result.message, { json });

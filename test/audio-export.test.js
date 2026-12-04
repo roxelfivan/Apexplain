@@ -5,7 +5,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, before } from 'node:test';
-import { exportScriptWav, loadVoicesFromDisk } from '../src/audio-export.js';
+import {
+  exactSpeechIsActive,
+  exportScriptWav,
+  loadVoicesFromDisk,
+} from '../src/audio-export.js';
 import { makeVoiceOnly } from '../src/make.js';
 import { loadProject } from '../src/project.js';
 import { readWav } from '../src/wav.js';
@@ -20,6 +24,14 @@ function run(args, env = {}) {
     env: { ...process.env, APEXPLAIN_TTS: 'mock', ...env },
   });
 }
+
+describe('exactSpeechIsActive', () => {
+  it('ignores stubs and comments-only text', () => {
+    assert.equal(exactSpeechIsActive(''), false);
+    assert.equal(exactSpeechIsActive('# Exact Speech\n\n<!-- optional -->\n'), false);
+    assert.equal(exactSpeechIsActive('## intro\nHello.\n'), true);
+  });
+});
 
 describe('audio export (mock TTS)', () => {
   let dir;
@@ -76,5 +88,31 @@ describe('audio export (mock TTS)', () => {
     assert.equal(result.ok, true);
     assert.ok(fs.existsSync(result.file));
     assert.ok(fs.existsSync(path.join(fresh, 'build', 'voice')));
+  });
+
+  it('exports from Exact Speech into voice-exact without wiping script voice', async () => {
+    process.env.APEXPLAIN_TTS = 'mock';
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-export-exact-'));
+    const exactDir = path.join(tmp, 'demo');
+    assert.equal(run(['init', exactDir, '--title', 'Exact speech export']).status, 0);
+    await makeVoiceOnly(exactDir, { log: () => {} });
+    const scriptVoice = path.join(exactDir, 'build', 'voice');
+    assert.ok(fs.existsSync(scriptVoice));
+
+    const exactPath = path.join(exactDir, 'exact-speech.md');
+    fs.writeFileSync(
+      exactPath,
+      `# Exact\n\n## intro\n[calm, clear] Exact wording only. [pause]\n\n## main\nSecond beat with feeling.\n\n## outro\nDone.\n`,
+    );
+    assert.equal(exactSpeechIsActive(fs.readFileSync(exactPath, 'utf8')), true);
+
+    const result = await exportScriptWav(exactDir, {
+      speechSource: 'exact',
+      log: () => {},
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.speechSource, 'exact');
+    assert.ok(fs.existsSync(path.join(exactDir, 'build', 'voice-exact')));
+    assert.ok(fs.existsSync(scriptVoice), 'script.md voice cache must remain');
   });
 });

@@ -232,8 +232,13 @@ export function loadProject(dir) {
   const storyboard = fs.existsSync(paths.storyboard)
     ? fs.readFileSync(paths.storyboard, 'utf8')
     : '';
+  // Optional Exact Speech — script.md-format TTS override for Export WAV.
+  const exactSpeechRaw = fs.existsSync(paths.exactSpeech)
+    ? fs.readFileSync(paths.exactSpeech, 'utf8')
+    : '';
+  const exactSpeechText = String(exactSpeechRaw || '').trim() ? exactSpeechRaw : '';
 
-  return { paths, video, script, scenes, notes, storyboard };
+  return { paths, video, script, scenes, notes, storyboard, exactSpeechText };
 }
 
 export function displayPath(abs) {

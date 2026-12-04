@@ -696,6 +696,7 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   $('projectMeta').textContent = `lang=${lang} · ~${t}s · click tabs to edit files`;
   if ($('storyboardEditor')) $('storyboardEditor').value = data.storyboard || '';
   $('scriptEditor').value = data.script;
+  if ($('exactSpeechEditor')) $('exactSpeechEditor').value = data.exactSpeech || '';
   $('scenesEditor').value = data.scenes;
   setTab('script');
   clearLog();
@@ -1230,6 +1231,7 @@ async function saveProject() {
       video: $('videoEditor').value,
       storyboard: $('storyboardEditor') ? $('storyboardEditor').value : '',
       script: $('scriptEditor').value,
+      exactSpeech: $('exactSpeechEditor') ? $('exactSpeechEditor').value : '',
       scenes: $('scenesEditor').value,
     }),
   });
@@ -1421,8 +1423,11 @@ async function autogenerate() {
       $('storyboardEditor').value = data.storyboard;
     }
     $('scriptEditor').value = data.script;
+    if ($('exactSpeechEditor') && data.exactSpeech != null) {
+      $('exactSpeechEditor').value = data.exactSpeech;
+    }
     $('scenesEditor').value = data.scenes;
-    setTab('script');
+    setTab(data.exactSpeech && String(data.exactSpeech).trim() ? 'exact-speech' : 'script');
     const src =
       data.source && data.source !== 'fallback'
         ? ` from ${data.source}`
@@ -1468,13 +1473,58 @@ async function projectHasVoiceChunks() {
   }
 }
 
-function runExportWavStream({ force = false, signal } = {}) {
+/** @returns {Promise<'exact'|'script'|null>} */
+function askExportSpeechSource() {
+  return new Promise((resolve) => {
+    const modal = $('exportSpeechModal');
+    const exactBtn = $('exportSpeechExact');
+    const hasExact = exactSpeechEditorActive();
+    if (!modal || !hasExact) {
+      resolve('script');
+      return;
+    }
+    if (exactBtn) exactBtn.disabled = false;
+    const finish = (choice) => {
+      modal.classList.add('hidden');
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(choice);
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') finish(null);
+    };
+    const onCancel = () => finish(null);
+    const onExact = () => finish('exact');
+    const onScript = () => finish('script');
+    $('exportSpeechCancel')?.addEventListener('click', onCancel, { once: true });
+    $('exportSpeechClose')?.addEventListener('click', onCancel, { once: true });
+    exactBtn?.addEventListener('click', onExact, { once: true });
+    $('exportSpeechScript')?.addEventListener('click', onScript, { once: true });
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+    modal.classList.remove('hidden');
+  });
+}
+
+function exactSpeechEditorActive() {
+  const el = $('exactSpeechEditor');
+  if (!el) return false;
+  const stripped = String(el.value || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .trim();
+  return /^##\s+\S+/m.test(stripped);
+}
+
+function runExportWavStream({ force = false, speechSource = 'script', signal } = {}) {
   return new Promise(async (resolve, reject) => {
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(current)}/export/wav-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: !!force }),
+        body: JSON.stringify({ force: !!force, speechSource }),
         signal,
       });
       if (!res.ok || !res.body) {
@@ -1581,21 +1631,30 @@ async function exportWav() {
   }
   const btn = $('exportWavBtn');
   if (btn) btn.disabled = true;
-  clearLog();
-  hideWavPreview();
-  setOutputStatus('exporting wav…', 'busy');
-  revealOutput();
-  makeAbort = new AbortController();
-  setMakeRunning(true);
   try {
     await saveProject().catch(() => {});
-    const hasVoice = await projectHasVoiceChunks();
-    if (!hasVoice) {
-      log('No voice yet — synthesizing, then exporting WAV…');
-    } else {
-      log('Building soundtrack WAV…');
+    const speechSource = await askExportSpeechSource();
+    if (speechSource == null) {
+      if (btn) btn.disabled = false;
+      return;
     }
-    const data = await runExportWavStream({ signal: makeAbort.signal });
+    clearLog();
+    hideWavPreview();
+    setOutputStatus('exporting wav…', 'busy');
+    revealOutput();
+    makeAbort = new AbortController();
+    setMakeRunning(true);
+    if (speechSource === 'exact') {
+      log('Export WAV from Exact Speech…');
+    } else {
+      const hasVoice = await projectHasVoiceChunks();
+      if (!hasVoice) log('No voice yet — synthesizing from script.md, then exporting WAV…');
+      else log('Building soundtrack WAV from script.md…');
+    }
+    const data = await runExportWavStream({
+      speechSource,
+      signal: makeAbort.signal,
+    });
     const previewUrl =
       (data.url || `/api/projects/${encodeURIComponent(current)}/script.wav`) +
       `?t=${Date.now()}`;
@@ -1608,6 +1667,7 @@ async function exportWav() {
     setOutputStatus('wav ready', 'ok');
     log(
       `Exported WAV` +
+        (data.speechSource ? ` [${data.speechSource}]` : '') +
         (data.duration != null ? ` (${Number(data.duration).toFixed(1)}s)` : '') +
         (data.file ? ` → ${data.file}` : '') +
         ' — preview below (or Download WAV)',

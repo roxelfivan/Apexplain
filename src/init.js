@@ -80,7 +80,13 @@ export function initProject(dir, opts = {}) {
   fs.mkdirSync(paths.assets, { recursive: true });
   const vars = { title, size, theme, lang, targetSeconds: String(targetSeconds) };
 
-  for (const name of ['video.json', 'script.md', 'scenes.json', 'storyboard.md']) {
+  for (const name of [
+    'video.json',
+    'script.md',
+    'scenes.json',
+    'storyboard.md',
+    'exact-speech.md',
+  ]) {
     const srcPath = path.join(templateDir, name);
     if (!fs.existsSync(srcPath)) continue;
     const src = fs.readFileSync(srcPath, 'utf8');
@@ -98,9 +104,13 @@ export function initProject(dir, opts = {}) {
   return {
     ok: true,
     dir: paths.root,
-    files: ['video.json', 'script.md', 'scenes.json', 'storyboard.md'].filter((n) =>
-      fs.existsSync(path.join(paths.root, n)),
-    ),
+    files: [
+      'video.json',
+      'script.md',
+      'scenes.json',
+      'storyboard.md',
+      'exact-speech.md',
+    ].filter((n) => fs.existsSync(path.join(paths.root, n))),
     title,
     size,
     theme,

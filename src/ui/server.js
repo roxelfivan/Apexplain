@@ -573,6 +573,7 @@ async function handleApi(req, res, url) {
       const {
         script,
         scenes,
+        exactSpeech,
         source,
         subject,
         outline,
@@ -594,15 +595,27 @@ async function handleApi(req, res, url) {
       else delete video.speakers;
       const videoText = JSON.stringify(video, null, 2) + '\n';
       const scenesText = JSON.stringify(scenes, null, 2) + '\n';
+      const exactSpeechText =
+        exactSpeech != null && String(exactSpeech).trim()
+          ? String(exactSpeech).endsWith('\n')
+            ? String(exactSpeech)
+            : String(exactSpeech) + '\n'
+          : '';
       fs.writeFileSync(paths.video, videoText);
       fs.writeFileSync(paths.script, script.endsWith('\n') ? script : script + '\n');
       fs.writeFileSync(paths.scenes, scenesText);
+      if (exactSpeechText) {
+        fs.writeFileSync(paths.exactSpeech, exactSpeechText);
+      }
       loadProject(dir);
       return {
         ok: true,
         video: videoText,
         script,
         scenes: scenesText,
+        exactSpeech: exactSpeechText || (fs.existsSync(paths.exactSpeech)
+          ? fs.readFileSync(paths.exactSpeech, 'utf8')
+          : ''),
         storyboard: fs.existsSync(paths.storyboard) ? fs.readFileSync(paths.storyboard, 'utf8') : '',
         source: source || null,
         subject: subject || null,
@@ -701,6 +714,9 @@ async function handleApi(req, res, url) {
         video: fs.readFileSync(paths.video, 'utf8'),
         storyboard: fs.existsSync(paths.storyboard) ? fs.readFileSync(paths.storyboard, 'utf8') : '',
         script: fs.readFileSync(paths.script, 'utf8'),
+        exactSpeech: fs.existsSync(paths.exactSpeech)
+          ? fs.readFileSync(paths.exactSpeech, 'utf8')
+          : '',
         scenes: fs.readFileSync(paths.scenes, 'utf8'),
         hasVideo: fs.existsSync(paths.outVideo),
         hasScriptWav: fs.existsSync(path.join(paths.out, 'script.wav')),
@@ -723,6 +739,12 @@ async function handleApi(req, res, url) {
       }
       if (body.script != null) {
         fs.writeFileSync(paths.script, body.script.endsWith('\n') ? body.script : body.script + '\n');
+      }
+      if (body.exactSpeech != null) {
+        fs.writeFileSync(
+          paths.exactSpeech,
+          body.exactSpeech.endsWith('\n') ? body.exactSpeech : body.exactSpeech + '\n',
+        );
       }
       if (body.scenes != null) {
         let scenesObj = JSON.parse(body.scenes);
@@ -1113,6 +1135,7 @@ async function handleApi(req, res, url) {
       if (!fs.existsSync(file)) {
         const built = await exportScriptWav(dir, {
           force: url.searchParams.get('force') === '1',
+          speechSource: url.searchParams.get('exact') === '1' ? 'exact' : 'script',
         });
         file = built.file;
       }
@@ -1141,6 +1164,7 @@ async function handleApi(req, res, url) {
       const logs = [];
       const result = await exportScriptWav(dir, {
         force: !!body?.force,
+        speechSource: body?.speechSource === 'exact' ? 'exact' : 'script',
         log: (line) => logs.push(String(line)),
       });
       return sendJson(res, 200, {
@@ -1185,6 +1209,7 @@ async function handleApi(req, res, url) {
       try {
         const result = await exportScriptWav(dir, {
           force: !!body?.force,
+          speechSource: body?.speechSource === 'exact' ? 'exact' : 'script',
           log: logLine,
           signal: ac.signal,
         });

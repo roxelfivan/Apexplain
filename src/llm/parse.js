@@ -96,8 +96,19 @@ function candidateJsonSlices(body) {
   return out;
 }
 
+function looksLikeMotionFragment(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  if (obj.script != null || obj.scenes != null || obj['script.md'] != null) return false;
+  const motionKeys = ['fade', 'slidePx', 'stagger', 'drawOn', 'countUp', 'enabled'];
+  const hit = motionKeys.filter((k) => Object.prototype.hasOwnProperty.call(obj, k));
+  // Typical per-scene motion: { fade, slidePx, stagger } with little else.
+  return hit.length >= 2 && Object.keys(obj).length <= 8;
+}
+
 function scoreCandidate(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return -1;
+  // Nested motion blobs (fade/slidePx/stagger) must never win over a real payload.
+  if (looksLikeMotionFragment(obj)) return -1;
   let score = 0;
   const script = coerceScriptValue(obj);
   if (typeof script === 'string' && script.trim()) score += 2;
@@ -155,6 +166,7 @@ export function extractJsonObject(text) {
       code: 'bad_llm',
       path: 'autogenerate',
       rule: 'json',
+      hint: 'Model used all tokens on thinking and never emitted JSON. Retry Autogenerate, or shorten the storyboard.',
     });
   }
 
@@ -197,7 +209,8 @@ export function extractJsonObject(text) {
     }
   }
 
-  if (best && bestScore >= 0) return best;
+  // Require script and/or scenes — score 0 junk (nested motion, single scene) is not a payload.
+  if (best && bestScore >= 2) return best;
 
   if (!stripped.includes('{')) {
     throw new ApexError('LLM reply is not a JSON object', {
@@ -208,11 +221,13 @@ export function extractJsonObject(text) {
     });
   }
 
-  throw new ApexError(`LLM JSON parse failed: ${lastError?.message || 'no JSON object'}`, {
+  throw new ApexError(`LLM JSON parse failed: ${lastError?.message || 'no explainer JSON object'}`, {
     code: 'bad_llm',
     path: 'autogenerate',
     rule: 'json',
-    hint: 'The model must return { "script": "...", "scenes": { ... } }. Output may be truncated — shorten the storyboard or retry.',
+    hint:
+      'The model must return { "script": "...", "scenes": { ... }, "exactSpeech": "..." }. ' +
+      'If only nested motion keys appeared (fade/slidePx/stagger), the reply was likely truncated — shorten the storyboard, raise max tokens, or retry.',
   });
 }
 
@@ -253,9 +268,23 @@ export function ensurePhotoFirstImages(scenes, { fallback = PHOTO_FIRST_FALLBACK
   return { scenes: out, filled };
 }
 
-function coerceClipartFields(obj) {
+/** Models often put item copy in label/title/content instead of required "text". */
+function coerceItemTextFields(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const next = { ...obj };
+  if (typeof next.text === 'string' && next.text.trim()) return next;
+  for (const key of ['label', 'title', 'content', 'point', 'caption', 'line', 'copy', 'body']) {
+    if (typeof next[key] === 'string' && next[key].trim()) {
+      next.text = next[key];
+      break;
+    }
+  }
+  return next;
+}
+
+function coerceClipartFields(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+  const next = coerceItemTextFields({ ...obj });
   if (next.icon != null && next.icon !== '') {
     const icon = coerceIconName(next.icon);
     if (icon) next.icon = icon;
@@ -287,6 +316,19 @@ function coerceClipartFields(obj) {
  * MiniMax often puts narration text in `cue` instead of the literal "sentence".
  * Coerce at the LLM boundary; hand-authored scenes.json stays strict in validateScenes.
  */
+/** True when a scenes{} entry is a misplaced motion blob (not a real layout scene). */
+export function isMisplacedSceneMotion(id, scene) {
+  if (!scene || typeof scene !== 'object' || Array.isArray(scene)) return false;
+  if (scene.layout != null && String(scene.layout).trim()) return false;
+  if (looksLikeMotionFragment(scene)) return true;
+  // Models often add scenes.motion = { fade, slidePx, … } without layout.
+  if (String(id) === 'motion') {
+    const motionKeys = ['fade', 'slidePx', 'stagger', 'drawOn', 'countUp', 'enabled'];
+    return motionKeys.some((k) => Object.prototype.hasOwnProperty.call(scene, k));
+  }
+  return false;
+}
+
 export function normalizeLlmScenes(scenes) {
   if (!scenes || typeof scenes !== 'object' || Array.isArray(scenes)) return scenes;
   const out = {};
@@ -295,6 +337,8 @@ export function normalizeLlmScenes(scenes) {
       out[id] = scene;
       continue;
     }
+    // Drop top-level motion blobs mistaken for scenes (e.g. scenes.motion = { fade, … }).
+    if (isMisplacedSceneMotion(id, scene)) continue;
     let next = coerceClipartFields({ ...scene });
     if (Array.isArray(next.items)) {
       next.items = next.items.map((it) => coerceClipartFields(it));
@@ -372,8 +416,30 @@ export function parseLlmExplainer(text) {
   }
   scenes = normalizeLlmScenes(scenes);
   script = script.endsWith('\n') ? script : script + '\n';
+  let exactSpeech =
+    raw.exactSpeech ?? raw['exact-speech'] ?? raw['exact-speech.md'] ?? raw.exact_speech ?? '';
+  if (exactSpeech != null && typeof exactSpeech !== 'string') {
+    if (typeof exactSpeech === 'object' && typeof exactSpeech.text === 'string') {
+      exactSpeech = exactSpeech.text;
+    } else {
+      exactSpeech = '';
+    }
+  }
+  exactSpeech = String(exactSpeech || '');
+  if (exactSpeech.trim()) {
+    exactSpeech = exactSpeech.endsWith('\n') ? exactSpeech : exactSpeech + '\n';
+  }
   const parsed = parseScript(script);
+  // Drop scenes keys that are not ## scenes in script (extra "motion" etc.).
+  const scriptIds = new Set((parsed.scenes || []).map((s) => s.id));
+  if (scenes && typeof scenes === 'object' && !Array.isArray(scenes) && scriptIds.size) {
+    const pruned = {};
+    for (const [id, sc] of Object.entries(scenes)) {
+      if (scriptIds.has(id)) pruned[id] = sc;
+    }
+    scenes = pruned;
+  }
   const validated = validateScenes(scenes);
   const notes = crossCheck(parsed, validated);
-  return { script, scenes: validated, notes, parsed };
+  return { script, scenes: validated, notes, parsed, exactSpeech };
 }

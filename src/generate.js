@@ -173,12 +173,18 @@ export function sentencesPerMiddle(targetSeconds) {
 /**
  * LLM output token budget so script.md + scenes.json are not truncated.
  * Local Gemma used to hard-cap at 1600, which starved longer targets.
+ * When Exact Speech is required (storyboard), budget extra for the second narration string.
  */
-export function llmMaxOutputTokens(targetSeconds) {
+export function llmMaxOutputTokens(targetSeconds, { exactSpeech = false } = {}) {
   const t = Number(targetSeconds);
   const secs = Number.isFinite(t) && t >= 15 ? Math.min(600, t) : 60;
   // ~55 tokens per finished second covers narration + scenes JSON overhead.
-  return Math.max(2400, Math.min(16384, Math.round(secs * 55)));
+  let tokens = Math.max(2400, Math.min(16384, Math.round(secs * 55)));
+  if (exactSpeech) {
+    // Storyboard Exact Speech + MiniMax <think> often burns the whole budget before JSON.
+    tokens = Math.min(16384, Math.max(8192, Math.round(tokens * 2)));
+  }
+  return tokens;
 }
 
 /**
@@ -611,7 +617,12 @@ export async function generateExplainer({
       lang,
       targetSeconds,
     });
-    if (!projectRoot) return base;
+    // Mock: when storyboard is active, mirror script into Exact Speech with a pause cue.
+    const exactSpeech = boardActive
+      ? String(base.script || '').replace(/(\n## )/g, '\n[pause]\n## ').replace(/^\n?\[pause\]\n/, '')
+      : '';
+    const withExact = { ...base, exactSpeech };
+    if (!projectRoot) return withExact;
     const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
       base.scenes,
       outline,
@@ -622,7 +633,7 @@ export async function generateExplainer({
         log,
       },
     );
-    return { ...base, scenes, assetsAssigned, emojiAssigned };
+    return { ...withExact, scenes, assetsAssigned, emojiAssigned };
   }
 
   const settings = loadLlmSettings();
@@ -653,7 +664,7 @@ export async function generateExplainer({
     speakerIds,
     speakers: speakersMap,
   });
-  const maxTokens = llmMaxOutputTokens(targetSeconds);
+  const maxTokens = llmMaxOutputTokens(targetSeconds, { exactSpeech: boardActive });
   const middleN = outline.filter((b) => b.role === 'middle').length;
   log(
     `autogenerate: ${complete ? 'injected' : settings.provider} · ${intent} · ${subject}` +
@@ -764,6 +775,7 @@ export async function generateExplainer({
     return {
       script: parsed.script,
       scenes,
+      exactSpeech: parsed.exactSpeech || '',
       source: complete ? 'injected' : settings.provider,
       subject,
       intent,
@@ -788,8 +800,11 @@ export async function generateExplainer({
           role: 'user',
           content:
             `The previous reply was invalid (${first.message}). Reply with ONLY one JSON object and nothing else: ` +
-            `{ "script": "<full script.md markdown string>", "scenes": { "<scene-id>": { "layout": "…", … } } }. ` +
+            `{ "script": "<full script.md markdown string>", "scenes": { "<scene-id>": { … } }, "exactSpeech": "<script.md-format string or empty>" }. ` +
             `CRITICAL: "script" must be a non-empty STRING (the whole narration with ## scene headings), not an object. ` +
+            `Every list item / compare side MUST include string "text" (not only label/title). ` +
+            `Do NOT use <think> or <reasoning> tags — start with { immediately. ` +
+            `If a storyboard was provided, exactSpeech must keep that wording and add pauses/emotions. ` +
             `Do not echo the outline/speakers request payload. Keep the FULL length budget — do not shorten.`,
         },
       ],
@@ -1435,6 +1450,7 @@ function buildFromOutline({ topic, subject, intent, facts, outline, lang, target
 
   return {
     script: scriptParts.join('\n').trim() + '\n',
+    exactSpeech: '',
     scenes,
     source: facts?.source || 'fallback',
     subject: name,

@@ -121,17 +121,20 @@ export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
 /**
  * Run Kokoro TTS (cached), write measured timeline.
  */
-export async function makeVoiceOnly(dir, { force = false, log = logLine, signal } = {}) {
+export async function makeVoiceOnly(
+  dir,
+  { force = false, log = logLine, signal, project: projectOverride = null, voiceSubdir = 'voice' } = {},
+) {
   throwIfAborted(signal);
-  const project = loadProject(dir);
+  const project = projectOverride || loadProject(dir);
   const speakerCheck = checkProjectSpeakers(project);
   for (const note of speakerCheck.notes) log(`note: ${note}`);
-  const voices = await synthesize(project, { force, log, signal });
+  const voices = await synthesize(project, { force, log, signal, voiceSubdir });
   const timeline = buildMeasuredTimeline(project, voices);
   const timelineFile = writeTimeline(project.paths, timeline);
 
   const checks = project.script.scenes.map((s) =>
-    verifyVoiceDuration(project, s.id, { toleranceMs: 50 }),
+    verifyVoiceDuration(project, s.id, { toleranceMs: 50, voiceSubdir }),
   );
   const bad = checks.filter((c) => !c.ok);
   if (bad.length) {

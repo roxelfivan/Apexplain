@@ -27,6 +27,7 @@ export function projectPaths(dir) {
     video: path.join(root, 'video.json'),
     storyboard: path.join(root, 'storyboard.md'),
     script: path.join(root, 'script.md'),
+    exactSpeech: path.join(root, 'exact-speech.md'),
     scenes: path.join(root, 'scenes.json'),
     assets: path.join(root, 'assets'),
     build: path.join(root, 'build'),

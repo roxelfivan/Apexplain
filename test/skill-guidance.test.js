@@ -42,6 +42,7 @@ describe('skill-guidance', () => {
     assert.match(p, /stat/);
     assert.match(p, /globe-wire/);
     assert.match(p, /Autogenerate output contract/);
+    assert.match(p, /exactSpeech/);
     assert.match(p, /ALWAYS include a per-scene "motion"/);
     assert.match(p, /layoutHints/);
     assert.match(p, /timeline/);
@@ -111,6 +112,14 @@ describe('skill-guidance', () => {
     });
     assert.match(vocello, /Vocello/);
     assert.match(vocello, /single-voice/);
+  });
+
+  it('requires Exact Speech from storyboard when boardActive', () => {
+    const withBoard = buildAutogenerateSystemPrompt({ lang: 'en', boardActive: true });
+    assert.match(withBoard, /HARD Exact Speech/);
+    assert.match(withBoard, /preserve the storyboard/);
+    const noBoard = buildAutogenerateSystemPrompt({ lang: 'en', boardActive: false });
+    assert.doesNotMatch(noBoard, /HARD Exact Speech/);
   });
 
   it('detects dialogue asks including dialog / 所有 Speakers', () => {

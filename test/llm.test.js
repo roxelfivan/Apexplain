@@ -98,6 +98,48 @@ describe('parse LLM explainer JSON', () => {
     assert.throws(() => parseLlmExplainer('{"scenes":{}}'), /missing string "script"/);
   });
 
+  it('does not treat nested motion {fade,slidePx,stagger} as the explainer root', () => {
+    // Truncated outer payload: only nested motion objects remain parseable.
+    const truncated =
+      '{"script":"# Cats\\n\\n## open\\nHello.","scenes":{"open":{"layout":"title","title":"Cats","motion":{"fade":0.45,"slidePx":10,"stagger":0.07},"subtitle":"Hi"},"close":{"layout":"title","motion":{"fade":0.4,"slidePx":8,"stagger":0.06}';
+    assert.throws(() => parseLlmExplainer(truncated), /truncated|no explainer JSON|parse failed/i);
+    assert.throws(
+      () => parseLlmExplainer('{"fade":0.45,"slidePx":12,"stagger":0.07}'),
+      /parse failed|not a JSON|explainer/i,
+    );
+    // Full payload still wins when motion nests sit beside a later complete object.
+    const good = {
+      script: `# Cats\n\n## open\n[#hook] Hello.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: {
+          layout: 'title',
+          title: 'Cats',
+          subtitle: 'Hi',
+          motion: { fade: 0.45, slidePx: 10, stagger: 0.07 },
+        },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+      },
+    };
+    const noisy =
+      `noise {"fade":0.45,"slidePx":12,"stagger":0.07}\n` + JSON.stringify(good);
+    const parsed = parseLlmExplainer(noisy);
+    assert.match(parsed.script, /## open/);
+  });
+
+  it('accepts optional exactSpeech string', () => {
+    const payload = {
+      script: `# Cats\n\n## open\n[#hook] Hello.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: { layout: 'title', title: 'Cats', subtitle: 'Hello' },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+      },
+      exactSpeech: `# Exact\n\n## open\n[calm] Hello exact. [pause]\n\n## close\nBye exact.\n`,
+    };
+    const parsed = parseLlmExplainer(JSON.stringify(payload));
+    assert.match(parsed.exactSpeech, /Hello exact/);
+    assert.match(parsed.script, /## open/);
+  });
+
   it('accepts script.md alias and prefers explainer JSON over echoed outline', () => {
     const payload = {
       'script.md': `# Cats\n\n## open\n[#hook] Hello.\n\n## close\n[#close] Bye.\n`,
@@ -138,6 +180,49 @@ describe('parse LLM explainer JSON', () => {
     const parsed = parseLlmExplainer(text);
     assert.match(parsed.script, /Hello cat/);
     assert.equal(parsed.scenes.open.layout, 'title');
+  });
+
+  it('drops misplaced scenes.motion motion blobs', () => {
+    const payload = {
+      script: `# Cats\n\n## open\n[#hook] Hello.\n\n## traits\n[#a] One. [#b] Two.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: { layout: 'title', title: 'Cats', subtitle: 'Hi' },
+        traits: {
+          layout: 'cards',
+          cue: 'sentence',
+          items: [
+            { text: 'Hunt alone', icon: 'heart' },
+            { text: 'Sharp hearing', icon: 'zap' },
+          ],
+        },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+        motion: { fade: 0.45, slidePx: 12, stagger: 0.07 },
+      },
+    };
+    const parsed = parseLlmExplainer(JSON.stringify(payload));
+    assert.equal(parsed.scenes.motion, undefined);
+    assert.equal(parsed.scenes.open.layout, 'title');
+  });
+
+  it('coerces item label/title into required text', () => {
+    const payload = {
+      script: `# Cats\n\n## open\n[#hook] Hello.\n\n## traits\n[#a] One. [#b] Two.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: { layout: 'title', title: 'Cats', subtitle: 'Hi' },
+        traits: {
+          layout: 'cards',
+          cue: 'sentence',
+          items: [
+            { label: 'Hunt alone', icon: 'heart' },
+            { title: 'Sharp hearing', icon: 'zap' },
+          ],
+        },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+      },
+    };
+    const parsed = parseLlmExplainer(JSON.stringify(payload));
+    assert.equal(parsed.scenes.traits.items[0].text, 'Hunt alone');
+    assert.equal(parsed.scenes.traits.items[1].text, 'Sharp hearing');
   });
 
   it('coerces narration-text cue values to "sentence"', () => {
@@ -284,6 +369,43 @@ describe('storyboard outline', () => {
     assert.equal(g.storyboard, true);
     assert.match(saw, /storyboard/);
     assert.match(saw, /Use the storyboard as the base/);
+  });
+
+  it('returns exactSpeech from injected complete when storyboard is active', async () => {
+    const complete = async () =>
+      JSON.stringify({
+        script: `# Cat\n\n## open\n[#hook] Hello cats.\n\n## close {hold=1}\n[#close] Bye.\n`,
+        scenes: {
+          open: { layout: 'title', title: 'Cat', subtitle: 'Hi' },
+          close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+        },
+        exactSpeech: `# Exact\n\n## open\n[calm] Hello cats. [pause]\n\n## close\nBye.\n`,
+      });
+    const g = await generateExplainer({
+      title: 'What is a cat?',
+      storyboard: '## open\nHello cats.\n\n## close\nBye.\n',
+      complete,
+    });
+    assert.equal(g.storyboard, true);
+    assert.match(g.exactSpeech, /\[calm\] Hello cats/);
+    assert.match(g.script, /Hello cats/);
+  });
+
+  it('stub LLM mirrors script into exactSpeech when storyboard is active', async () => {
+    const prev = process.env.APEXPLAIN_LLM;
+    process.env.APEXPLAIN_LLM = 'mock';
+    try {
+      const g = await generateExplainer({
+        title: 'What is a cat?',
+        storyboard: '## open\nSay this exact line.\n\n## close\nEnd here.\n',
+      });
+      assert.ok(g.exactSpeech && g.exactSpeech.trim());
+      assert.match(g.exactSpeech, /## /);
+      assert.match(g.exactSpeech, /\[pause\]/);
+    } finally {
+      if (prev == null) delete process.env.APEXPLAIN_LLM;
+      else process.env.APEXPLAIN_LLM = prev;
+    }
   });
 });
 

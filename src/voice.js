@@ -121,8 +121,8 @@ export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {
   return { ok: true, speakerIds, notes };
 }
 
-export function voicePaths(project, id) {
-  const dir = path.join(project.paths.build, 'voice');
+export function voicePaths(project, id, { subdir = 'voice' } = {}) {
+  const dir = path.join(project.paths.build, subdir || 'voice');
   return {
     dir,
     wav: path.join(dir, `${id}.wav`),
@@ -307,9 +307,19 @@ function readCached(files) {
   }
 }
 
-async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal }) {
+async function renderScene({
+  scene,
+  chunks,
+  hash,
+  video,
+  tts,
+  paths,
+  log,
+  signal,
+  voiceSubdir = 'voice',
+}) {
   throwIfAborted(signal);
-  const files = voicePaths({ paths }, scene.id);
+  const files = voicePaths({ paths }, scene.id, { subdir: voiceSubdir });
   fs.mkdirSync(files.dir, { recursive: true });
 
   if (!chunks.length) {
@@ -470,10 +480,14 @@ async function renderScene({ scene, chunks, hash, video, tts, paths, log, signal
 /**
  * Synthesize all scenes. Returns { [id]: voiceInfo }.
  */
-export async function synthesize(project, { force = false, log = () => {}, signal } = {}) {
+export async function synthesize(
+  project,
+  { force = false, log = () => {}, signal, voiceSubdir = 'voice' } = {},
+) {
   throwIfAborted(signal);
   const { script, video, paths } = project;
-  fs.mkdirSync(path.join(paths.build, 'voice'), { recursive: true });
+  const subdir = voiceSubdir || 'voice';
+  fs.mkdirSync(path.join(paths.build, subdir), { recursive: true });
 
   const estimate = estimateLength(project);
   if (estimate) log(`voice: ${estimateLine(estimate)}`);
@@ -487,7 +501,7 @@ export async function synthesize(project, { force = false, log = () => {}, signa
   for (const scene of script.scenes) {
     const chunks = sceneVoiceChunks(scene, video);
     const hash = speechHash(scene, chunks, video, engineMeta);
-    const files = voicePaths(project, scene.id);
+    const files = voicePaths(project, scene.id, { subdir });
     const cached = readCached(files);
     // Prefer prevailing on-disk voice (including Chunks-tab replaces) over resynth.
     // Only synthesize when missing or --force — so Make video keeps finetuned takes.
@@ -523,6 +537,7 @@ export async function synthesize(project, { force = false, log = () => {}, signa
         paths,
         log,
         signal,
+        voiceSubdir: subdir,
       });
       result[scene.id] = info;
       log(
@@ -541,12 +556,12 @@ export async function synthesize(project, { force = false, log = () => {}, signa
 /**
  * Verify WAV duration matches voice JSON within toleranceMs.
  */
-export function verifyVoiceDuration(project, id, { toleranceMs = 50 } = {}) {
-  const files = voicePaths(project, id);
+export function verifyVoiceDuration(project, id, { toleranceMs = 50, voiceSubdir = 'voice' } = {}) {
+  const files = voicePaths(project, id, { subdir: voiceSubdir });
   if (!fs.existsSync(files.wav) || !fs.existsSync(files.json)) {
     throw new ApexError(`missing voice for scene "${id}"`, {
       code: 'missing_voice',
-      path: `build/voice/${id}.wav`,
+      path: `build/${voiceSubdir || 'voice'}/${id}.wav`,
       rule: 'voice',
     });
   }

@@ -12,12 +12,17 @@ import { voicePaths } from './voice.js';
  * Concatenate scene voice WAVs with timeline lead/hold gaps.
  * @param {{ paths: { build: string } }} project
  * @param {{ scenes: array, duration: number }} timeline
- * @param {{ outFile?: string, sampleRate?: number }} [opts]
+ * @param {{ outFile?: string, sampleRate?: number, voiceSubdir?: string }} [opts]
  * @returns {string} absolute path of the written WAV
  */
-export function buildSoundtrack(project, timeline, { outFile, sampleRate = TTS_SAMPLE_RATE } = {}) {
+export function buildSoundtrack(
+  project,
+  timeline,
+  { outFile, sampleRate = TTS_SAMPLE_RATE, voiceSubdir = 'voice' } = {},
+) {
   const pieces = [];
   let cursor = 0;
+  const subdir = voiceSubdir || 'voice';
 
   const silence = (sec) => new Float32Array(Math.max(0, Math.round(sec * sampleRate)));
 
@@ -33,11 +38,11 @@ export function buildSoundtrack(project, timeline, { outFile, sampleRate = TTS_S
     cursor += leadSamples.length;
 
     if (sc.voice?.dur > 0) {
-      const files = voicePaths(project, sc.id);
+      const files = voicePaths(project, sc.id, { subdir });
       if (!fs.existsSync(files.wav)) {
         throw new ApexError(`missing voice wav for "${sc.id}"`, {
           code: 'missing_voice',
-          path: `build/voice/${sc.id}.wav`,
+          path: `build/${subdir}/${sc.id}.wav`,
           rule: 'voice',
         });
       }

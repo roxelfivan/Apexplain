@@ -193,6 +193,9 @@
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
               scenes.json
             </button>
+            <button type="button" class="tab" role="tab" id="tab-exact-speech" data-tab="exact-speech" aria-controls="panel-exact-speech" aria-selected="false" tabindex="-1">
+              Exact Speech
+            </button>
             <button type="button" class="tab" role="tab" id="tab-assets" data-tab="assets" aria-controls="panel-assets" aria-selected="false" tabindex="-1">
               Assets
             </button>
@@ -299,6 +302,12 @@
             <div class="pane tab-panel" role="tabpanel" id="panel-scenes" data-panel="scenes" aria-labelledby="tab-scenes" hidden>
               <label for="scenesEditor">On-screen layouts — keys must match script scene ids</label>
               <textarea id="scenesEditor" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="pane tab-panel" role="tabpanel" id="panel-exact-speech" data-panel="exact-speech" aria-labelledby="tab-exact-speech" hidden>
+              <label for="exactSpeechEditor"
+                >Exact Speech — same format as script.md. Autogenerate fills this from storyboard wording + emotions/pauses. Export WAV can adopt it.</label
+              >
+              <textarea id="exactSpeechEditor" spellcheck="true" autocomplete="off"></textarea>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-assets" data-panel="assets" aria-labelledby="tab-assets" hidden>
               <p class="hint">
@@ -433,6 +442,36 @@
           </button>
           <button id="makeVoiceReuse" type="button" class="primary" title="Keep existing scene audio; only synth missing scenes">
             Reuse existing chunks
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="exportSpeechModal" class="modal hidden" role="dialog" aria-labelledby="exportSpeechTitle" aria-modal="true">
+      <div class="modal-card make-voice-card">
+        <div class="modal-head">
+          <div>
+            <p class="eyebrow">Export WAV</p>
+            <h2 id="exportSpeechTitle">Speech source</h2>
+          </div>
+          <button id="exportSpeechClose" type="button" class="icon-btn" aria-label="Cancel">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="exportSpeechHint">
+            Exact Speech has narration ready. Use those exact wordings for the WAV, or keep
+            <code>script.md</code>?
+          </p>
+        </div>
+        <div class="modal-foot make-voice-actions">
+          <button id="exportSpeechCancel" type="button" class="secondary">Cancel</button>
+          <button id="exportSpeechScript" type="button" class="secondary" title="Synthesize from script.md">
+            Use script.md
+          </button>
+          <button id="exportSpeechExact" type="button" class="primary" title="Synthesize from Exact Speech tab">
+            Use Exact Speech
           </button>
         </div>
       </div>
