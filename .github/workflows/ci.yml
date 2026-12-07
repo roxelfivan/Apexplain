@@ -15,11 +15,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        # GitHub runners have no CUDA; onnxruntime-node otherwise tries a missing
+        # linux-x64-gpu tarball and fails npm ci with 404.
+        env:
+          npm_config_onnxruntime_node_install_cuda: skip
+        run: npm ci --onnxruntime-node-install-cuda=skip
 
       - name: Syntax check all sources
         run: |
