@@ -9,3 +9,12 @@ out/
 *.mp4
 *.wav
 .cursor/
+
+# Local secrets / machine config (real keys live under ~/.config/apexplain/)
+.env
+.env.*
+!.env.example
+llm.json
+tts.json
+**/credentials.json
+**/secrets.json
