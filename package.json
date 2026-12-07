@@ -1,6 +1,6 @@
 {
   "name": "apexplain",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "description": "Agent-run explainer videos with a tiny skill and declarative scenes.",
   "type": "module",
   "bin": {

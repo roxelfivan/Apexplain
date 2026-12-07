@@ -1457,3 +1457,90 @@ button:disabled {
   padding: 0.45rem 0.55rem;
   white-space: pre-wrap;
 }
+
+.live-voice-btn {
+  flex-shrink: 0;
+}
+
+.live-voice-btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+body.live-open .app {
+  display: none;
+}
+
+.live-panel {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1.25rem 0.85rem calc(2.5rem + env(safe-area-inset-bottom));
+}
+
+.live-fields {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.live-panel .check-row {
+  flex-direction: row;
+  width: fit-content;
+}
+
+.live-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.live-folder p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.live-actions {
+  margin-top: 1rem;
+}
+
+#liveRecordBtn.recording {
+  background: var(--danger);
+  color: #fff;
+  border-color: transparent;
+}
+
+.live-transcript {
+  margin: 0;
+  min-height: 4.5rem;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 1.15rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.live-block {
+  margin-top: 1.25rem;
+}
+
+.live-block h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.live-audio {
+  display: block;
+  width: 100%;
+}
+
+.live-block .btn-link {
+  margin-top: 0.35rem;
+}

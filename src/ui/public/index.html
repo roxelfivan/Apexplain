@@ -42,6 +42,16 @@
         <p class="muted" id="version">…</p>
       </div>
       <p class="muted llm-chip" id="llmStatus">LLM: …</p>
+      <button
+        id="liveVoiceBtn"
+        type="button"
+        class="live-voice-btn"
+        aria-pressed="false"
+        aria-controls="livePanel"
+        title="Record a sentence and hear it in a voice clone"
+      >
+        Live voice
+      </button>
       <button id="settingsBtn" type="button" class="settings-btn" title="Settings (LLM and TTS models)" aria-label="Settings">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -416,6 +426,71 @@
         </div>
       </main>
     </div>
+
+    <section id="livePanel" class="live-panel hidden" aria-label="Live voice">
+      <header class="toolbar">
+        <div class="toolbar-title">
+          <h2>Live voice</h2>
+          <p class="muted">Record one sentence. On stop, this Mac transcribes it on-device, then the clone speaks it.</p>
+        </div>
+      </header>
+      <div class="live-fields">
+        <label for="liveVoiceSelect"
+          >Voice clone
+          <select id="liveVoiceSelect">
+            <option value="">Loading clones…</option>
+          </select>
+        </label>
+        <label for="liveEmotion"
+          >情緒
+          <select id="liveEmotion">
+            <option value="">不指定</option>
+            <option value="calm, clear explainer">平靜清楚</option>
+            <option value="warm, friendly">親切溫暖</option>
+            <option value="serious, measured">認真沉穩</option>
+            <option value="soft, gentle">柔和輕聲</option>
+            <option value="energetic, bright">活潑開朗</option>
+            <option value="emphatic">強調有力</option>
+            <option value="whisper">耳語細聲</option>
+          </select>
+        </label>
+        <label for="liveLang"
+          >Language
+          <select id="liveLang">
+            <option value="zh-HK" selected>繁體 / Cantonese</option>
+            <option value="zh-CN">简体</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label class="check-row" for="liveAutoplay">
+          <input id="liveAutoplay" type="checkbox" checked />
+          Autoplay clone
+        </label>
+        <div class="live-folder">
+          <button id="liveFolderBtn" type="button" class="secondary">Choose folder</button>
+          <p id="liveFolderPath" class="muted">No folder yet. Each take saves a WAV and an MP3. Add the MP3 in WhatsApp.</p>
+        </div>
+      </div>
+      <div class="live-actions">
+        <button id="liveRecordBtn" type="button" class="primary" disabled>Record</button>
+      </div>
+      <p id="liveStatus" class="hint" role="status" aria-live="polite"></p>
+      <p id="liveError" class="err banner hidden" role="alert"></p>
+      <section class="live-block">
+        <h3>Text</h3>
+        <p id="liveTranscript" class="live-transcript">Words appear here while you speak.</p>
+      </section>
+      <section class="live-block">
+        <h3>Clone</h3>
+        <audio id="liveCloneAudio" class="live-audio" controls preload="none" aria-label="Cloned voice"></audio>
+        <a id="liveCloneDownload" class="btn-link hidden" href="#" download="clone.wav">Download WAV</a>
+      </section>
+      <section class="live-block">
+        <h3>Your take</h3>
+        <audio id="liveTakeAudio" class="live-audio" controls preload="none" aria-label="Your recording"></audio>
+      </section>
+    </section>
+
     <div id="makeVoiceModal" class="modal hidden" role="dialog" aria-labelledby="makeVoiceTitle" aria-modal="true">
       <div class="modal-card make-voice-card">
         <div class="modal-head">

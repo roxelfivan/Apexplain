@@ -1,6 +1,7 @@
 /**
  * Local web UI for Apexplain (default http://127.0.0.1:3847).
  */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -70,6 +71,8 @@ import {
 } from '../twemoji.js';
 import { DRAMA_EMOTION_PRESETS } from '../tts/drama-markup.js';
 import { exportScriptWav } from '../audio-export.js';
+import { saveLiveWav, synthesizeLiveVoice } from '../live-voice.js';
+import { transcribeRecording } from '../speech-local.js';
 import {
   chunkAudioToWavBuffer,
   listVoiceChunks,
@@ -105,6 +108,24 @@ function projectDir(name) {
     throw new ApexError('invalid project path', { code: 'bad_path', rule: 'path' });
   }
   return dir;
+}
+
+function readRawBody(req, limit = 8 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new ApexError('recording is too large', { code: 'bad_audio', path: 'audio', rule: 'size' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 function readBody(req) {
@@ -334,6 +355,103 @@ async function handleApi(req, res, url) {
         ready: llmReady(saved),
         gemma: probeGemma(),
       });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/live-transcribe') {
+      const lang = url.searchParams.get('lang') || req.headers['x-live-lang'] || 'zh-HK';
+      try {
+        const audio = await readRawBody(req);
+        const result = transcribeRecording(audio, String(lang));
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        const client =
+          err.code === 'missing_audio' ||
+          err.code === 'bad_audio' ||
+          err.code === 'missing_text' ||
+          err.code === 'speech_denied' ||
+          err.code === 'speech_failed' ||
+          err.code === 'speech_compile';
+        return sendJson(res, client ? 400 : 500, {
+          ok: false,
+          error: err.message,
+          path: err.path,
+          rule: err.rule,
+          hint: err.hint,
+          code: err.code,
+        });
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/live-folder') {
+      const picked = spawnSync(
+        'osascript',
+        ['-e', 'POSIX path of (choose folder with prompt "Save clone WAV files")'],
+        { encoding: 'utf8' },
+      );
+      if (picked.status !== 0) {
+        const canceled = /cancel/i.test(`${picked.stderr || ''} ${picked.stdout || ''}`);
+        return sendJson(res, canceled ? 200 : 400, {
+          ok: !canceled ? false : true,
+          canceled,
+          error: canceled ? 'Folder choice canceled' : 'Could not choose a folder',
+          code: canceled ? 'canceled' : 'bad_folder',
+        });
+      }
+      const folder = String(picked.stdout || '').trim().replace(/\/$/, '');
+      if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
+        return sendJson(res, 400, { ok: false, error: 'That folder is not available', code: 'bad_folder' });
+      }
+      return sendJson(res, 200, { ok: true, path: folder });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/live-voice') {
+      const body = await readBody(req);
+      try {
+        const { wav, text, voiceId } = await synthesizeLiveVoice({
+          text: body.text,
+          voiceId: body.voiceId,
+          lang: body.lang,
+          emotion: body.emotion,
+        });
+        let saved = null;
+        if (body.saveDir) {
+          const voices = listDramaVoices(loadTtsSettings().drama);
+          const label = voices.find((voice) => voice.id === voiceId)?.label || voiceId;
+          saved = saveLiveWav(body.saveDir, label, text, wav);
+        }
+        const filename = saved?.filename || 'clone.wav';
+        const headers = {
+          'Content-Type': 'audio/wav',
+          'Content-Length': wav.length,
+          'Cache-Control': 'no-store',
+          'Content-Disposition': `inline; filename="${filename.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        };
+        if (saved) {
+          headers['X-Live-Filename'] = encodeURIComponent(saved.filename);
+          headers['X-Live-Saved'] = encodeURIComponent(saved.file);
+          if (saved.mp3Name) headers['X-Live-Mp3'] = encodeURIComponent(saved.mp3Name);
+        }
+        res.writeHead(200, headers);
+        res.end(wav);
+      } catch (err) {
+        const client =
+          err.code === 'missing_text' ||
+          err.code === 'bad_text' ||
+          err.code === 'missing_voice' ||
+          err.code === 'unknown_voice' ||
+          err.code === 'missing_drama_voice' ||
+          err.code === 'bad_folder' ||
+          err.code === 'bad_audio';
+        sendJson(res, client ? 400 : 500, {
+          ok: false,
+          error: err.message,
+          path: err.path,
+          rule: err.rule,
+          hint: err.hint,
+          code: err.code,
+        });
+      }
+      return;
     }
 
     if (req.method === 'GET' && url.pathname === '/api/tts/voices') {

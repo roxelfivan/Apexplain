@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.1.9** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4` (plus **Exact Speech**, **Export WAV**, and multi-speaker casting).
+**v0.2.0** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -158,6 +158,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 - **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
 - **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports).
+- **Live voice** — top-bar booth: mic → on-device Cantonese transcript → Drama clone WAV/MP3 into a chosen folder (`Voice_first5.…`), with emotion presets and autoplay.
 - **Speakers / Exact Speech / Export WAV** — **Speakers** tab for multi-voice Kokoro/Drama; **Exact Speech** tab (`exact-speech.md`, Autogenerate from storyboard + emotions); toolbar **Export WAV** asks Exact Speech vs `script.md`, streams status, and previews in Output (`apexplain export <dir> --wav [--exact-speech]`).
 - **TTS models** — download Kokoro / Vocello / Drama on demand, Save to Disk, Load from a folder, and (for Drama) Start/Stop the local **MLX** server. Project `video.json` holds title/lang/size/voice plus optional `speakers`, `targetSeconds`, `motion`, `progress` and `chapters`.
 - **Twemoji / Assets** — Setup Twemoji for `"image":"emoji:…"` shortcodes; upload project photos under `assets/`. Autogenerate can vision-tag photos (MiniMax key) and place them; prefer photo-first layouts `split` / `figure` / rare `bleed`.

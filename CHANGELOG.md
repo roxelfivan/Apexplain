@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — 2026-12-07
+
+### Added
+- **Live voice** — top-bar view (no project required). Record one sentence on the Mac mic; on-device Speech Recognition (`zh-HK` Cantonese by default) then Drama clone synthesis. Autoplay toggle, Traditional Chinese emotion presets, folder picker that saves `Voice_first5.wav` plus a WhatsApp-friendly `.mp3`.
+- Local speech helper app bundle (`ApexplainSpeech.app`) so macOS TCC can grant Speech Recognition without a network STT service.
+
+### Changed
+- Docs / version bump to 0.2.0.
+
 ## 0.1.9 — 2026-12-04
 
 ### Added

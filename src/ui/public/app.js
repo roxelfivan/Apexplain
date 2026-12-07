@@ -2950,6 +2950,314 @@ function wireTtsSettings() {
 
 wireTtsSettings();
 
+let liveRecording = false;
+let liveRecorder = null;
+let liveStream = null;
+let liveChunks = [];
+let liveCloneUrl = '';
+let liveTakeUrl = '';
+let liveRequestId = 0;
+let liveSaveDir = '';
+
+function setLiveError(message) {
+  const el = $('liveError');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function setLiveStatus(text) {
+  const el = $('liveStatus');
+  if (el) el.textContent = text || '';
+}
+
+function syncLiveRecordButton() {
+  const btn = $('liveRecordBtn');
+  if (!btn) return;
+  if (liveRecording) {
+    btn.disabled = false;
+    btn.textContent = 'Stop';
+    btn.classList.add('recording');
+    return;
+  }
+  btn.textContent = 'Record';
+  btn.classList.remove('recording');
+  btn.disabled = !$('liveVoiceSelect')?.value;
+}
+
+function showLiveTranscript(text, { placeholder = true } = {}) {
+  const el = $('liveTranscript');
+  if (!el) return;
+  const line = String(text || '').trim();
+  el.textContent = line || (placeholder ? 'Words appear here while you speak.' : '…');
+}
+
+async function loadLiveVoices() {
+  const sel = $('liveVoiceSelect');
+  if (!sel) return;
+  const previous = sel.value;
+  const data = await api('/api/tts/voices');
+  const voices = (data.voices || []).filter((voice) => voice.id && voice.id !== 'none');
+  sel.innerHTML = '';
+  if (!voices.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No clones yet — import one in Settings';
+    sel.appendChild(opt);
+    syncLiveRecordButton();
+    return;
+  }
+  for (const voice of voices) {
+    const opt = document.createElement('option');
+    opt.value = voice.id;
+    const bits = [voice.label || voice.id];
+    if (!voice.ready) bits.push('missing audio');
+    opt.textContent = bits.join(' · ');
+    sel.appendChild(opt);
+  }
+  if (voices.some((voice) => voice.id === previous)) sel.value = previous;
+  syncLiveRecordButton();
+}
+
+function setLiveView(open) {
+  if (!open && liveRecording) {
+    liveRecording = false;
+    stopLiveCapture();
+    syncLiveRecordButton();
+    setLiveStatus('');
+  }
+  document.body.classList.toggle('live-open', open);
+  $('liveVoiceBtn')?.setAttribute('aria-pressed', open ? 'true' : 'false');
+  $('livePanel')?.classList.toggle('hidden', !open);
+  document.querySelector('.app')?.classList.toggle('hidden', open);
+  if (!open) return;
+  loadLiveVoices().catch((e) => setLiveError(e.message || 'Could not load voice clones'));
+}
+
+function stopLiveCapture() {
+  if (liveRecorder && liveRecorder.state !== 'inactive') {
+    try {
+      liveRecorder.stop();
+    } catch {
+      /* already stopped */
+    }
+  }
+  if (liveStream) {
+    for (const track of liveStream.getTracks()) track.stop();
+    liveStream = null;
+  }
+}
+
+function captureRecordingBlob(recorder) {
+  return new Promise((resolve) => {
+    const mime = recorder?.mimeType || 'audio/webm';
+    if (!recorder || recorder.state === 'inactive') {
+      resolve(new Blob(liveChunks, { type: mime }));
+      return;
+    }
+    recorder.addEventListener(
+      'stop',
+      () => resolve(new Blob(liveChunks, { type: mime })),
+      { once: true },
+    );
+    try {
+      recorder.stop();
+    } catch {
+      resolve(new Blob(liveChunks, { type: mime }));
+    }
+  });
+}
+
+async function startLiveRecord() {
+  setLiveError('');
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    setLiveError('This browser has no microphone recorder.');
+    return;
+  }
+  const voiceId = $('liveVoiceSelect')?.value || '';
+  if (!voiceId) {
+    setLiveError('Pick a voice clone.');
+    return;
+  }
+
+  liveRequestId += 1;
+  const recordBtn = $('liveRecordBtn');
+  if (recordBtn) recordBtn.disabled = true;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    syncLiveRecordButton();
+    setLiveError('Microphone permission is required.');
+    return;
+  }
+
+  liveChunks = [];
+  showLiveTranscript('', { placeholder: false });
+  setLiveStatus('Recording');
+  liveStream = stream;
+
+  const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : '';
+  liveRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  liveRecorder.addEventListener('dataavailable', (event) => {
+    if (event.data?.size) liveChunks.push(event.data);
+  });
+  liveRecorder.addEventListener('stop', () => {
+    if (!liveChunks.length) return;
+    const blob = new Blob(liveChunks, { type: liveRecorder?.mimeType || 'audio/webm' });
+    if (liveTakeUrl) URL.revokeObjectURL(liveTakeUrl);
+    liveTakeUrl = URL.createObjectURL(blob);
+    const take = $('liveTakeAudio');
+    if (!take) return;
+    take.src = liveTakeUrl;
+    take.pause();
+  });
+  liveRecorder.start();
+  liveRecording = true;
+  syncLiveRecordButton();
+}
+
+async function finishLiveRecord() {
+  const voiceId = $('liveVoiceSelect')?.value || '';
+  const lang = $('liveLang')?.value || 'zh-HK';
+  const recorder = liveRecorder;
+  liveRecording = false;
+  liveRecorder = null;
+  syncLiveRecordButton();
+  setLiveStatus('Transcribing on this Mac… allow Speech Recognition if macOS asks.');
+  setLiveError('');
+  const blob = await captureRecordingBlob(recorder);
+  if (liveStream) {
+    for (const track of liveStream.getTracks()) track.stop();
+    liveStream = null;
+  }
+  if (blob.size < 400) {
+    setLiveStatus('');
+    showLiveTranscript('');
+    setLiveError('No audio captured. Speak a sentence, then stop.');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/live-transcribe?lang=${encodeURIComponent(lang)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'application/octet-stream' },
+      body: blob,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.text) {
+      throw new Error(body.error || 'No words recognized. Speak a sentence, then stop.');
+    }
+    showLiveTranscript(body.text);
+    cloneLiveSentence(body.text, voiceId, lang);
+  } catch (e) {
+    setLiveStatus('');
+    setLiveError(e.message || 'Local transcription failed');
+  }
+}
+
+async function cloneLiveSentence(text, voiceId, lang) {
+  const requestId = ++liveRequestId;
+  setLiveStatus('Cloning…');
+  setLiveError('');
+  try {
+    const res = await fetch('/api/live-voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        voiceId,
+        lang,
+        saveDir: liveSaveDir || '',
+        emotion: $('liveEmotion')?.value || '',
+      }),
+    });
+    if (requestId !== liveRequestId) return;
+    if (!res.ok) {
+      let message = 'Clone failed';
+      try {
+        const body = await res.json();
+        if (body.error) message = body.error;
+      } catch {
+        /* keep the fallback */
+      }
+      throw new Error(message);
+    }
+    const bytes = await res.arrayBuffer();
+    if (requestId !== liveRequestId) return;
+    if (liveCloneUrl) URL.revokeObjectURL(liveCloneUrl);
+    liveCloneUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    const player = $('liveCloneAudio');
+    const link = $('liveCloneDownload');
+    if (player) player.src = liveCloneUrl;
+    const savedName = decodeURIComponent(res.headers.get('X-Live-Filename') || '');
+    const mp3Name = decodeURIComponent(res.headers.get('X-Live-Mp3') || '');
+    if (link) {
+      link.href = liveCloneUrl;
+      link.download = savedName || 'clone.wav';
+      link.classList.remove('hidden');
+    }
+    const savedNote = mp3Name
+      ? `Saved ${savedName}. Add ${mp3Name} in WhatsApp — WAV is not supported there.`
+      : savedName
+        ? `Saved ${savedName}`
+        : '';
+    const autoplay = !!$('liveAutoplay')?.checked;
+    if (autoplay && player) {
+      try {
+        await player.play();
+        setLiveStatus(savedNote ? `${savedNote} · playing` : 'Playing clone');
+      } catch {
+        setLiveStatus(savedNote || 'Clone ready');
+      }
+    } else {
+      player?.pause();
+      setLiveStatus(savedNote || 'Clone ready');
+    }
+  } catch (e) {
+    if (requestId !== liveRequestId) return;
+    setLiveStatus('');
+    setLiveError(e.message || 'Clone failed');
+  }
+}
+
+async function chooseLiveFolder() {
+  setLiveError('');
+  setLiveStatus('Choose a folder…');
+  const data = await api('/api/live-folder', { method: 'POST', body: '{}' });
+  if (data.canceled || !data.path) {
+    setLiveStatus(liveSaveDir ? '' : 'No folder selected');
+    return;
+  }
+  liveSaveDir = data.path;
+  const pathEl = $('liveFolderPath');
+  if (pathEl) pathEl.textContent = data.path;
+  setLiveStatus('');
+}
+
+function wireLiveVoice() {
+  $('liveVoiceBtn')?.addEventListener('click', () => {
+    const open = $('liveVoiceBtn')?.getAttribute('aria-pressed') !== 'true';
+    setLiveView(open);
+  });
+  $('liveVoiceSelect')?.addEventListener('change', () => syncLiveRecordButton());
+  $('liveFolderBtn')?.addEventListener('click', () => {
+    chooseLiveFolder().catch((e) => setLiveError(e.message || 'Could not choose a folder'));
+  });
+  $('liveRecordBtn')?.addEventListener('click', () => {
+    if (liveRecording) finishLiveRecord();
+    else startLiveRecord().catch((e) => setLiveError(e.message || 'Could not record'));
+  });
+}
+
+wireLiveVoice();
+
 refreshMeta()
   .then(refreshProjects)
   .then(() => applyRoute())
