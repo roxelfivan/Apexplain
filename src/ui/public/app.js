@@ -94,10 +94,11 @@ function syncTargetSecondsFromEditor() {
   }
 }
 
-/** Pull Phase 3 chrome flags (progress strip + chapters) from video.json. */
+/** Pull Phase 3 chrome flags + SoftIn slides opt-in from video.json. */
 function syncChromeFromEditor() {
   const chapters = $('chapters');
   const progress = $('progressChrome');
+  const slides = $('slidesLayouts');
   try {
     const video = parseVideoEditor();
     if (chapters) {
@@ -107,15 +108,21 @@ function syncChromeFromEditor() {
       chapters.value = list.join(', ');
     }
     if (progress) progress.checked = video.progress === true;
+    if (slides) {
+      const mode = String(video.visual || video.style || 'creative').toLowerCase();
+      // Default No: HyperFrames Visual beats dominate unless SoftIn slides is explicitly on.
+      slides.checked = mode === 'slides' || mode === 'slide' || mode === 'classic';
+    }
   } catch {
     /* leave inputs as-is while JSON is mid-edit */
   }
 }
 
-/** Write chrome flags from the UI into video.json. */
+/** Write chrome flags + SoftIn slides opt-in from the UI into video.json. */
 function syncChromeToEditor() {
   const chapters = $('chapters');
   const progress = $('progressChrome');
+  const slides = $('slidesLayouts');
   let video;
   try {
     video = parseVideoEditor();
@@ -129,6 +136,9 @@ function syncChromeToEditor() {
   if (list.length) video.chapters = list;
   else delete video.chapters;
   video.progress = Boolean(progress?.checked);
+  // Unchecked (default) → creative HyperFrames; checked → SoftIn slides.
+  video.visual = slides?.checked ? 'slides' : 'creative';
+  delete video.style;
   $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
 }
 
@@ -494,29 +504,37 @@ function hideWavPreview() {
   bar?.classList.add('hidden');
 }
 
-function refreshWavPreview({ url, duration, filename, autoplay = false } = {}) {
+function refreshWavPreview({
+  url,
+  duration,
+  filename,
+  autoplay = false,
+  format = 'wav',
+} = {}) {
   const player = $('wavPlayer');
   const bar = $('wavPlayerBar');
   const link = $('wavDownloadLink');
   const label = $('wavPlayerLabel');
   if (!player || !current) return;
+  const kind = format === 'mp3' ? 'mp3' : 'wav';
   const src =
     url ||
-    `/api/projects/${encodeURIComponent(current)}/script.wav?t=${Date.now()}`;
+    `/api/projects/${encodeURIComponent(current)}/script.${kind}?t=${Date.now()}`;
   const downloadUrl = src.includes('?') ? `${src}&download=1` : `${src}?download=1`;
   player.src = src;
   player.classList.add('visible');
   player.load();
+  const kindLabel = kind === 'mp3' ? 'MP3' : 'WAV';
   if (label) {
     label.textContent =
       duration != null
-        ? `Narration WAV (${Number(duration).toFixed(1)}s)`
-        : 'Narration WAV';
+        ? `Narration ${kindLabel} (${Number(duration).toFixed(1)}s)`
+        : `Narration ${kindLabel}`;
   }
   if (link) {
     link.href = downloadUrl;
-    link.download = filename || `${current}.wav`;
-    link.textContent = 'Download WAV';
+    link.download = filename || `${current}.${kind}`;
+    link.textContent = `Download ${kindLabel}`;
   }
   bar?.classList.remove('hidden');
   revealOutput();
@@ -1479,6 +1497,32 @@ function askExportSpeechSource() {
     const modal = $('exportSpeechModal');
     const exactBtn = $('exportSpeechExact');
     const hasExact = exactSpeechEditorActive();
+    // #region agent log
+    {
+      const el = $('exactSpeechEditor');
+      const raw = String(el?.value || '');
+      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+        body: JSON.stringify({
+          sessionId: '01dbbf',
+          runId: 'post-fix',
+          hypothesisId: 'A',
+          location: 'app.js:askExportSpeechSource',
+          message: 'export speech source gate',
+          data: {
+            hasExact,
+            hasModal: !!modal,
+            exactLen: raw.trim().length,
+            exactHasHeading: /^##\s+\S+/m.test(raw.replace(/<!--[\s\S]*?-->/g, '')),
+            exactHead: raw.trim().slice(0, 120),
+            project: current || null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+    }
+    // #endregion
     if (!modal || !hasExact) {
       resolve('script');
       return;
@@ -1512,19 +1556,60 @@ function askExportSpeechSource() {
 function exactSpeechEditorActive() {
   const el = $('exactSpeechEditor');
   if (!el) return false;
+  // Match server: any non-empty Exact Speech body (## scenes or free-form prose).
   const stripped = String(el.value || '')
     .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/^#[^#\n].*$/gm, '')
     .trim();
-  return /^##\s+\S+/m.test(stripped);
+  return stripped.length > 0;
 }
 
-function runExportWavStream({ force = false, speechSource = 'script', signal } = {}) {
+/** @returns {Promise<'wav'|'mp3'|null>} */
+function askExportAudioFormat() {
+  return new Promise((resolve) => {
+    const modal = $('exportFormatModal');
+    if (!modal) {
+      resolve('wav');
+      return;
+    }
+    const finish = (choice) => {
+      modal.classList.add('hidden');
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(choice);
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') finish(null);
+    };
+    $('exportFormatCancel')?.addEventListener('click', () => finish(null), { once: true });
+    $('exportFormatClose')?.addEventListener('click', () => finish(null), { once: true });
+    $('exportFormatWav')?.addEventListener('click', () => finish('wav'), { once: true });
+    $('exportFormatMp3')?.addEventListener('click', () => finish('mp3'), { once: true });
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+    modal.classList.remove('hidden');
+  });
+}
+
+function runExportWavStream({
+  force = false,
+  speechSource = 'script',
+  format = 'wav',
+  signal,
+} = {}) {
   return new Promise(async (resolve, reject) => {
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(current)}/export/wav-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: !!force, speechSource }),
+        body: JSON.stringify({
+          force: !!force,
+          speechSource,
+          format: format === 'mp3' ? 'mp3' : 'wav',
+        }),
         signal,
       });
       if (!res.ok || !res.body) {
@@ -1638,39 +1723,76 @@ async function exportWav() {
       if (btn) btn.disabled = false;
       return;
     }
+    const audioFormat = await askExportAudioFormat();
+    // #region agent log
+    {
+      const el = $('exactSpeechEditor');
+      const raw = String(el?.value || '');
+      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+        body: JSON.stringify({
+          sessionId: '01dbbf',
+          runId: 'post-fix',
+          hypothesisId: 'A',
+          location: 'app.js:exportWav',
+          message: 'exportWav speechSource+format chosen',
+          data: {
+            speechSource,
+            audioFormat,
+            hasExact: exactSpeechEditorActive(),
+            exactLen: raw.trim().length,
+            exactHead: raw.trim().slice(0, 120),
+            project: current || null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+    }
+    // #endregion
+    if (audioFormat == null) {
+      if (btn) btn.disabled = false;
+      return;
+    }
     clearLog();
     hideWavPreview();
-    setOutputStatus('exporting wav…', 'busy');
+    setOutputStatus(audioFormat === 'mp3' ? 'exporting mp3…' : 'exporting wav…', 'busy');
     revealOutput();
     makeAbort = new AbortController();
     setMakeRunning(true);
     if (speechSource === 'exact') {
-      log('Export WAV from Exact Speech…');
+      log(`Export ${audioFormat.toUpperCase()} from Exact Speech…`);
     } else {
       const hasVoice = await projectHasVoiceChunks();
-      if (!hasVoice) log('No voice yet — synthesizing from script.md, then exporting WAV…');
-      else log('Building soundtrack WAV from script.md…');
+      if (!hasVoice) {
+        log(`No voice yet — synthesizing from script.md, then exporting ${audioFormat.toUpperCase()}…`);
+      } else {
+        log(`Building soundtrack ${audioFormat.toUpperCase()} from script.md…`);
+      }
     }
     const data = await runExportWavStream({
       speechSource,
+      format: audioFormat,
       signal: makeAbort.signal,
     });
+    const kind = data.format === 'mp3' || audioFormat === 'mp3' ? 'mp3' : 'wav';
     const previewUrl =
-      (data.url || `/api/projects/${encodeURIComponent(current)}/script.wav`) +
+      (data.url || `/api/projects/${encodeURIComponent(current)}/script.${kind}`) +
       `?t=${Date.now()}`;
     refreshWavPreview({
       url: previewUrl,
       duration: data.duration,
-      filename: `${current}.wav`,
+      filename: `${current}.${kind}`,
+      format: kind,
       autoplay: true,
     });
-    setOutputStatus('wav ready', 'ok');
+    setOutputStatus(kind === 'mp3' ? 'mp3 ready' : 'wav ready', 'ok');
     log(
-      `Exported WAV` +
+      `Exported ${kind.toUpperCase()}` +
         (data.speechSource ? ` [${data.speechSource}]` : '') +
         (data.duration != null ? ` (${Number(data.duration).toFixed(1)}s)` : '') +
         (data.file ? ` → ${data.file}` : '') +
-        ' — preview below (or Download WAV)',
+        ` — preview below (or Download ${kind.toUpperCase()})`,
       'ok',
     );
     revealOutput();
@@ -1939,6 +2061,9 @@ if ($('chapters')) {
 }
 if ($('progressChrome')) {
   $('progressChrome').addEventListener('change', () => syncChromeToEditor());
+}
+if ($('slidesLayouts')) {
+  $('slidesLayouts').addEventListener('change', () => syncChromeToEditor());
 }
 if ($('speakersAddBtn')) {
   $('speakersAddBtn').addEventListener('click', () => {

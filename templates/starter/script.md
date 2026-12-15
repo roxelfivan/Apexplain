@@ -2,12 +2,15 @@
 
 > One "##" block per scene. The id after "##" must match a key in scenes.json.
 > [#name] marks a cue, [pause 0.5] adds silence, {API|A P I} shows "API" but says "A P I".
+> Speakers tab cast: ## scene {speaker=id} or @id: line for every Speakers id.
 
-## intro
+## intro {speaker=host}
 This short video explains {{title}} in plain language.
 
 ## main
-Here is the first idea. Then a second idea. Finally a third idea.
+@host: Here is the first idea.
+@guest: Then a second idea from another voice.
+@host: Finally a third idea.
 
-## outro {hold=1.5}
+## outro {speaker=host, hold=1.5}
 That is the main point in one short sentence.

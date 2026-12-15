@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+## 0.2.2 — 2026-12-15
+
+### Changed
+- Version bump to 0.2.2.
+
+## 0.2.1 — 2026-12-15
+
+### Fixed
+- **Speakers casting** — Autogenerate always treats Speakers-tab ids as required cast; after the LLM draft, a deterministic stamp ensures `script.md` / Exact Speech include `## scene {speaker=id}` or `@id:` for every Speakers id. Make/voice refuse scripts that omit Speakers-tab ids or invent extras when Drama/Kokoro voice maps are set.
+- **TTS engine** — when Speakers map Drama/Kokoro clones, make prefers that engine over Vocello so per-speaker voices are honored.
+- **Twemoji in HyperFrames** — `emoji:1f389`-style refs copy local Twemoji SVGs into the composition and render as `<img>` (no more hex/shortcode text on screen).
+
+### Changed
+- **HyperFrames-first motion** — creative compile fires denser leap-creative-style GSAP (reveal + pulse + kick per sentence/item); Autogenerate prioritizes Visual beats / animatable points before script/voice.
+- **Video render engine** — `make` compiles a **creative HyperFrames** composition (kinetic GSAP from scene content + narration + bundled transition SFX) and captures MP4 via `@hyperframes/producer` (local Chrome + FFmpeg), then muxes the soundtrack. Opt into SoftIn cards with `"visual":"slides"`. Canvas (`@napi-rs/canvas`) remains for layout QA and `preview` stills.
+- **UI** — Project tab **HyperFrames look** (creative / slides); scenes tab labeled **Visual beats**.
+- **Node** engines bump to `>=22.19.0` (HyperFrames requirement).
+- One-time `npm run setup:hyperframes` / `apexplain setup hyperframes` downloads Chrome for Testing; compositions vendor GSAP locally (no CDN). Env: `APEXPLAIN_CHROME`, `APEXPLAIN_HYPERFRAMES=mock` (tests).
+- Starter `script.md` templates include Speakers cast markup for host/guest.
+
 ## 0.2.0 — 2026-12-07
 
 ### Added

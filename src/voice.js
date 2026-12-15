@@ -12,7 +12,7 @@ import { loadSpeechEngine } from './tts/index.js';
 import {
   KOKORO_VOICES,
   loadTtsSettings,
-  resolveTtsEngine,
+  resolveProjectTtsEngine,
   ttsCacheFingerprint,
 } from './tts/config.js';
 import { DRAMA_MODEL } from './tts/drama.js';
@@ -44,27 +44,160 @@ export function collectSpeakerIds(script, video = {}) {
   return [...ids].sort();
 }
 
+/** Speakers ids missing from script.md ({speaker=} / @id:). */
+export function findMissingSpeakerCast(scriptMd, speakerIds = []) {
+  const text = String(scriptMd || '');
+  const missing = [];
+  for (const id of speakerIds) {
+    const sid = normalizeSpeakerId(id);
+    if (!sid) continue;
+    const reAttr = new RegExp(`\\{speaker\\s*=\\s*${sid}\\b`, 'i');
+    const reAt = new RegExp(`@${sid}\\s*:`, 'i');
+    if (!reAttr.test(text) && !reAt.test(text)) missing.push(sid);
+  }
+  return missing;
+}
+
 /**
- * Validate speaker ids against the active TTS engine / project speakers map.
- * Throws ApexError when Drama refs are missing; returns notes for soft warnings.
+ * Deterministically ensure every Speakers-tab id appears in script.md
+ * via ## scene {speaker=id} and/or @id: lines. Used after Autogenerate
+ * so casting does not depend on the LLM alone.
+ */
+export function applySpeakerCastToScript(scriptMd, speakerIds = []) {
+  const ids = [...new Set((speakerIds || []).map((id) => normalizeSpeakerId(id)).filter(Boolean))];
+  const original = String(scriptMd || '');
+  if (!ids.length) return { script: original, changed: false, applied: [] };
+  if (!findMissingSpeakerCast(original, ids).length) {
+    return { script: original, changed: false, applied: [] };
+  }
+
+  const headingRe = /^##\s+([^\s{]+)\s*(?:\{([^}]*)\})?\s*$/;
+  const lines = original.split('\n');
+  const sceneLineIdx = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (headingRe.test(lines[i].trim())) sceneLineIdx.push(i);
+  }
+  if (!sceneLineIdx.length) return { script: original, changed: false, applied: [] };
+
+  const applied = [];
+  const missing = findMissingSpeakerCast(lines.join('\n'), ids);
+  const queue = missing.slice();
+  let rr = 0;
+
+  for (const li of sceneLineIdx) {
+    const trimmed = lines[li].trim();
+    const m = headingRe.exec(trimmed);
+    if (!m) continue;
+    if (/\bspeaker\s*=/i.test(trimmed)) continue;
+    const sid = queue.length ? queue.shift() : ids[rr++ % ids.length];
+    const sceneId = m[1];
+    const attrs = (m[2] || '').trim();
+    const merged = attrs ? `speaker=${sid}, ${attrs}` : `speaker=${sid}`;
+    lines[li] = `## ${sceneId} {${merged}}`;
+    applied.push(sid);
+  }
+
+  let out = lines.join('\n');
+  let still = findMissingSpeakerCast(out, ids);
+  for (let s = 0; s < still.length; s++) {
+    const sid = still[s];
+    // Prefer a scene that does not already mention this id; fall back to scene 0.
+    const hi = sceneLineIdx[Math.min(s + 1, sceneLineIdx.length - 1)] ?? sceneLineIdx[0];
+    let insertAt = hi + 1;
+    while (
+      insertAt < lines.length &&
+      (!lines[insertAt].trim() ||
+        lines[insertAt].trim().startsWith('>') ||
+        lines[insertAt].trim().startsWith('#'))
+    ) {
+      insertAt++;
+    }
+    if (insertAt < lines.length && !/^##\s+/.test(lines[insertAt].trim())) {
+      if (!new RegExp(`@${sid}\\s*:`, 'i').test(lines[insertAt])) {
+        lines[insertAt] = `@${sid}: ${lines[insertAt].replace(/^@[a-z0-9-]+:\s*/i, '')}`;
+        applied.push(sid);
+      }
+    } else {
+      // No narration yet — set scene default speaker on the heading.
+      const trimmed = lines[hi].trim();
+      const m = headingRe.exec(trimmed);
+      if (m && !/\bspeaker\s*=/i.test(trimmed)) {
+        const attrs = (m[2] || '').trim();
+        const merged = attrs ? `speaker=${sid}, ${attrs}` : `speaker=${sid}`;
+        lines[hi] = `## ${m[1]} {${merged}}`;
+        applied.push(sid);
+      }
+    }
+    out = lines.join('\n');
+  }
+
+  out = lines.join('\n');
+  const left = findMissingSpeakerCast(out, ids);
+  return {
+    script: out,
+    changed: applied.length > 0,
+    applied: [...new Set(applied)],
+    missing: left,
+  };
+}
+
+/**
+ * Validate Speakers-tab cast vs script markup and engine voice maps.
+ * Throws when Speakers are configured but script casting is incomplete/extra,
+ * or when Drama/Kokoro refs are missing.
  */
 export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {}) {
   const { script, video } = project;
-  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
-  const speakerIds = collectSpeakerIds(script, video);
-  const notes = [];
-  if (!speakerIds.length) return { ok: true, speakerIds, notes };
-
+  const engine = resolveProjectTtsEngine(video, ttsCfg);
   const speakersMap =
     video.speakers && typeof video.speakers === 'object' && !Array.isArray(video.speakers)
       ? video.speakers
       : {};
+  const configured = Object.keys(speakersMap)
+    .map((id) => normalizeSpeakerId(id))
+    .filter(Boolean)
+    .sort();
+  const speakerIds = collectSpeakerIds(script, video);
+  const notes = [];
+
+  // Speakers tab is the cast source of truth when the script uses speaker markup
+  // or when Speakers map real Drama/Kokoro voices (not drama:"none" placeholders).
+  const hasVoiceMaps = configured.some((id) => {
+    const e = speakersMap[id] || {};
+    const drama = normalizeSpeakerId(e.drama);
+    const kokoro = String(e.kokoro || '').trim();
+    return (drama && drama !== 'none') || Boolean(kokoro);
+  });
+  const castingActive = speakerIds.length > 0 || hasVoiceMaps;
+  if (configured.length && castingActive) {
+    const missing = configured.filter((id) => !speakerIds.includes(id));
+    const extras = speakerIds.filter((id) => !configured.includes(id));
+    // #region agent log
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:checkProjectSpeakers',message:'Speakers tab vs script cast check',data:{engine,configured,speakerIds,missing,extras,hasVoiceMaps,castingActive,dramaMapped:configured.map((id)=>({id,drama:speakersMap[id]?.drama||null,kokoro:speakersMap[id]?.kokoro||null}))},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
+    // #endregion
+    if (missing.length || extras.length) {
+      const bits = [];
+      if (missing.length) bits.push(`missing cast for Speakers-tab id(s): ${missing.join(', ')}`);
+      if (extras.length) bits.push(`script uses id(s) not in Speakers tab: ${extras.join(', ')}`);
+      throw new ApexError(
+        `voice must stay confined to Speakers tab — ${bits.join('; ')}. Add ## scene {speaker=id} or @id: for every Speakers id (${configured.join(', ')}).`,
+        {
+          code: 'bad_speaker',
+          path: 'script.md',
+          rule: 'speakers_cast',
+          hint: 'Run Autogenerate with Speakers configured, or edit script.md so every Speakers-tab id appears as {speaker=} / @id:.',
+        },
+      );
+    }
+  }
+
+  if (!speakerIds.length) return { ok: true, speakerIds, notes, engine };
 
   if (engine === 'vocello') {
     notes.push(
-      `speakers ${speakerIds.join(', ')} ignored — Vocello uses a single designed voice`,
+      `speakers ${speakerIds.join(', ')} ignored — Vocello uses a single designed voice (map Drama/Kokoro on Speakers to use per-speaker voices)`,
     );
-    return { ok: true, speakerIds, notes };
+    return { ok: true, speakerIds, notes, engine };
   }
 
   if (engine === 'kokoro') {
@@ -86,7 +219,7 @@ export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {
         },
       );
     }
-    return { ok: true, speakerIds, notes };
+    return { ok: true, speakerIds, notes, engine };
   }
 
   // Drama: each speaker id (or mapped drama voice) must exist in the library / presets.
@@ -118,7 +251,7 @@ export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {
       },
     );
   }
-  return { ok: true, speakerIds, notes };
+  return { ok: true, speakerIds, notes, engine };
 }
 
 export function voicePaths(project, id, { subdir = 'voice' } = {}) {
@@ -148,7 +281,7 @@ export function sceneVoiceChunks(scene, video) {
 
 /** Cache / hash metadata for the active TTS engine (single source of truth). */
 export function engineMetaFor(video, ttsCfg = loadTtsSettings()) {
-  const engine = resolveTtsEngine(video.lang || 'en', ttsCfg);
+  const engine = resolveProjectTtsEngine(video, ttsCfg);
   return {
     engine,
     model: engine === 'drama' ? DRAMA_MODEL : engine === 'vocello' ? 'vocello' : TTS_MODEL,
@@ -223,6 +356,9 @@ export function resolveChunkVoice(video, engine, ttsCfg = loadTtsSettings(), spe
   }
 
   // Vocello: single designed voice — ignore per-speaker casting.
+  // #region agent log
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:resolveChunkVoice',message:'Vocello chunk voice forced to narrator',data:{engine,speakerId:sid,entry,narrator,ignoredDrama:entry?.drama||null,ignoredKokoro:entry?.kokoro||null},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
+  // #endregion
   return narrator;
 }
 
@@ -241,7 +377,7 @@ export function speechHash(scene, chunks, video, engineMeta = {}) {
   const ttsCfg = loadTtsSettings();
   const ttsFp = engineMeta.ttsFingerprint || ttsCacheFingerprint(ttsCfg);
   const lang = video.lang || 'en';
-  const engine = engineMeta.engine || resolveTtsEngine(lang, ttsCfg);
+  const engine = engineMeta.engine || resolveProjectTtsEngine(video, ttsCfg);
   const effectiveVoice = resolveNarrationVoice(video, engine, {
     kokoro: { voice: ttsFp.kokoroVoice || ttsCfg.kokoro?.voice, speed: ttsFp.kokoroSpeed },
   });
@@ -340,7 +476,7 @@ async function renderScene({
   const sr = TTS_SAMPLE_RATE;
   const ttsCfg = tts?.ttsSettings || loadTtsSettings();
   const lang = video.lang || 'en';
-  const engine = tts?.engine || resolveTtsEngine(lang, ttsCfg);
+  const engine = tts?.engine || resolveProjectTtsEngine(video, ttsCfg);
   const speed = resolveNarrationSpeed(video, engine, ttsCfg);
   const voice = resolveNarrationVoice(video, engine, ttsCfg);
   const pieces = [];
@@ -364,6 +500,20 @@ async function renderScene({
   const audioByCi = new Map();
   if (speakIdx.length && tts) {
     const texts = speakIdx.map((i) => ttsTextFor(chunks[i].text));
+    const speakerPerChunk = speakIdx.map((ci) => {
+      const speakerId =
+        normalizeSpeakerId(chunks[ci].speakerId) ||
+        normalizeSpeakerId(scene?.attrs?.speaker) ||
+        '';
+      return {
+        ci,
+        speakerId,
+        resolvedVoice: resolveChunkVoice(video, engine, ttsCfg, speakerId),
+      };
+    });
+    // #region agent log
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:synthesize',message:'Per-chunk Speakers voice resolution',data:{sceneId:scene.id,engine,voice,speed,chunkCount:speakIdx.length,speakers:video.speakers||null,speakerPerChunk},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
+    // #endregion
     if (engine === 'vocello' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
       throwIfAborted(signal);
       log(`voice ${scene.id}: generating ${speakIdx.length} chunks (shared Vocello seed)…`);
@@ -379,14 +529,11 @@ async function renderScene({
       for (let j = 0; j < speakIdx.length; j++) {
         throwIfAborted(signal);
         const ci = speakIdx[j];
-        const speakerId =
-          normalizeSpeakerId(chunks[ci].speakerId) ||
-          normalizeSpeakerId(scene?.attrs?.speaker) ||
-          '';
-        const chunkVoice = resolveChunkVoice(video, engine, ttsCfg, speakerId);
+        const speakerId = speakerPerChunk[j].speakerId;
+        const chunkVoice = speakerPerChunk[j].resolvedVoice;
         const voiceTag =
           engine === 'drama' && speakerId
-            ? ` speaker=${speakerId}`
+            ? ` speaker=${speakerId}→${chunkVoice}`
             : engine === 'kokoro' && speakerId && chunkVoice !== voice
               ? ` voice=${chunkVoice}`
               : '';
@@ -518,6 +665,33 @@ export async function synthesize(
       todo.push({ scene, chunks, hash });
     }
   }
+
+  // #region agent log
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+    body: JSON.stringify({
+      sessionId: '01dbbf',
+      runId: 'pre-fix',
+      hypothesisId: 'C',
+      location: 'voice.js:synthesize',
+      message: 'synthesize plan',
+      data: {
+        voiceSubdir: subdir,
+        force: !!force,
+        sceneIds: script.scenes.map((s) => s.id),
+        todo: todo.map((t) => ({
+          id: t.scene.id,
+          chunkCount: t.chunks.length,
+          firstChunk: String(t.chunks[0]?.text || '').slice(0, 120),
+          spokenHead: String(t.scene.spoken || t.scene.text || '').slice(0, 120),
+        })),
+        cachedIds: Object.keys(result),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
 
   if (!todo.length) return result;
 

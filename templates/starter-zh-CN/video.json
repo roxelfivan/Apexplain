@@ -3,6 +3,7 @@
   "lang": "zh-CN",
   "size": "{{size}}",
   "theme": "{{theme}}",
+  "visual": "creative",
   "voice": "drama",
   "fps": 30,
   "lead": 0.4,

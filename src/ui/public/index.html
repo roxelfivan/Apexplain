@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#f4efe4" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14110c" media="(prefers-color-scheme: dark)" />
     <title>Apexplain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -140,8 +141,8 @@
           <div>
             <p>
               <span class="empty-lead">No project yet</span>
-              Create one, then edit <code>video.json</code>, <code>script.md</code>, and
-              <code>scenes.json</code> here.
+              Create one, then edit narration (<code>script.md</code>) and visual beats
+              (<code>scenes.json</code>). Make renders a kinetic HyperFrames composition.
             </p>
             <p class="muted">After Create, the editor opens automatically.</p>
             <button id="emptyOpenNav" type="button" class="primary empty-cta">Create a project</button>
@@ -183,8 +184,9 @@
 
           <p class="hint">
             Edit the tabs below, click <strong>Save</strong>, then <strong>Make video</strong>.
-            <strong>Autogenerate</strong> uses the LLM in <strong>Settings</strong> (local Gemma or MiniMax) to rewrite
-            script + scenes from the title — and from <code>storyboard.md</code> when that tab is non-empty.
+            Make compiles a <strong>HyperFrames</strong> kinetic film (GSAP motion + narration + transition SFX).
+            <strong>Autogenerate</strong> fills <code>script.md</code> + scene content from the title (or
+            <code>storyboard.md</code>).
           </p>
 
           <div class="tabs" role="tablist" aria-label="Project files">
@@ -201,7 +203,7 @@
               Speakers
             </button>
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
-              scenes.json
+              Visual beats
             </button>
             <button type="button" class="tab" role="tab" id="tab-exact-speech" data-tab="exact-speech" aria-controls="panel-exact-speech" aria-selected="false" tabindex="-1">
               Exact Speech
@@ -234,6 +236,14 @@
                 </label>
                 <p id="targetSecondsHint" class="hint">
                   Set when you create the project. Autogenerate uses this box for script length; dry-run compares against it.
+                </p>
+                <label class="check-row" for="slidesLayouts">
+                  <input id="slidesLayouts" type="checkbox" autocomplete="off" aria-describedby="slidesLayoutsHint" />
+                  <span>SoftIn slide layouts</span>
+                </label>
+                <p id="slidesLayoutsHint" class="hint">
+                  Off by default — Visual beats use HyperFrames kinetic film (HTML clips + GSAP). Tick only to
+                  opt into older SoftIn card layouts (<code>video.json</code> → <code>"visual":"slides"</code>).
                 </p>
                 <label for="chapters"
                   >Chapters (comma-separated)
@@ -310,12 +320,16 @@
               </div>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-scenes" data-panel="scenes" aria-labelledby="tab-scenes" hidden>
-              <label for="scenesEditor">On-screen layouts — keys must match script scene ids</label>
+              <label for="scenesEditor"
+                >Visual beat content (<code>scenes.json</code>) — keys must match script scene ids. HyperFrames
+                Creative (default) uses free-form <code>html</code> + declarative <code>tweens</code> per scene.
+                SoftIn <code>layout</code> only when the SoftIn slide layouts checkbox is on.</label
+              >
               <textarea id="scenesEditor" spellcheck="false" autocomplete="off"></textarea>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-exact-speech" data-panel="exact-speech" aria-labelledby="tab-exact-speech" hidden>
               <label for="exactSpeechEditor"
-                >Exact Speech — same format as script.md. Autogenerate fills this from storyboard wording + emotions/pauses. Export WAV can adopt it.</label
+                >Exact Speech — free-form wording or script.md ## scenes. Autogenerate fills this from storyboard + emotions/pauses. Export WAV can speak this exactly.</label
               >
               <textarea id="exactSpeechEditor" spellcheck="true" autocomplete="off"></textarea>
             </div>
@@ -525,7 +539,7 @@
       <div class="modal-card make-voice-card">
         <div class="modal-head">
           <div>
-            <p class="eyebrow">Export WAV</p>
+            <p class="eyebrow">Export audio</p>
             <h2 id="exportSpeechTitle">Speech source</h2>
           </div>
           <button id="exportSpeechClose" type="button" class="icon-btn" aria-label="Cancel">
@@ -536,7 +550,7 @@
         </div>
         <div class="modal-body">
           <p class="hint" id="exportSpeechHint">
-            Exact Speech has narration ready. Use those exact wordings for the WAV, or keep
+            Exact Speech has narration ready. Use those exact wordings, or keep
             <code>script.md</code>?
           </p>
         </div>
@@ -547,6 +561,35 @@
           </button>
           <button id="exportSpeechExact" type="button" class="primary" title="Synthesize from Exact Speech tab">
             Use Exact Speech
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="exportFormatModal" class="modal hidden" role="dialog" aria-labelledby="exportFormatTitle" aria-modal="true">
+      <div class="modal-card make-voice-card">
+        <div class="modal-head">
+          <div>
+            <p class="eyebrow">Export audio</p>
+            <h2 id="exportFormatTitle">File format</h2>
+          </div>
+          <button id="exportFormatClose" type="button" class="icon-btn" aria-label="Cancel">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="exportFormatHint">
+            WAV is highest quality for editing. MP3 is smaller and works in WhatsApp.
+          </p>
+        </div>
+        <div class="modal-foot make-voice-actions">
+          <button id="exportFormatCancel" type="button" class="secondary">Cancel</button>
+          <button id="exportFormatWav" type="button" class="secondary" title="Write out/script.wav">
+            WAV
+          </button>
+          <button id="exportFormatMp3" type="button" class="primary" title="Write out/script.mp3 (also keeps WAV)">
+            MP3
           </button>
         </div>
       </div>

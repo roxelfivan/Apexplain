@@ -3,6 +3,7 @@
   "lang": "zh-HK",
   "size": "{{size}}",
   "theme": "{{theme}}",
+  "visual": "creative",
   "voice": "vocello",
   "fps": 30,
   "lead": 0.4,

@@ -1,9 +1,11 @@
 /**
  * Export the script narration as a single WAV (timeline-accurate soundtrack).
  */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from './errors.js';
+import { ffmpegPath } from './ffmpeg.js';
 import { makeVoiceOnly } from './make.js';
 import { displayPath, loadProject } from './project.js';
 import { parseScript } from './script.js';
@@ -11,12 +13,34 @@ import { buildSoundtrack } from './soundtrack.js';
 import { buildMeasuredTimeline } from './timeline.js';
 import { voicePaths } from './voice.js';
 
-/** True when exact-speech.md has real ## scene content (not only comments/stub). */
-export function exactSpeechIsActive(text) {
-  const stripped = String(text || '')
+/** Strip comments + H1 titles; leftover body is real Exact Speech content. */
+export function exactSpeechBody(text) {
+  return String(text || '')
     .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/^#[^#\n].*$/gm, '')
     .trim();
-  return /^##\s+\S+/m.test(stripped);
+}
+
+/** True when Exact Speech has spoken content (## scenes or free-form prose). */
+export function exactSpeechIsActive(text) {
+  return exactSpeechBody(text).length > 0;
+}
+
+/**
+ * Exact Speech may be script.md-format (## scenes) or free-form prose.
+ * Plain prose is wrapped into one ## scene so TTS/export can parse it.
+ */
+export function normalizeExactSpeechMarkdown(raw, fallbackSceneId = 'exact') {
+  const body = exactSpeechBody(raw);
+  if (!body) return '';
+  if (/^##\s+\S+/m.test(body)) {
+    return body.endsWith('\n') ? body : `${body}\n`;
+  }
+  const id = String(fallbackSceneId || 'exact')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w.-]+/g, '') || 'exact';
+  return `## ${id}\n\n${body}\n`;
 }
 
 /**
@@ -31,28 +55,53 @@ export function projectWithExactSpeech(dir) {
       code: 'missing_exact_speech',
       path: 'exact-speech.md',
       rule: 'required',
-      hint: 'Autogenerate with a storyboard, or paste script.md-format narration into Exact Speech.',
+      hint: 'Paste the exact wording (free-form or ## scene blocks), or Autogenerate from a storyboard.',
     });
   }
+  const fallbackId = project.script.scenes[0]?.id || 'exact';
+  const normalized = normalizeExactSpeechMarkdown(raw, fallbackId);
   let script;
   try {
-    script = parseScript(raw);
+    script = parseScript(normalized);
   } catch (e) {
     throw new ApexError(`Exact Speech parse failed: ${e.message}`, {
       code: 'bad_exact_speech',
       path: 'exact-speech.md',
       rule: 'script',
-      hint: e.hint || 'Use the same format as script.md (## scene-id blocks).',
+      hint: e.hint || 'Use free-form wording, or the same ## scene-id format as script.md.',
     });
   }
   if (!script.scenes?.length) {
-    throw new ApexError('Exact Speech has no ## scenes', {
+    throw new ApexError('Exact Speech has no spoken scenes', {
       code: 'bad_exact_speech',
       path: 'exact-speech.md',
       rule: 'scenes',
     });
   }
   return { ...project, script, speechSource: 'exact' };
+}
+
+/** Convert a WAV on disk to MP3 (WhatsApp-friendly) via ffmpeg. */
+export function wavToMp3(wavFile, mp3File = String(wavFile).replace(/\.wav$/i, '.mp3')) {
+  if (!wavFile || !fs.existsSync(wavFile)) {
+    throw new ApexError('missing WAV for MP3 convert', {
+      code: 'missing_file',
+      path: wavFile || 'script.wav',
+      rule: 'exists',
+    });
+  }
+  const encoded = spawnSync(
+    ffmpegPath(),
+    ['-hide_banner', '-y', '-i', wavFile, '-codec:a', 'libmp3lame', '-q:a', '4', mp3File],
+    { encoding: 'utf8' },
+  );
+  if (encoded.status !== 0 || !fs.existsSync(mp3File)) {
+    throw new ApexError(
+      `Could not make MP3: ${String(encoded.stderr || encoded.error?.message || 'ffmpeg failed').slice(-200)}`,
+      { code: 'bad_audio', path: path.basename(mp3File), rule: 'ffmpeg' },
+    );
+  }
+  return mp3File;
 }
 
 /**
@@ -111,14 +160,48 @@ export async function exportScriptWav(
     synthesize = true,
     signal,
     speechSource = 'script',
+    format = 'wav',
   } = {},
 ) {
   const source = speechSource === 'exact' ? 'exact' : 'script';
   const voiceSubdir = source === 'exact' ? 'voice-exact' : 'voice';
+  const audioFormat = format === 'mp3' ? 'mp3' : 'wav';
   // Exact Speech must not reuse script.md voice cache.
   const forceSynth = force || source === 'exact';
 
   let project = source === 'exact' ? projectWithExactSpeech(dir) : loadProject(dir);
+  // #region agent log
+  {
+    const scenes = (project.script?.scenes || []).map((s) => ({
+      id: s.id,
+      spokenHead: String(s.spoken || s.text || '').trim().slice(0, 100),
+      spokenLen: String(s.spoken || s.text || '').trim().length,
+    }));
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+      body: JSON.stringify({
+        sessionId: '01dbbf',
+        runId: 'post-fix',
+        hypothesisId: 'A',
+        location: 'audio-export.js:exportScriptWav',
+        message: 'export project loaded for synth',
+        data: {
+          source,
+          voiceSubdir,
+          forceSynth,
+          audioFormat,
+          projectSpeechSource: project.speechSource || null,
+          sceneCount: scenes.length,
+          scenes: scenes.slice(0, 6),
+          exactTextLen: String(project.exactSpeechText || '').trim().length,
+          exactNormalizedHead: String(project.script?.scenes?.[0]?.spoken || '').slice(0, 120),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
   if (source === 'exact') {
     log('export: using Exact Speech (exact-speech.md)…');
   }
@@ -161,14 +244,82 @@ export async function exportScriptWav(
 
   const duration = timeline.duration;
   log(`export wav ${displayPath(outFile)} (${duration.toFixed(1)}s, source=${source})`);
+
+  let file = outFile;
+  let mp3File = null;
+  if (audioFormat === 'mp3') {
+    log('export: converting WAV → MP3…');
+    mp3File = wavToMp3(outFile, path.join(project.paths.out, 'script.mp3'));
+    fs.copyFileSync(mp3File, path.join(project.paths.build, 'script.mp3'));
+    file = mp3File;
+    log(`export mp3 ${displayPath(mp3File)} (source=${source})`);
+  }
+
+  // #region agent log
+  {
+    const firstVoice = project.script.scenes[0]
+      ? voicePaths(project, project.script.scenes[0].id, { subdir: voiceSubdir })
+      : null;
+    let firstVoiceText = null;
+    try {
+      if (firstVoice && fs.existsSync(firstVoice.json)) {
+        const info = JSON.parse(fs.readFileSync(firstVoice.json, 'utf8'));
+        firstVoiceText = String(info.chunks?.[0]?.text || info.sentences?.[0]?.text || '').slice(
+          0,
+          120,
+        );
+      }
+    } catch {
+      firstVoiceText = 'read-failed';
+    }
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+      body: JSON.stringify({
+        sessionId: '01dbbf',
+        runId: 'post-fix',
+        hypothesisId: 'A',
+        location: 'audio-export.js:exportScriptWav:done',
+        message: 'export audio written',
+        data: {
+          source,
+          voiceSubdir,
+          audioFormat,
+          duration,
+          outBytes: fs.existsSync(outFile) ? fs.statSync(outFile).size : 0,
+          mp3Bytes: mp3File && fs.existsSync(mp3File) ? fs.statSync(mp3File).size : 0,
+          firstSceneId: project.script.scenes[0]?.id || null,
+          firstVoiceText,
+          firstSpoken: String(project.script.scenes[0]?.spoken || '').slice(0, 120),
+          spokenMatchesExactHead:
+            source === 'exact' &&
+            String(firstVoiceText || '')
+              .replace(/\s+/g, '')
+              .includes(
+                String(project.exactSpeechText || '')
+                  .replace(/<!--[\s\S]*?-->/g, '')
+                  .replace(/^#[^#\n].*$/gm, '')
+                  .trim()
+                  .slice(0, 20)
+                  .replace(/\s+/g, ''),
+              ),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
   return {
     ok: true,
     dir: project.paths.root,
-    file: outFile,
+    file,
+    wavFile: outFile,
     buildFile,
+    mp3File,
+    format: audioFormat,
     duration,
     scenes: timeline.scenes.length,
     speechSource: source,
-    message: `ok: wrote ${displayPath(outFile)} (${duration.toFixed(1)}s, source=${source})`,
+    message: `ok: wrote ${displayPath(file)} (${duration.toFixed(1)}s, source=${source}, format=${audioFormat})`,
   };
 }

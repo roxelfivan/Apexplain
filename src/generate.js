@@ -22,8 +22,15 @@ import {
   buildAutogenerateSystemPrompt,
   storyboardRequestsDialogue,
 } from './skill-guidance.js';
-import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
-import { LAYOUTS } from './scenes.js';
+import { loadTtsSettings, resolveProjectTtsEngine } from './tts/config.js';
+import { applySpeakerCastToScript, findMissingSpeakerCast } from './voice.js';
+import {
+  BEATS,
+  BEAT_TO_LAYOUT,
+  LAYOUTS,
+  LAYOUT_TO_BEAT,
+  normalizeSceneBeatFields,
+} from './scenes.js';
 import { asciiSlug } from './slug.js';
 import { assignEmojiToScenes } from './twemoji.js';
 import { zhCopy } from './zh.js';
@@ -127,15 +134,19 @@ export function outlineFromStoryboard(text, { intent, subject, lang } = {}) {
     const role =
       i === 0 ? 'open' : i === blocks.length - 1 && blocks.length > 1 ? 'close' : 'middle';
     const relation = role === 'open' || role === 'close' ? 'hook' : sceneRelation(intent || 'topic', heading);
-    const layout =
-      role === 'open' || role === 'close' ? 'title' : layoutFor(intent || 'topic', heading, i);
+    const beat =
+      role === 'open' || role === 'close' ? 'hook' : beatFor(intent || 'topic', heading, i);
+    const layout = BEAT_TO_LAYOUT[beat] || 'title';
     return {
       id,
       role,
       heading,
       relation,
+      beatHints: role === 'open' || role === 'close' ? ['hook', 'takeaway'] : beatHintsFor(relation),
+      // SoftIn slides / legacy — Creative Autogenerate prefers beatHints.
       layoutHints: role === 'open' || role === 'close' ? ['title', 'bleed', 'quote'] : layoutHintsFor(relation),
-      // Fallback for stub/mock only — LLM should pick from layoutHints by beat content.
+      // Stub/mock fallback only — LLM should pick from beatHints by content.
+      beat,
       layout,
       factHints: b.body
         ? b.body
@@ -174,14 +185,23 @@ export function sentencesPerMiddle(targetSeconds) {
  * LLM output token budget so script.md + scenes.json are not truncated.
  * Local Gemma used to hard-cap at 1600, which starved longer targets.
  * When Exact Speech is required (storyboard), budget extra for the second narration string.
+ *
+ * Cloud API providers (MiniMax): return null — do not send max_tokens; let the API use its own
+ * model default/ceiling (Apexplain must not invent a hard output cap for non-local models).
  */
-export function llmMaxOutputTokens(targetSeconds, { exactSpeech = false } = {}) {
+export function llmMaxOutputTokens(targetSeconds, { exactSpeech = false, provider } = {}) {
+  // Only Local Gemma gets an Apexplain-side output budget. MiniMax / other cloud APIs
+  // must not send max_tokens from Autogenerate (null → omitted on the wire).
+  const id = String(provider || '').trim();
+  if (id !== 'local-gemma') {
+    return null;
+  }
   const t = Number(targetSeconds);
   const secs = Number.isFinite(t) && t >= 15 ? Math.min(600, t) : 60;
   // ~55 tokens per finished second covers narration + scenes JSON overhead.
   let tokens = Math.max(2400, Math.min(16384, Math.round(secs * 55)));
   if (exactSpeech) {
-    // Storyboard Exact Speech + MiniMax <think> often burns the whole budget before JSON.
+    // Storyboard Exact Speech + thinking often burns the whole local budget before JSON.
     tokens = Math.min(16384, Math.max(8192, Math.round(tokens * 2)));
   }
   return tokens;
@@ -402,6 +422,8 @@ export function buildExplainerMessages({
   assetCatalog = null,
   speakerIds = null,
   speakers = null,
+  /** SoftIn slides opt-in (UI checkbox / video.visual=slides). Default false. */
+  slidesMode = false,
 }) {
   const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
@@ -410,26 +432,55 @@ export function buildExplainerMessages({
   const quota = contentQuota(targetSeconds, lang, { middleCount });
   const length = lengthGuidance(targetSeconds, lang, { middleCount });
   const unitKey = quota.unit === 'chars' ? 'minChars' : 'minWords';
-  const beats = (outline || []).map((b) => ({
-    id: b.id,
-    role: b.role,
-    heading: b.heading,
-    relation: b.relation,
-    layoutHints: b.layoutHints || layoutHintsFor(b.relation || 'other'),
-    minSentences: minSentencesForBeat(b.role, quota),
-    [unitKey]: minUnitsForBeat(b.role, quota),
-    notes: b.notes || undefined,
-  }));
+  const slidesOn = !!slidesMode;
+  const beats = (outline || []).map((b) => {
+    const base = {
+      id: b.id,
+      role: b.role,
+      heading: b.heading,
+      relation: b.relation,
+      minSentences: minSentencesForBeat(b.role, quota),
+      [unitKey]: minUnitsForBeat(b.role, quota),
+      notes: b.notes || undefined,
+    };
+    if (slidesOn) {
+      return {
+        ...base,
+        layoutHints:
+          b.layoutHints ||
+          (b.role === 'open' || b.role === 'close'
+            ? ['title', 'bleed', 'quote']
+            : layoutHintsFor(b.relation || 'other')),
+        layout: b.layout || (b.role === 'open' || b.role === 'close' ? 'title' : null),
+      };
+    }
+    return {
+      ...base,
+      beatHints:
+        b.beatHints ||
+        (b.role === 'open' || b.role === 'close'
+          ? ['hook', 'takeaway']
+          : beatHintsFor(b.relation || 'other')),
+      beat: b.beat || LAYOUT_TO_BEAT[b.layout] || (b.role === 'open' || b.role === 'close' ? 'hook' : null),
+    };
+  });
   const ids = Array.isArray(speakerIds)
     ? speakerIds
     : speakers && typeof speakers === 'object'
       ? Object.keys(speakers)
       : [];
-  // ≥2 speakers alone does not force dialogue (starters ship host/guest).
-  // Storyboard / title must ask for multi-voice; then ALL listed ids must be used.
+  // Speakers tab is source of truth: any configured id must be cast in script.md
+  // ({speaker=id} / @id:). Storyboard MULTI-SPEAKER also forces dialogue.
+  // Vocello stays single-voice for TTS; Drama/Kokoro use these assignments.
+  const speakersConfigured = ids.length >= 1;
   const dialogueRequested =
-    storyboardRequestsDialogue(boardText) || storyboardRequestsDialogue(topic);
-  const ttsEngine = resolveTtsEngine(lang, loadTtsSettings());
+    speakersConfigured ||
+    storyboardRequestsDialogue(boardText) ||
+    storyboardRequestsDialogue(topic);
+  const ttsEngine = resolveProjectTtsEngine(
+    { lang, speakers: speakers && typeof speakers === 'object' ? speakers : null },
+    loadTtsSettings(),
+  );
   const system = buildAutogenerateSystemPrompt({
     lang,
     boardActive,
@@ -439,6 +490,7 @@ export function buildExplainerMessages({
     speakerIds: ids,
     speakers,
     dialogueRequested,
+    slidesMode: slidesOn,
   });
   const tSec = Number(targetSeconds);
   const target =
@@ -461,21 +513,34 @@ export function buildExplainerMessages({
     },
     outline: beats,
     scriptSkeleton: scriptSkeleton(outline, quota, lang).replace('{{title}}', topic),
-    layoutPick:
-      'For each middle beat, quickly choose ONE layout from layoutHints (or the skill decision table) that best matches what THAT beat shows — not a round-robin. Open/close stay title.',
-    contentPick:
-      'Expand scriptSkeleton into full narration: hit minSentences and minWords/minChars on EVERY beat. ' +
-      'Scenes must be as rich as the script (items/series ≈ sentence count). Under-writing vs targetSeconds fails.',
+    ...(slidesOn
+      ? {
+          layoutPick:
+            'SoftIn slides opted in: for each middle beat, choose ONE layout from layoutHints that matches what THAT beat shows — not a round-robin. Open/close stay title.',
+          contentPick:
+            'Author SoftIn scenes.json layouts with 2–4 items when lists, then write script lines that land on those reveals. Expand scriptSkeleton fully. Under-writing vs targetSeconds fails.',
+        }
+      : {
+          htmlPick:
+            'SoftIn slides OFF. For EVERY scene write free-form "html" (scene-inner markup) + "tweens" (5–12 declarative fromTo specs on middles). No SoftIn layout-only or beat-template-only scenes. Vary composition; lock reveals with "sentence":N.',
+          contentPick:
+            'HyperFrames FREE-FORM FIRST: author scenes.json html+tweens for kinetic film, then write script lines that land on those reveals. ' +
+            'Expand scriptSkeleton to hit minSentences and minWords/minChars on EVERY beat. Under-writing vs targetSeconds fails.',
+        }),
   };
   if (ids.length) {
     payload.speakers = ids.map((id) => ({
       id,
       label: speakers?.[id]?.label || id,
     }));
-    payload.speakerPick = dialogueRequested
-      ? `Cast with ALL Speakers-tab ids (${ids.join(', ')}). Rotate turns for roughly even line counts — do not limit to host/guest if more ids are listed. Each id must speak ≥1 time. Use {speaker=} / @id: only with these ids.`
-      : `Speaker ids available: ${ids.join(', ')}. Use them only if the brief asks for dialogue; otherwise one narrator.`;
+    payload.speakerPick =
+      `HARD Speakers tab: script.md MUST include ## scene {speaker=id} or @id: line for EVERY Speakers id (${ids.join(', ')}). ` +
+      `Rotate turns for roughly even line counts — do not limit to a subset. Use only these ids. ` +
+      `Vocello stays single-voice (Drama/Kokoro use these assignments).`;
   }
+  // #region agent log
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:buildExplainerMessages',message:'Autogenerate LLM speaker casting payload',data:{lang,ttsEngine,speakerIds:ids,speakersConfigured,dialogueRequested,speakerPick:payload.speakerPick||null,systemHasHardCast:/HARD: every id in/.test(system),systemHasSpeakerMarkup:/\{speaker=id\}|@id:/.test(system),systemHasVocelloNote:/Vocello stays single-voice/.test(system),perMiddle:quota.perMiddle,targetSeconds,middleCount,boardActive},timestamp:Date.now(),hypothesisId:'E',runId:'post-fix'})}).catch(()=>{});
+  // #endregion
   if (boardActive) payload.storyboard = boardText;
   const catalog = Array.isArray(assetCatalog) ? assetCatalog.filter(Boolean) : [];
   if (catalog.length) {
@@ -490,11 +555,14 @@ export function buildExplainerMessages({
   }
   const user = JSON.stringify(payload, null, 2);
   let lead = boardActive
-    ? `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Use the storyboard as the base; expand it + scriptSkeleton to the full speech budget (${spokenLabel}). Then pick layouts.`
-    : `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Expand scriptSkeleton so every ## scene hits minSentences/${unitKey}. Total spoken ≥ ${spokenLabel}. Then pick layouts.`;
+    ? `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Use the storyboard as the base; expand it + scriptSkeleton to the full speech budget (${spokenLabel}). Then ${slidesOn ? 'pick SoftIn layouts' : 'write free-form HyperFrames html+tweens (SoftIn slides OFF)'}.`
+    : `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Expand scriptSkeleton so every ## scene hits minSentences/${unitKey}. Total spoken ≥ ${spokenLabel}. Then ${slidesOn ? 'pick SoftIn layouts' : 'write free-form HyperFrames html+tweens (SoftIn slides OFF)'}.`;
   if (catalog.length) {
     lead += ` Then place the ${catalog.length} tagged project photo(s) from assets where they fit.`;
   }
+  // #region agent log
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:buildExplainerMessages',message:'Autogenerate visual mode',data:{slidesMode:slidesOn,hasHtmlPick:!!payload.htmlPick,hasLayoutPick:!!payload.layoutPick,hasBeatPick:!!payload.beatPick},timestamp:Date.now(),hypothesisId:'FF1',runId:'freeform-html'})}).catch(()=>{});
+  // #endregion
   return [
     { role: 'system', content: system },
     { role: 'user', content: `${lead}\n${user}` },
@@ -570,6 +638,9 @@ export async function generateExplainer({
   targetSeconds = null,
   projectRoot = null,
   speakers = null,
+  /** SoftIn slides opt-in. Default false → HyperFrames Visual beats. */
+  slidesMode = false,
+  visual = null,
   complete,
   completeMatch,
   completeVision,
@@ -652,6 +723,17 @@ export async function generateExplainer({
   const speakersMap =
     speakers && typeof speakers === 'object' && !Array.isArray(speakers) ? speakers : null;
   const speakerIds = speakersMap ? Object.keys(speakersMap) : [];
+  const slidesOn =
+    slidesMode === true ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'slides' ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'slide' ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'classic';
   const messages = buildExplainerMessages({
     topic,
     subject,
@@ -663,16 +745,22 @@ export async function generateExplainer({
     assetCatalog,
     speakerIds,
     speakers: speakersMap,
+    slidesMode: slidesOn,
   });
-  const maxTokens = llmMaxOutputTokens(targetSeconds, { exactSpeech: boardActive });
+  const maxTokens = llmMaxOutputTokens(targetSeconds, {
+    exactSpeech: boardActive,
+    provider: settings?.provider,
+  });
   const middleN = outline.filter((b) => b.role === 'middle').length;
+  const tokenLabel =
+    maxTokens == null ? 'maxTokens unlimited (API)' : `maxTokens ${maxTokens}`;
   log(
     `autogenerate: ${complete ? 'injected' : settings.provider} · ${intent} · ${subject}` +
       (boardActive ? ' · storyboard' : '') +
       (assetCatalog?.length ? ` · ${assetCatalog.length} photo(s)` : '') +
       (Number.isFinite(Number(targetSeconds))
-        ? ` · ${Math.round(Number(targetSeconds))}s · ${middleN} middles · maxTokens ${maxTokens}`
-        : ''),
+        ? ` · ${Math.round(Number(targetSeconds))}s · ${middleN} middles · ${tokenLabel}`
+        : ` · ${tokenLabel}`),
   );
 
   /** Live "thinking: …" lines from MiniMax reasoning_content or think/reasoning tags. */
@@ -787,10 +875,70 @@ export async function generateExplainer({
     };
   };
 
+  const stampSpeakerCast = (result, source = 'post') => {
+    if (!speakerIds.length) return result;
+    const scriptFix = applySpeakerCastToScript(result.script, speakerIds);
+    let exactSpeech = result.exactSpeech || '';
+    let exactChanged = false;
+    if (exactSpeech.trim()) {
+      const exactFix = applySpeakerCastToScript(exactSpeech, speakerIds);
+      exactSpeech = exactFix.script;
+      exactChanged = exactFix.changed;
+    }
+    // #region agent log
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:stampSpeakerCast',message:'Deterministic Speakers cast after Autogenerate',data:{source,speakerIds,scriptChanged:scriptFix.changed,exactChanged,applied:scriptFix.applied,missingAfter:findMissingSpeakerCast(scriptFix.script,speakerIds)},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
+    // #endregion
+    if (scriptFix.changed) {
+      log(
+        `autogenerate: stamped Speakers cast (${scriptFix.applied.join(', ')}) into script.md`,
+      );
+    }
+    return {
+      ...result,
+      script: scriptFix.script,
+      exactSpeech,
+    };
+  };
+
+  const ensureSpeakerCast = async (result, priorText) => {
+    if (!speakerIds.length) return result;
+    const missing = findMissingSpeakerCast(result.script, speakerIds);
+    // #region agent log
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:ensureSpeakerCast',message:'Autogenerate Speakers cast check',data:{speakerIds,missing,hasCast:!missing.length},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
+    // #endregion
+    if (!missing.length) return stampSpeakerCast(result, 'already-ok');
+    log(
+      `autogenerate: Speakers casting incomplete (missing ${missing.join(', ')}); retrying`,
+    );
+    try {
+      const retryText = await run(
+        [
+          ...messages,
+          { role: 'assistant', content: String(priorText || '') },
+          {
+            role: 'user',
+            content:
+              `HARD FAIL: script omitted Speakers-tab casting for: ${missing.join(', ')}. ` +
+              `Reply with ONLY one JSON object. script.md MUST include ## scene {speaker=id} or @id: line for EVERY Speakers id (${speakerIds.join(', ')}). ` +
+              `Rotate turns evenly. Drama/Kokoro use these Speakers assignments for voice; Vocello stays single-voice but markup is still required. ` +
+              `Keep the FULL length budget — do not shorten.`,
+          },
+        ],
+        { log, settings, maxTokens, signal },
+      );
+      const retried = await pack(parseLlmExplainer(retryText));
+      return stampSpeakerCast(retried, 'after-llm-retry');
+    } catch (e) {
+      log(`autogenerate: Speakers retry failed (${e.message}); stamping cast into script`);
+      return stampSpeakerCast(result, 'stamp-fallback');
+    }
+  };
+
   let text = await run(messages, { log, settings, maxTokens, signal });
   try {
-    return await pack(parseLlmExplainer(text));
+    return await ensureSpeakerCast(await pack(parseLlmExplainer(text)), text);
   } catch (first) {
+    if (first?.rule === 'speakers_cast') throw first;
     log(`autogenerate: invalid JSON, retrying (${first.message})`);
     text = await run(
       [
@@ -805,18 +953,21 @@ export async function generateExplainer({
             `Every list item / compare side MUST include string "text" (not only label/title). ` +
             `Do NOT use <think> or <reasoning> tags — start with { immediately. ` +
             `If a storyboard was provided, exactSpeech must keep that wording and add pauses/emotions. ` +
+            (speakerIds.length
+              ? `HARD Speakers: script MUST use ## scene {speaker=id} or @id: for EVERY Speakers id (${speakerIds.join(', ')}). `
+              : '') +
             `Do not echo the outline/speakers request payload. Keep the FULL length budget — do not shorten.`,
         },
       ],
       { log, settings, maxTokens, signal },
     );
-    return await pack(parseLlmExplainer(text));
+    return await ensureSpeakerCast(await pack(parseLlmExplainer(text)), text);
   }
 }
 
 /**
- * Only repair missing/invalid layouts. Do not override a valid LLM choice
- * with outline rotation — the model picks by beat context.
+ * Only repair missing/invalid beats (or SoftIn layouts). Do not override a
+ * valid LLM choice with outline rotation — the model picks by beat context.
  */
 export function applyOutlineLayouts(scenes, outline) {
   if (!scenes || typeof scenes !== 'object' || !Array.isArray(outline)) return scenes;
@@ -824,41 +975,73 @@ export function applyOutlineLayouts(scenes, outline) {
   const out = { ...scenes };
   for (const [id, scene] of Object.entries(scenes)) {
     if (!scene || typeof scene !== 'object') continue;
-    const beat = byId.get(id);
-    const layout = String(scene.layout || '');
-    if (LAYOUTS.has(layout)) continue;
-    const hints = beat?.layoutHints || layoutHintsFor(beat?.relation || 'other');
-    const fallback = beat?.layout || hints[0] || 'cards';
+    const outlineBeat = byId.get(id);
+    const sceneBeat = String(scene.beat || '').trim().toLowerCase();
+    const layout = String(scene.layout || '').trim().toLowerCase();
+    // Free-form html+tweens is complete — do not force SoftIn/beat templates.
+    if (scene.html != null && String(scene.html).trim()) {
+      out[id] = { ...scene };
+      continue;
+    }
+    if (BEATS.has(sceneBeat) || LAYOUTS.has(layout)) {
+      out[id] = normalizeSceneBeatFields({ ...scene });
+      continue;
+    }
+    const beatHints = outlineBeat?.beatHints || beatHintsFor(outlineBeat?.relation || 'other');
+    const layoutHints = outlineBeat?.layoutHints || layoutHintsFor(outlineBeat?.relation || 'other');
+    const fallbackBeat = outlineBeat?.beat || beatHints[0] || 'stack';
+    const fallbackLayout = BEAT_TO_LAYOUT[fallbackBeat] || outlineBeat?.layout || layoutHints[0] || 'steps';
     if (Array.isArray(scene.items) && scene.items.length) {
-      const itemish = ['steps', 'flow', 'cards', 'timeline', 'funnel'];
-      const itemLayout = itemish.includes(fallback)
-        ? fallback
-        : hints.find((h) => itemish.includes(h)) || 'cards';
-      out[id] = { ...scene, layout: itemLayout, cue: scene.cue || 'sentence' };
+      const itemBeats = ['stack', 'flow', 'funnel'];
+      const pickBeat = itemBeats.includes(fallbackBeat)
+        ? fallbackBeat
+        : beatHints.find((h) => itemBeats.includes(h)) || 'stack';
+      out[id] = normalizeSceneBeatFields({
+        ...scene,
+        beat: pickBeat,
+        layout: BEAT_TO_LAYOUT[pickBeat] || 'steps',
+        cue: scene.cue || 'sentence',
+      });
     } else if (scene.value != null) {
-      out[id] = { ...scene, layout: 'stat' };
+      out[id] = normalizeSceneBeatFields({ ...scene, beat: 'punch', layout: 'stat' });
     } else if (scene.left && scene.right) {
-      out[id] = { ...scene, layout: 'compare', cue: scene.cue || 'sentence' };
+      out[id] = normalizeSceneBeatFields({
+        ...scene,
+        beat: 'compare',
+        layout: 'compare',
+        cue: scene.cue || 'sentence',
+      });
     } else if (scene.image && scene.text != null) {
-      const photoFirst = hints.find((h) => h === 'split' || h === 'figure') || 'split';
-      out[id] = { ...scene, layout: photoFirst };
+      out[id] = normalizeSceneBeatFields({ ...scene, beat: 'hook', layout: 'split' });
     } else if (scene.text != null) {
-      out[id] = { ...scene, layout: 'quote' };
+      out[id] = normalizeSceneBeatFields({ ...scene, beat: 'takeaway', layout: 'quote' });
     } else if (scene.image && scene.title != null) {
-      out[id] = { ...scene, layout: hints.includes('bleed') ? 'bleed' : 'title' };
+      out[id] = normalizeSceneBeatFields({
+        ...scene,
+        beat: 'hook',
+        layout: layoutHints.includes('bleed') ? 'bleed' : 'title',
+      });
     } else if (scene.title != null) {
-      out[id] = { ...scene, layout: 'title' };
+      out[id] = normalizeSceneBeatFields({ ...scene, beat: 'hook', layout: 'title' });
     } else {
-      let layout = fallback;
-      // Never promote to photo-first without an image (Make would fail requireImage).
+      let pickBeat = fallbackBeat;
+      let pickLayout = fallbackLayout;
+      // Never promote to photo-first SoftIn layouts without an image.
       if (
-        (layout === 'split' || layout === 'figure' || layout === 'bleed') &&
+        (pickLayout === 'split' || pickLayout === 'figure' || pickLayout === 'bleed') &&
         !(scene.image != null && String(scene.image).trim())
       ) {
-        layout =
-          hints.find((h) => h !== 'split' && h !== 'figure' && h !== 'bleed') || 'title';
+        pickBeat = beatHints.find((h) => h !== 'hook') || 'stack';
+        pickLayout =
+          layoutHints.find((h) => h !== 'split' && h !== 'figure' && h !== 'bleed') ||
+          BEAT_TO_LAYOUT[pickBeat] ||
+          'steps';
       }
-      out[id] = { ...scene, layout };
+      out[id] = normalizeSceneBeatFields({
+        ...scene,
+        beat: pickBeat,
+        layout: pickLayout,
+      });
     }
   }
   return out;
@@ -1028,14 +1211,16 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
   const middleBeats = middles.map((row, i) => {
     const heading = row.heading;
     const relation = sceneRelation(intent, heading);
+    const beat = beatFor(intent, heading, i);
     return {
       id: slugSceneId(heading, used),
       role: 'middle',
       heading,
       relation,
+      beatHints: beatHintsFor(relation),
+      beat,
       layoutHints: layoutHintsFor(relation),
-      // Stub/mock fallback only — Autogenerate LLM picks from layoutHints by content.
-      layout: layoutFor(intent, heading, i),
+      layout: BEAT_TO_LAYOUT[beat] || layoutFor(intent, heading, i),
       factHints: row.hints || [],
     };
   });
@@ -1046,6 +1231,8 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
       role: 'open',
       heading: openName,
       relation: 'hook',
+      beatHints: ['hook', 'takeaway'],
+      beat: 'hook',
       layoutHints: ['title', 'bleed'],
       layout: 'title',
     },
@@ -1055,6 +1242,8 @@ export function planOutline({ intent, topic, subject, facts, lang, targetSeconds
       role: 'close',
       heading: isCjkLang(lang) ? '總結' : 'Takeaway',
       relation: 'hook',
+      beatHints: ['hook', 'takeaway'],
+      beat: 'hook',
       layoutHints: ['title', 'quote', 'bleed'],
       layout: 'title',
     },
@@ -1177,14 +1366,56 @@ export function topicMiddles(intent, name, lang) {
 }
 
 /**
- * Stub/mock fallback layout from scene relation.
- * Autogenerate LLM should pick from layoutHintsFor(relation) using beat content,
- * not rely on this alone.
+ * Stub/mock HyperFrames beat from scene relation.
+ * Autogenerate LLM should pick from beatHintsFor(relation) using content.
+ */
+export function beatFor(intent, heading, index = 0) {
+  const relation = sceneRelation(intent, heading);
+  const hints = beatHintsFor(relation);
+  if (relation === 'other' || relation === 'hook') {
+    return hints[Math.abs(Number(index) || 0) % hints.length];
+  }
+  return hints[0];
+}
+
+/**
+ * Ranked HyperFrames beat candidates (Creative / default). No SoftIn layouts.
+ */
+export function beatHintsFor(relation) {
+  switch (relation) {
+    case 'hook':
+      return ['hook', 'takeaway'];
+    case 'number':
+      return ['punch', 'bars', 'takeaway'];
+    case 'comparison':
+      return ['compare', 'bars', 'stack'];
+    case 'order':
+      return ['stack', 'flow'];
+    case 'cause':
+      return ['flow', 'funnel', 'stack'];
+    case 'filter':
+      return ['funnel', 'flow', 'stack'];
+    case 'parts':
+      return ['stack', 'hook', 'compare'];
+    case 'timeline':
+      return ['stack', 'flow'];
+    case 'trend':
+      return ['bars', 'punch', 'stack'];
+    case 'quote':
+      return ['takeaway', 'hook', 'punch'];
+    default:
+      return ['stack', 'flow', 'compare', 'punch', 'bars', 'funnel', 'hook', 'takeaway'];
+  }
+}
+
+/**
+ * Stub/mock SoftIn layout from scene relation (slides / legacy stubs).
+ * Creative Autogenerate prefers beatFor / beatHintsFor.
  */
 export function layoutFor(intent, heading, index = 0) {
   const relation = sceneRelation(intent, heading);
   const hints = layoutHintsFor(relation);
-  // Stub/mock has no asset catalog — skip photo-required layouts (LLM still sees them in hints).
+  // Stub/mock has no asset catalog — skip photo-required layouts.
   const stubSafe = hints.filter((h) => h !== 'split' && h !== 'figure' && h !== 'bleed');
   const pool = stubSafe.length ? stubSafe : hints;
   if (relation === 'other' || relation === 'hook') {
@@ -1194,8 +1425,7 @@ export function layoutFor(intent, heading, index = 0) {
 }
 
 /**
- * Ranked layout candidates for a visual relation (a2e-style: pick by what the beat shows).
- * First entry is the usual stub fallback.
+ * SoftIn / slides layout candidates. Creative Autogenerate uses beatHintsFor.
  */
 export function layoutHintsFor(relation) {
   switch (relation) {
@@ -1220,8 +1450,20 @@ export function layoutHintsFor(relation) {
     case 'quote':
       return ['quote', 'figure', 'split', 'title', 'stat'];
     default:
-      // Content-unknown: prefer photo-first when assets exist; LLM picks by beat content.
-      return ['split', 'figure', 'steps', 'flow', 'cards', 'stat', 'chart', 'timeline', 'quote', 'compare', 'funnel', 'bleed'];
+      return [
+        'split',
+        'figure',
+        'steps',
+        'flow',
+        'cards',
+        'stat',
+        'chart',
+        'timeline',
+        'quote',
+        'compare',
+        'funnel',
+        'bleed',
+      ];
   }
 }
 

@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.2.0** — one small skill → `script.md` + `scenes.json` → `apexplain make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
+**v0.2.2** — one small skill → `script.md` + visual beats → kinetic **HyperFrames** `make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -10,7 +10,8 @@ Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill:
 
 | Need | Notes |
 |------|--------|
-| **Node.js** | `>= 20.11` |
+| **Node.js** | `>= 22.19` (HyperFrames render) |
+| **Chrome for Testing** | Once: `npm run setup:hyperframes` (cached under `.cache/chrome` / `~/.cache/apexplain/chrome`) |
 | **macOS Apple Silicon** | Required for Vocello (default zh-HK) and **Drama 3 MLX**. English Kokoro works on any platform Node supports. |
 | **RAM (Drama)** | ~**30 GB** peak unified memory for Drama 3 MLX. |
 | **Disk (models)** | **Not in git.** Kokoro ~88 MB; Vocello ~2.2 GB; Drama ~22 GB — all on demand. |
@@ -26,7 +27,7 @@ Kokoro and Vocello need no Python. Drama uses **mlx-audio** on Apple Silicon (`p
 npm install
 ```
 
-Runtime packages: `kokoro-js`, `@huggingface/transformers`, `@napi-rs/canvas`, `ffmpeg-static`, `lucide-static`, `opencc-js` (Simplified → Traditional HK for zh-HK content), `@twemoji/svg` + `unicode-emoji-json` (optional Twemoji illustrations).
+Runtime packages: `kokoro-js`, `@huggingface/transformers`, `@napi-rs/canvas` (layout QA / preview stills), `@hyperframes/producer` + `gsap` (MP4 render), `ffmpeg-static`, `lucide-static`, `opencc-js` (Simplified → Traditional HK for zh-HK content), `@twemoji/svg` + `unicode-emoji-json` (optional Twemoji illustrations).
 
 ### TTS models (on demand — not in this GitHub repo)
 
@@ -50,7 +51,8 @@ After setup, **make / UI / preview / voice** use only on-disk assets — no Hugg
 
 | Path | Network? |
 |------|----------|
-| `make`, `preview`, `ui` Make video | **No HF** — Kokoro/Vocello/Drama weights from disk; Drama uses mlx-audio in-process (or local HTTP if `drama:serve` is up) |
+| `make`, `preview`, `ui` Make video | **No HF** — Kokoro/Vocello/Drama weights from disk; Drama uses mlx-audio in-process (or local HTTP if `drama:serve` is up). Pixels via **HyperFrames** + local Chrome (after `setup:hyperframes`) |
+| `npm run setup:hyperframes` | **Once** — Chrome for Testing + GSAP check; vendored into `.cache/chrome` (no CDN in make) |
 | Autogenerate | **Local Gemma** (after `npm run setup:gemma` / Settings download) or **MiniMax** HTTPS if you pasted a key. `APEXPLAIN_LLM=mock` forces stubs |
 | `npm run setup:kokoro` / `setup:drama` or Settings download | **Once** — pulls weights into `~/.cache/apexplain` |
 | `npm run setup:gemma` | **Once** — Gemma 2 2B Instruct ONNX (~2 GB) for Autogenerate |
@@ -67,6 +69,8 @@ Env knobs:
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests); no Gemma/MiniMax |
 | `APEXPLAIN_MINIMAX_API_KEY` | Overrides the MiniMax key stored in `~/.config/apexplain/llm.json` |
 | `APEXPLAIN_TTS=mock` | No TTS models (tests) |
+| `APEXPLAIN_HYPERFRAMES=mock` | Skip Chrome; write a placeholder silent video (tests) |
+| `APEXPLAIN_CHROME` | Override Chrome / Chrome-for-Testing binary for HyperFrames |
 | `APEXPLAIN_DRAMA_VOICE` | Drama voice id (`none`, `mtr-cantonese`, `lam-suet`, or library slug) |
 | `APEXPLAIN_DRAMA_BACKEND=http` | Force Drama HTTP server (skip in-process MLX) |
 | `APEXPLAIN_TWEMOJI` | Override Twemoji cache root (default `~/.cache/apexplain/twemoji`) |
@@ -139,7 +143,7 @@ node bin/apexplain.js doctor --lang zh-CN
 
 ```bash
 node bin/apexplain.js init videos/demo --title "My topic"
-# edit script.md + scenes.json
+# edit script.md + scenes.json (visual beat content; default visual=creative)
 node bin/apexplain.js make videos/demo --dry-run
 node bin/apexplain.js make videos/demo
 ```
@@ -156,7 +160,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 **Settings** (gear) — same idea as [apeditor](https://github.com/roxelfivan/apeditor). Full reference: [docs/settings.md](docs/settings.md).
 
 - **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
-- **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M2.7`.
+- **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M3`.
 - **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports).
 - **Live voice** — top-bar booth: mic → on-device Cantonese transcript → Drama clone WAV/MP3 into a chosen folder (`Voice_first5.…`), with emotion presets and autoplay.
 - **Speakers / Exact Speech / Export WAV** — **Speakers** tab for multi-voice Kokoro/Drama; **Exact Speech** tab (`exact-speech.md`, Autogenerate from storyboard + emotions); toolbar **Export WAV** asks Exact Speech vs `script.md`, streams status, and previews in Output (`apexplain export <dir> --wav [--exact-speech]`).

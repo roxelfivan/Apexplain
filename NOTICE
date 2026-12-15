@@ -7,3 +7,11 @@ Emoji graphics used when scenes.json sets `"image": "emoji:…"` come from Twemo
 licensed under Creative Commons Attribution 4.0 International (CC-BY 4.0).
 
 Graphics: Twemoji (https://github.com/jdecked/twemoji), © Twitter, Inc. and other contributors, CC-BY 4.0.
+
+## HyperFrames
+
+MP4 frame capture uses [HyperFrames](https://github.com/heygen-com/hyperframes)
+(`@hyperframes/producer`, `@hyperframes/engine`, `hyperframes` CLI packages) by HeyGen,
+licensed under the Apache License 2.0. Seekable motion in compositions uses
+[GSAP](https://gsap.com/) (GreenSock). Chrome for Testing is downloaded separately
+via `npm run setup:hyperframes` and is subject to Google’s terms.

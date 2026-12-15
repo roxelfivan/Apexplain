@@ -16,7 +16,7 @@ describe('skill-guidance', () => {
     const body = skillBodyForAutogenerate(raw);
     assert.doesNotMatch(body, /^---/);
     assert.doesNotMatch(body, /^## Commands/m);
-    assert.match(body, /## Layouts/);
+    assert.match(body, /## HyperFrames free-form/);
     assert.match(body, /## Script rules/);
     assert.match(body, /put `motion` on scenes/);
     assert.match(body, /countUp/);
@@ -44,10 +44,16 @@ describe('skill-guidance', () => {
     assert.match(p, /Autogenerate output contract/);
     assert.match(p, /exactSpeech/);
     assert.match(p, /ALWAYS include a per-scene "motion"/);
-    assert.match(p, /layoutHints/);
-    assert.match(p, /timeline/);
+    assert.match(p, /FREE-FORM HTML/);
+    assert.match(p, /"html"/);
+    assert.match(p, /"tweens"/);
     assert.match(p, /Do NOT round-robin/);
-    assert.match(p, /HARD professional layout/);
+    assert.match(p, /HARD professional free-form copy/);
+    assert.match(p, /SoftIn slide layouts are OFF|SoftIn slides OFF/);
+    const slides = buildAutogenerateSystemPrompt({ lang: 'en', boardActive: false, slidesMode: true });
+    assert.match(slides, /SoftIn slide layouts \(user opted in\)/);
+    assert.match(slides, /layoutHints/);
+    assert.doesNotMatch(slides, /FREE-FORM HTML/);
     assert.match(p, /HARD answer-first/);
     assert.match(p, /HARD data honesty/);
     assert.match(p, /metaphor family/);
@@ -89,7 +95,7 @@ describe('skill-guidance', () => {
     assert.match(p, /Multi-speaker casting/);
     assert.match(p, /host, guest/);
     assert.match(p, /\{speaker=/);
-    assert.doesNotMatch(p, /HARD: give each/);
+    assert.doesNotMatch(p, /HARD: every id in/);
     const dialogue = buildAutogenerateSystemPrompt({
       lang: 'en',
       ttsEngine: 'kokoro',
@@ -102,16 +108,18 @@ describe('skill-guidance', () => {
       dialogueRequested: true,
     });
     assert.match(dialogue, /host \(Host\)/);
-    assert.match(dialogue, /every id in \[host, guest, expert\]/);
+    assert.match(dialogue, /every id in \[host, guest, expert\]/i);
     assert.match(dialogue, /even distribution/);
-    assert.match(dialogue, /ALL Speakers-tab ids/);
+    assert.match(dialogue, /ALL Speakers-tab ids|EVERY listed id|every Speakers id/i);
     const vocello = buildAutogenerateSystemPrompt({
       lang: 'zh-HK',
       ttsEngine: 'vocello',
-      speakerIds: ['host'],
+      speakerIds: ['host', 'guest'],
+      dialogueRequested: true,
     });
-    assert.match(vocello, /Vocello/);
-    assert.match(vocello, /single-voice/);
+    assert.match(vocello, /Vocello stays single-voice/);
+    assert.match(vocello, /Drama\/Kokoro use these assignments/);
+    assert.match(vocello, /every Speakers id/i);
   });
 
   it('requires Exact Speech from storyboard when boardActive', () => {

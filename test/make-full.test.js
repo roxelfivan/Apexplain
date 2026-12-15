@@ -6,22 +6,30 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { makeFull } from '../src/make.js';
+import { findChrome } from '../src/hyperframes/chrome.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
 const example = path.join(root, 'examples', 'leap-years');
+const hasChrome = Boolean(findChrome());
+const forceMock = process.env.APEXPLAIN_HYPERFRAMES === 'mock' || !hasChrome;
+const hfEnv = forceMock ? { APEXPLAIN_HYPERFRAMES: 'mock' } : {};
+const minMp4Bytes = forceMock ? 500 : 5000;
 
 function run(args, env = {}) {
   return spawnSync(process.execPath, [bin, ...args], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, APEXPLAIN_TTS: 'mock', ...env },
+    env: { ...process.env, APEXPLAIN_TTS: 'mock', ...hfEnv, ...env },
   });
 }
 
 describe('full make (phase 6)', () => {
   it('writes an MP4 for a short project', async () => {
     process.env.APEXPLAIN_TTS = 'mock';
+    if (forceMock) process.env.APEXPLAIN_HYPERFRAMES = 'mock';
+    else delete process.env.APEXPLAIN_HYPERFRAMES;
+
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-full-'));
     const dir = path.join(tmp, 'demo');
     const init = run(['init', dir, '--title', 'Short']);
@@ -48,11 +56,12 @@ describe('full make (phase 6)', () => {
     fs.rmSync(path.join(example, 'out'), { recursive: true, force: true });
     fs.rmSync(path.join(example, 'build', 'voice'), { recursive: true, force: true });
 
-    const r = run(['make', example, '--draft'], { APEXPLAIN_TTS: 'mock' });
+    const r = run(['make', example, '--draft'], { APEXPLAIN_TTS: 'mock', ...hfEnv });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const mp4 = path.join(example, 'out', 'video.mp4');
     assert.ok(fs.existsSync(mp4), 'missing out/video.mp4');
-    assert.ok(fs.statSync(mp4).size > 5000);
+    // Mock silent video is tiny; real HyperFrames output is larger.
+    assert.ok(fs.statSync(mp4).size > minMp4Bytes);
     assert.match(r.stdout, /ok: wrote MP4/);
   });
 

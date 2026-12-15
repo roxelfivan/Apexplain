@@ -31,6 +31,13 @@ describe('exactSpeechIsActive', () => {
     assert.equal(exactSpeechIsActive('# Exact Speech\n\n<!-- optional -->\n'), false);
     assert.equal(exactSpeechIsActive('## intro\nHello.\n'), true);
   });
+
+  it('treats free-form Exact Speech (no ## headings) as active', () => {
+    assert.equal(
+      exactSpeechIsActive('喺九龍一間舊式茶餐廳嘅卡位，每逢星期五晚都會坐齊「九龍四怪」。\n'),
+      true,
+    );
+  });
 });
 
 describe('audio export (mock TTS)', () => {

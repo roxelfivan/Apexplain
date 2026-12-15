@@ -25,8 +25,8 @@ export const LLM_PROVIDERS = [
     label: 'Minimax',
     requiresApiKey: true,
     defaultEndpoint: 'https://api.minimax.io/v1',
-    defaultModel: 'MiniMax-M2.7',
-    modelPresets: ['MiniMax-M3', 'MiniMax-M3-fast', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed'],
+    defaultModel: 'MiniMax-M3',
+    modelPresets: ['MiniMax-M3', 'MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M4-Highspeed'],
     helpText:
       'OpenAI-compatible. A base URL like https://api.minimax.io/v1 is fine — /chat/completions is appended automatically. The key is stored only in this machine’s llm.json and sent as Authorization: Bearer to that HTTPS endpoint.',
     apiKeyPlaceholder: 'Paste your Minimax API key…',

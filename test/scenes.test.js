@@ -22,6 +22,44 @@ describe('coerceImageRef', () => {
 });
 
 describe('validateScenes', () => {
+  it('accepts HyperFrames beat without SoftIn layout', () => {
+    const scenes = validateScenes({
+      open: { beat: 'hook', title: 'Hello', subtitle: 'World', image: 'emoji:rocket' },
+      mid: {
+        beat: 'stack',
+        cue: 'sentence',
+        items: [
+          { text: 'One', image: 'emoji:fire' },
+          { text: 'Two', image: 'emoji:lock' },
+        ],
+      },
+    });
+    assert.equal(scenes.open.beat, 'hook');
+    assert.equal(scenes.open.layout, 'title');
+    assert.equal(scenes.mid.beat, 'stack');
+    assert.equal(scenes.mid.layout, 'steps');
+  });
+
+  it('accepts free-form html + tweens without beat/layout', () => {
+    const scenes = validateScenes({
+      open: {
+        title: 'Hello',
+        html: '<div class="kicker">Hi</div><h1 class="headline">Hello</h1>',
+        tweens: [
+          {
+            sel: '.headline',
+            sentence: 0,
+            dur: 0.6,
+            from: { autoAlpha: 0, y: 40 },
+            to: { autoAlpha: 1, y: 0 },
+          },
+        ],
+      },
+    });
+    assert.match(scenes.open.html, /headline/);
+    assert.equal(scenes.open.tweens.length, 1);
+  });
+
   it('coerces malformed image refs before accepting scenes', () => {
     const scenes = validateScenes({
       intro: { layout: 'title', title: 'Go', image: ':rocket:' },

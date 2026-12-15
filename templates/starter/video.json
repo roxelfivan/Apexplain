@@ -3,6 +3,7 @@
   "lang": "en",
   "size": "{{size}}",
   "theme": "{{theme}}",
+  "visual": "creative",
   "fps": 30,
   "lead": 0.4,
   "hold": 1.0,

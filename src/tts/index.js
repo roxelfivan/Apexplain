@@ -5,7 +5,7 @@
  */
 import { ApexError } from '../errors.js';
 import { loadTTS as loadKokoro, TTS_MODEL, ttsDtype } from '../models.js';
-import { loadTtsSettings, resolveTtsEngine } from './config.js';
+import { loadTtsSettings, resolveProjectTtsEngine } from './config.js';
 import {
   createDramaWorker,
   DRAMA_ENGINE,
@@ -122,9 +122,7 @@ async function loadKokoroEngine(video, ttsCfg, log) {
 
 export async function loadSpeechEngine(video, { log = () => {}, settings } = {}) {
   const ttsCfg = settings || loadTtsSettings();
-  const lang = video.lang || 'en';
-  const engine = resolveTtsEngine(lang, ttsCfg);
-
+  const engine = resolveProjectTtsEngine(video, ttsCfg);
   if (engine === 'drama') return loadDramaEngine(video, ttsCfg, log);
   if (engine === 'vocello') return loadVocelloEngine(video, ttsCfg, log);
   return loadKokoroEngine(video, ttsCfg, log);

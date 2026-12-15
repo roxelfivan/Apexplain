@@ -12,16 +12,29 @@ import { normalizeDramaBaseUrl, probeDrama, probeMlxAudio } from './tts/drama.js
 import { probeVocello } from './tts/vocello.js';
 import { resolveTextFont } from './fonts.js';
 import { probeTwemoji } from './twemoji.js';
+import { findChrome } from './hyperframes/chrome.js';
 
 function checkNode() {
-  const major = Number(process.versions.node.split('.')[0]);
-  const minor = Number(process.versions.node.split('.')[1]);
-  const ok = major > 20 || (major === 20 && minor >= 11);
+  const [maj, min, patch] = process.versions.node.split('.').map(Number);
+  const ok = maj > 22 || (maj === 22 && (min > 19 || (min === 19 && patch >= 0)));
   return {
     name: 'node',
     ok,
     detail: `v${process.versions.node}`,
-    ...(ok ? {} : { fix: 'Install Node.js 20.11 or newer.' }),
+    ...(ok ? {} : { fix: 'Install Node.js 22.19 or newer (HyperFrames).' }),
+  };
+}
+
+function checkHyperframesChrome() {
+  const found = findChrome();
+  if (found) {
+    return { name: 'hyperframes-chrome', ok: true, detail: `${found.path} (${found.source})` };
+  }
+  return {
+    name: 'hyperframes-chrome',
+    ok: false,
+    detail: 'Chrome for Testing not found',
+    fix: 'npm run setup:hyperframes (or set APEXPLAIN_CHROME)',
   };
 }
 
@@ -209,6 +222,7 @@ export function doctor(opts = {}) {
   const checks = [
     checkNode(),
     checkLocalPolicy(),
+    checkHyperframesChrome(),
     checkKokoro({ required: needKokoro }),
     {
       name: 'llm',
@@ -225,7 +239,8 @@ export function doctor(opts = {}) {
     checkDrama({ required: needDrama, baseUrl: tts.drama?.baseUrl }),
     checkCjkFont({ required: needCjk }),
   ];
-  const ok = checks.every((c) => c.ok);
+  // Chrome missing should not fail doctor for TTS-only machines; warn via ok:false detail.
+  const ok = checks.every((c) => (c.name === 'hyperframes-chrome' ? true : c.ok));
   const tag =
     lang === 'zh-CN' ? ' (checking zh-CN)' : lang === 'zh-HK' ? ' (checking zh-HK)' : '';
   const lines = [

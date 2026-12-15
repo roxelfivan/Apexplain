@@ -19,6 +19,7 @@ import {
   DRAMA_LANGUAGES,
   loadTtsSettings,
   publicTtsSettings,
+  resolveProjectTtsEngine,
   resolveTtsEngine,
   saveTtsSettings,
 } from '../tts/config.js';
@@ -70,7 +71,7 @@ import {
   TWEMOJI_NOTICE,
 } from '../twemoji.js';
 import { DRAMA_EMOTION_PRESETS } from '../tts/drama-markup.js';
-import { exportScriptWav } from '../audio-export.js';
+import { exportScriptWav, wavToMp3 } from '../audio-export.js';
 import { saveLiveWav, synthesizeLiveVoice } from '../live-voice.js';
 import { transcribeRecording } from '../speech-local.js';
 import {
@@ -705,6 +706,12 @@ async function handleApi(req, res, url) {
         targetSeconds: video.targetSeconds,
         projectRoot: dir,
         speakers: speakersForGen,
+        // SoftIn slides only when UI checkbox / video.visual=slides (default HyperFrames).
+        visual: video.visual,
+        slidesMode:
+          String(video.visual || '')
+            .trim()
+            .toLowerCase() === 'slides',
         log,
         signal,
       });
@@ -1156,7 +1163,7 @@ async function handleApi(req, res, url) {
           drama: s.drama || '',
         })),
         lang: project.video.lang || 'en',
-        engine: resolveTtsEngine(project.video.lang || 'en', loadTtsSettings()),
+        engine: resolveProjectTtsEngine(project.video, loadTtsSettings()),
       });
     }
 
@@ -1255,7 +1262,7 @@ async function handleApi(req, res, url) {
           force: url.searchParams.get('force') === '1',
           speechSource: url.searchParams.get('exact') === '1' ? 'exact' : 'script',
         });
-        file = built.file;
+        file = built.wavFile || built.file;
       }
       const stat = fs.statSync(file);
       const safeName = `${name.replace(/[^A-Za-z0-9_-]+/g, '-')}.wav`;
@@ -1275,21 +1282,61 @@ async function handleApi(req, res, url) {
       return;
     }
 
+    const scriptMp3 = url.pathname.match(/^\/api\/projects\/([^/]+)\/script\.mp3$/);
+    if (scriptMp3 && req.method === 'GET') {
+      const name = decodeURIComponent(scriptMp3[1]);
+      const dir = projectDir(name);
+      const paths = projectPaths(dir);
+      let file = path.join(paths.out, 'script.mp3');
+      if (!fs.existsSync(file)) {
+        const wav = path.join(paths.out, 'script.wav');
+        if (!fs.existsSync(wav)) {
+          await exportScriptWav(dir, {
+            force: url.searchParams.get('force') === '1',
+            speechSource: url.searchParams.get('exact') === '1' ? 'exact' : 'script',
+            format: 'mp3',
+          });
+        } else {
+          wavToMp3(wav, file);
+        }
+        file = path.join(paths.out, 'script.mp3');
+      }
+      const stat = fs.statSync(file);
+      const safeName = `${name.replace(/[^A-Za-z0-9_-]+/g, '-')}.mp3`;
+      const asDownload = url.searchParams.get('download') === '1';
+      const headers = {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      };
+      if (asDownload) {
+        headers['Content-Disposition'] = `attachment; filename="${safeName}"`;
+      } else {
+        headers['Content-Disposition'] = `inline; filename="${safeName}"`;
+      }
+      res.writeHead(200, headers);
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+
     const exportWav = url.pathname.match(/^\/api\/projects\/([^/]+)\/export\/wav$/);
     if (exportWav && req.method === 'POST') {
       const dir = projectDir(decodeURIComponent(exportWav[1]));
       const body = await readBody(req).catch(() => ({}));
       const logs = [];
+      const audioFormat = body?.format === 'mp3' ? 'mp3' : 'wav';
       const result = await exportScriptWav(dir, {
         force: !!body?.force,
         speechSource: body?.speechSource === 'exact' ? 'exact' : 'script',
+        format: audioFormat,
         log: (line) => logs.push(String(line)),
       });
+      const base = `/api/projects/${encodeURIComponent(path.basename(dir))}`;
       return sendJson(res, 200, {
         ok: true,
         ...result,
         logs,
-        url: `/api/projects/${encodeURIComponent(path.basename(dir))}/script.wav`,
+        url: audioFormat === 'mp3' ? `${base}/script.mp3` : `${base}/script.wav`,
       });
     }
 
@@ -1325,17 +1372,57 @@ async function handleApi(req, res, url) {
       };
       send('status', { state: 'started' });
       try {
+        const speechSource = body?.speechSource === 'exact' ? 'exact' : 'script';
+        const audioFormat = body?.format === 'mp3' ? 'mp3' : 'wav';
+        // #region agent log
+        {
+          const paths = projectPaths(dir);
+          const exactRaw = fs.existsSync(paths.exactSpeech)
+            ? fs.readFileSync(paths.exactSpeech, 'utf8')
+            : '';
+          fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
+            body: JSON.stringify({
+              sessionId: '01dbbf',
+              runId: 'post-fix',
+              hypothesisId: 'A',
+              location: 'server.js:export/wav-stream',
+              message: 'wav-stream request',
+              data: {
+                project: path.basename(dir),
+                bodySpeechSource: body?.speechSource ?? null,
+                speechSource,
+                audioFormat,
+                force: !!body?.force,
+                exactOnDiskLen: String(exactRaw).trim().length,
+                exactOnDiskHead: String(exactRaw).trim().slice(0, 120),
+                exactHasHeading: /^##\s+\S+/m.test(
+                  String(exactRaw).replace(/<!--[\s\S]*?-->/g, ''),
+                ),
+                exactBodyActive: String(exactRaw)
+                  .replace(/<!--[\s\S]*?-->/g, '')
+                  .replace(/^#[^#\n].*$/gm, '')
+                  .trim().length > 0,
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+        }
+        // #endregion
         const result = await exportScriptWav(dir, {
           force: !!body?.force,
-          speechSource: body?.speechSource === 'exact' ? 'exact' : 'script',
+          speechSource,
+          format: audioFormat,
           log: logLine,
           signal: ac.signal,
         });
         send('status', { state: 'done' });
+        const base = `/api/projects/${encodeURIComponent(path.basename(dir))}`;
         send('done', {
           ok: true,
           ...result,
-          url: `/api/projects/${encodeURIComponent(path.basename(dir))}/script.wav`,
+          url: audioFormat === 'mp3' ? `${base}/script.mp3` : `${base}/script.wav`,
         });
       } catch (err) {
         const cancelled =
@@ -1397,9 +1484,14 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+  // Browsers always probe /favicon.ico — map to our SVG so DevTools stays clean.
+  if (rel === '/favicon.ico') rel = '/favicon.svg';
   rel = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    // #region agent log
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'server.js:serveStatic',message:'static 404',data:{pathname:url.pathname,rel,method:req.method},timestamp:Date.now(),hypothesisId:'F1',runId:'favicon-404'})}).catch(()=>{});
+    // #endregion
     sendText(res, 404, 'Not found');
     return;
   }

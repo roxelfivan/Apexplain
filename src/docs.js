@@ -17,15 +17,16 @@ const TOPICS = {
     summary: 'What Apexplain is and how agents should use it',
     inline: `# Apexplain overview
 
-Apexplain turns \`script.md\` + \`scenes.json\` into a narrated MP4.
+Apexplain turns \`script.md\` + scene content into a kinetic HyperFrames MP4 (GSAP motion + narration + transition SFX).
 
 1. Read \`skills/apexplain/SKILL.md\` (or \`apexplain docs overview\`).
 2. \`apexplain init videos/<name> --title "..." --lang en|zh-HK|zh-CN\`
-3. Edit \`script.md\` (45–90s) and \`scenes.json\` (layouts).
-4. \`apexplain make videos/<name> --dry-run\` then \`apexplain make videos/<name>\`.
-5. Or open the UI: \`apexplain ui --port 3847\`. Settings (gear) chooses **Local Gemma** or a **MiniMax API key** for Autogenerate.
+3. Edit \`script.md\` (45–90s) and \`scenes.json\` (visual beat content / layout kinds).
+4. Once: \`npm run setup:hyperframes\` (Chrome for Testing; offline after).
+5. \`apexplain make videos/<name> --dry-run\` then \`apexplain make videos/<name>\` (creative HyperFrames HTML → local Chrome → MP4, mux VO+SFX). Use \`"visual":"slides"\` in \`video.json\` for SoftIn cards.
+6. Or open the UI: \`apexplain ui --port 3847\`. Settings (gear) chooses **Local Gemma** or a **MiniMax API key** for Autogenerate.
 
-Default TTS: \`en\` → Kokoro; \`zh-HK\` → Vocello; \`zh-CN\` → Drama 3 MLX. Settings can select Drama for en/zh-HK, plus a Drama **voice clone** (e.g. MTR Cantonese / 林雪 — local \`ref_audio\`). Drama: \`npm run setup:drama\` + mlx-audio (Python 3.12) on Apple Silicon; optional \`npm run drama:serve\`.
+Requires Node \`>=22.19\`. Default TTS: \`en\` → Kokoro; \`zh-HK\` → Vocello; \`zh-CN\` → Drama 3 MLX. Settings can select Drama for en/zh-HK, plus a Drama **voice clone** (e.g. MTR Cantonese / 林雪 — local \`ref_audio\`). Drama: \`npm run setup:drama\` + mlx-audio (Python 3.12) on Apple Silicon; optional \`npm run drama:serve\`.
 Multi-speaker: \`video.json\` \`speakers\` map + \`{speaker=}\` / \`@id:\` (Kokoro + Drama; Vocello single-voice). Exact Speech: \`exact-speech.md\` (Autogenerate from storyboard + emotions); Export WAV can adopt it or \`script.md\`.
 TTS/LLM weights are **not in git** — download on demand. Make/TTS are local-first (HF only with \`APEXPLAIN_ALLOW_HF=1\`). Autogenerate uses the Settings LLM (local Gemma or MiniMax) and **injects \`skills/apexplain/SKILL.md\` into the model system prompt** when writing script + scenes.
 

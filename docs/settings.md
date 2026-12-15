@@ -48,7 +48,7 @@ Settings → **Voice clone** (requires Drama as the narration engine for that la
 - Line override: `@id: Spoken line here.` (clears at the next paragraph so the scene default resumes; prefix stripped from captions)
 - Fallback: Settings / video default narrator when an id is unmapped
 - Opening **Speakers** refreshes the clone list from Settings so newly imported voices appear
-- **Autogenerate:** when the storyboard asks for dialogue / MULTI-SPEAKER / 所有 Speakers, the model must use **every** Speakers-tab id with roughly even turns (not host/guest only)
+- **Autogenerate:** when the Speakers tab lists any ids (or the storyboard asks for dialogue / MULTI-SPEAKER / 所有 Speakers), the model must cast **every** Speakers-tab id in `script.md` via `## scene {speaker=id}` or `@id:` with roughly even turns (not a subset). Vocello stays single-voice for TTS; Drama/Kokoro use the Speakers assignments.
 - Chunks tab shows a **Speaker** column; **Recreate** can override Kokoro voice or Drama clone for one take
 - Captions / SRT prefix `Label: text` when a scene has ≥2 speakers
 - **Vocello:** speaker ids are ignored for TTS (one designed voice); Make dry-run notes this

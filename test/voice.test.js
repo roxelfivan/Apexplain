@@ -14,13 +14,17 @@ import {
   replaceChunk,
 } from '../src/voice-chunks.js';
 import {
+  applySpeakerCastToScript,
+  checkProjectSpeakers,
   engineMetaFor,
+  findMissingSpeakerCast,
   resolveChunkVoice,
   resolveNarrationSpeed,
   resolveNarrationVoice,
   sceneVoiceChunks,
   speechHash,
 } from '../src/voice.js';
+import { resolveProjectTtsEngine } from '../src/tts/config.js';
 import { parseScript } from '../src/script.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -292,15 +296,89 @@ describe('listVoiceChunks speakerId', () => {
     const dir = path.join(tmp, 'demo');
     const init = run(['init', dir, '--title', 'Speaker list']);
     assert.equal(init.status, 0, init.stderr);
-    const scriptPath = path.join(dir, 'script.md');
-    const before = fs.readFileSync(scriptPath, 'utf8');
-    fs.writeFileSync(scriptPath, before.replace('## intro', '## intro {speaker=host}'));
     await makeVoiceOnly(dir, { force: true, log: () => {} });
     const project = loadProject(dir);
     const listed = listVoiceChunks(project);
     const row = listed.chunks.find((c) => c.sceneId === 'intro');
     assert.ok(row);
     assert.equal(row.speakerId, 'host');
+    const guest = listed.chunks.find((c) => c.speakerId === 'guest');
+    assert.ok(guest, 'guest Speakers-tab id must appear in chunks');
+  });
+});
+
+describe('Speakers tab confinement', () => {
+  it('findMissingSpeakerCast detects absent Speakers markup', () => {
+    assert.deepEqual(
+      findMissingSpeakerCast('## open\nHello.\n', ['host', 'guest']),
+      ['host', 'guest'],
+    );
+    assert.deepEqual(
+      findMissingSpeakerCast('## open {speaker=host}\n@guest: Hi.\n', ['host', 'guest']),
+      [],
+    );
+  });
+
+  it('applySpeakerCastToScript stamps every Speakers id into script.md', () => {
+    const raw = `# Title
+
+## open
+Hello there.
+
+## middle
+Body line one.
+Body line two.
+
+## close
+Bye.
+`;
+    const { script, changed, applied } = applySpeakerCastToScript(raw, ['host', 'guest']);
+    assert.equal(changed, true);
+    assert.ok(applied.includes('host'));
+    assert.ok(applied.includes('guest'));
+    assert.equal(findMissingSpeakerCast(script, ['host', 'guest']).length, 0);
+    assert.match(script, /## open \{speaker=host\}/);
+    assert.match(script, /## middle \{speaker=guest\}/);
+    // Idempotent when already cast.
+    const again = applySpeakerCastToScript(script, ['host', 'guest']);
+    assert.equal(again.changed, false);
+  });
+
+  it('checkProjectSpeakers requires script cast when Speakers tab is set', () => {
+    const script = parseScript(`## open\nHello with no speaker tags.\n`);
+    const video = {
+      lang: 'zh-HK',
+      speakers: {
+        host: { label: '主持', drama: 'thomas' },
+        guest: { label: '嘉賓', drama: 'liuman' },
+      },
+    };
+    assert.throws(
+      () => checkProjectSpeakers({ script, video }),
+      (err) => {
+        assert.equal(err.rule, 'speakers_cast');
+        return true;
+      },
+    );
+  });
+
+  it('resolveProjectTtsEngine prefers Drama when Speakers map Drama clones', () => {
+    const engine = resolveProjectTtsEngine(
+      {
+        lang: 'zh-HK',
+        speakers: {
+          host: { drama: 'thomas' },
+          guest: { drama: 'liuman' },
+        },
+      },
+      {
+        engines: { en: 'kokoro', 'zh-HK': 'vocello', 'zh-CN': 'drama' },
+        drama: { voice: 'none' },
+        vocello: { voiceBrief: 'x', seed: 1, language: 'chinese', delivery: '' },
+        kokoro: { voice: 'af_heart', speed: 1 },
+      },
+    );
+    assert.equal(engine, 'drama');
   });
 });
 

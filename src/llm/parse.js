@@ -5,7 +5,14 @@ import { hasClipart, resolveClipartName } from '../clipart.js';
 import { ApexError } from '../errors.js';
 import { coerceIconName, hasIcon } from '../icons.js';
 import { parseScript } from '../script.js';
-import { coerceImageRef, crossCheck, validateScenes } from '../scenes.js';
+import {
+  coerceImageRef,
+  crossCheck,
+  normalizeSceneBeatFields,
+  resolveSceneBeat,
+  resolveSceneLayout,
+  validateScenes,
+} from '../scenes.js';
 
 /** MiniMax (and similar) may wrap chain-of-thought in these tags. */
 const REASONING_BLOCK_RE =
@@ -316,12 +323,14 @@ function coerceClipartFields(obj) {
  * MiniMax often puts narration text in `cue` instead of the literal "sentence".
  * Coerce at the LLM boundary; hand-authored scenes.json stays strict in validateScenes.
  */
-/** True when a scenes{} entry is a misplaced motion blob (not a real layout scene). */
+/** True when a scenes{} entry is a misplaced motion blob (not a real beat/layout/html scene). */
 export function isMisplacedSceneMotion(id, scene) {
   if (!scene || typeof scene !== 'object' || Array.isArray(scene)) return false;
+  if (scene.html != null && String(scene.html).trim()) return false;
+  if (scene.beat != null && String(scene.beat).trim()) return false;
   if (scene.layout != null && String(scene.layout).trim()) return false;
   if (looksLikeMotionFragment(scene)) return true;
-  // Models often add scenes.motion = { fade, slidePx, … } without layout.
+  // Models often add scenes.motion = { fade, slidePx, … } without beat/layout.
   if (String(id) === 'motion') {
     const motionKeys = ['fade', 'slidePx', 'stagger', 'drawOn', 'countUp', 'enabled'];
     return motionKeys.some((k) => Object.prototype.hasOwnProperty.call(scene, k));
@@ -346,8 +355,17 @@ export function normalizeLlmScenes(scenes) {
     if (next.left) next.left = coerceClipartFields(next.left);
     if (next.right) next.right = coerceClipartFields(next.right);
 
-    const layout = String(next.layout || '');
+    if (!(next.html != null && String(next.html).trim())) {
+      normalizeSceneBeatFields(next);
+    }
+    const beat = next.html ? null : resolveSceneBeat(next);
+    const layout = next.html ? null : resolveSceneLayout(next);
     const hasItems =
+      beat === 'stack' ||
+      beat === 'flow' ||
+      beat === 'funnel' ||
+      beat === 'bars' ||
+      beat === 'compare' ||
       layout === 'cards' ||
       layout === 'steps' ||
       layout === 'flow' ||
@@ -363,12 +381,12 @@ export function normalizeLlmScenes(scenes) {
         delete next.cue;
       }
     } else if (hasItems && next.cue == null) {
-      // Default for item layouts so reveals work without the model remembering the enum.
+      // Default for item beats so reveals work without the model remembering the enum.
       next.cue = 'sentence';
     }
-    // Dense item layouts overflow when every row carries clipart — keep Lucide icons.
-    const denseItemLayouts = new Set(['flow', 'steps', 'timeline', 'funnel', 'cards']);
-    if (denseItemLayouts.has(layout) && Array.isArray(next.items) && next.items.length >= 4) {
+    // Dense item beats overflow when every row carries clipart — keep Lucide icons.
+    const denseItemBeats = new Set(['flow', 'stack', 'funnel']);
+    if (denseItemBeats.has(beat) && Array.isArray(next.items) && next.items.length >= 4) {
       next.items = next.items.map((it) => {
         if (!it || typeof it !== 'object' || !it.clipart) return it;
         const { clipart: _drop, ...rest } = it;

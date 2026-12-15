@@ -45,7 +45,7 @@ describe('llm settings', () => {
       apiKey: 'sk-test-secret-key',
     });
     assert.equal(saved.provider, 'minimax');
-    assert.equal(saved.model, 'MiniMax-M2.7');
+    assert.equal(saved.model, 'MiniMax-M3');
     assert.match(saved.apiEndpoint, /minimax\.io/);
     assert.equal(saved.apiKey, 'sk-test-secret-key');
 
@@ -347,6 +347,59 @@ describe('storyboard outline', () => {
     assert.match(msgs[0].content, /Never invent numbers/);
     assert.match(msgs[0].content, /Layouts/);
     assert.match(msgs[0].content, /clipart/);
+  });
+
+  it('stamps Speakers cast into script when LLM omits markup', async () => {
+    const complete = async () =>
+      JSON.stringify({
+        script: `# Celebrate\n\n## open\nHello brothers.\n\n## middle\nFirst idea. Second idea.\n\n## close\nBye.\n`,
+        scenes: {
+          open: { layout: 'title', title: 'Hi', subtitle: 'There' },
+          middle: { layout: 'steps', cue: 'sentence', items: [{ text: 'A' }, { text: 'B' }] },
+          close: { layout: 'title', title: 'Bye', subtitle: 'End' },
+        },
+        exactSpeech: '',
+      });
+    const g = await generateExplainer({
+      title: 'Celebrate CCC',
+      lang: 'zh-HK',
+      storyboard: '## open\nHook\n\n## middle\nBody\n\n## close\nOutro\n',
+      speakers: {
+        host: { label: '主持', drama: 'thomas' },
+        guest: { label: '嘉賓', drama: 'liuman' },
+      },
+      complete,
+    });
+    assert.match(g.script, /\{speaker=host\}|@host:/);
+    assert.match(g.script, /\{speaker=guest\}|@guest:/);
+  });
+
+  it('forces Speakers-tab casting into LLM system + user messages', () => {
+    const outline = [
+      { id: 'open', role: 'open', heading: 'Hook', relation: 'other' },
+      { id: 'middle', role: 'middle', heading: 'Body', relation: 'how' },
+      { id: 'close', role: 'close', heading: 'Outro', relation: 'other' },
+    ];
+    const msgs = buildExplainerMessages({
+      topic: 'Celebrate CCC',
+      subject: 'ccc',
+      intent: 'process',
+      outline,
+      lang: 'zh-HK',
+      storyboard: '## open\nHook only\n\n## middle\nBody\n\n## close\nOutro\n',
+      speakers: {
+        host: { label: '主持', drama: 'thomas' },
+        guest: { label: '嘉賓', drama: 'liuman' },
+      },
+    });
+    assert.match(msgs[0].content, /HARD: script\.md MUST include/);
+    assert.match(msgs[0].content, /every Speakers id/i);
+    assert.match(msgs[0].content, /every id in \[host, guest\]/i);
+    // Speakers drama maps prefer Drama engine over Vocello for casting instructions.
+    assert.match(msgs[0].content, /Engine drama: voice generation MUST use/);
+    assert.match(msgs[1].content, /HARD Speakers tab/);
+    assert.match(msgs[1].content, /EVERY Speakers id \(host, guest\)/);
+    assert.doesNotMatch(msgs[1].content, /Use them only if the brief asks/);
   });
 
   it('passes storyboard into generateExplainer complete()', async () => {

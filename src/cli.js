@@ -19,19 +19,20 @@ Usage:
   apexplain ui [--port 3847]
   apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
   apexplain docs [id] [--json]
-  apexplain setup twemoji
+  apexplain setup twemoji|hyperframes
   apexplain help
   apexplain version
 
-Full make: validate → voice (reuse on-disk / cache; --force to resynth) → layout-check → render → MP4.
+Full make: validate → voice (reuse on-disk / cache; --force to resynth) → layout-check → HyperFrames render → MP4.
 Make/TTS are local-first (no Hugging Face unless APEXPLAIN_ALLOW_HF=1).
+Video pixels: HyperFrames (HTML + local Chrome + FFmpeg). Run npm run setup:hyperframes once (offline after).
 Autogenerate uses the UI Settings LLM (local Gemma or MiniMax API key).
 Default engines: en→Kokoro, zh-HK→Vocello, zh-CN→Drama 3 MLX. Settings can select Drama for en/zh-HK.
 Drama needs local MLX weights (npm run setup:drama) + mlx-audio (Python 3.12).
 Optional Drama voice clone (e.g. MTR Cantonese / 林雪) is local ref_audio — see docs/settings.md.
 TTS weights are not in git — download on demand (CLI or UI Settings).
 Twemoji SVG art: npm run setup:twemoji (or apexplain setup twemoji) → use "image":"emoji:rocket".
-APEXPLAIN_TTS=mock skips models (tests).
+APEXPLAIN_TTS=mock skips models (tests). APEXPLAIN_HYPERFRAMES=mock skips Chrome (tests).
 See: apexplain docs overview | apexplain docs settings
 `;
 
@@ -180,11 +181,28 @@ export async function run(argv) {
 
     if (cmd === 'setup') {
       const what = positionals[1];
+      if (what === 'hyperframes') {
+        const { spawnSync } = await import('node:child_process');
+        const { fileURLToPath } = await import('node:url');
+        const path = await import('node:path');
+        const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '../scripts/setup_hyperframes.mjs');
+        const r = spawnSync(process.execPath, [script], { stdio: json ? 'pipe' : 'inherit', encoding: 'utf8' });
+        if (r.status !== 0) {
+          throw new ApexError(r.stderr || r.stdout || 'setup:hyperframes failed', {
+            code: 'setup_failed',
+            rule: 'hyperframes',
+          });
+        }
+        report(json ? { ok: true, logs: String(r.stdout || '').split('\n').filter(Boolean) } : (r.stdout || 'ok: hyperframes'), {
+          json,
+        });
+        return;
+      }
       if (what !== 'twemoji') {
-        throw new ApexError('usage: apexplain setup twemoji', {
+        throw new ApexError('usage: apexplain setup twemoji|hyperframes', {
           code: 'usage',
           rule: 'args',
-          hint: 'Install Twemoji SVG into ~/.cache/apexplain/twemoji',
+          hint: 'setup twemoji → emoji SVG; setup hyperframes → Chrome for Testing + GSAP check',
         });
       }
       const { ensureTwemojiNotice, setupTwemoji } = await import('./twemoji.js');

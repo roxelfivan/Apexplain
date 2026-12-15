@@ -1,5 +1,7 @@
 # Apexplain: phased token-cheap MVP
 
+> **Historical plan (Phases 1–6).** Pixels now render via **HyperFrames** (default `"visual": "creative"` kinetic GSAP + VO + SFX). Canvas remains for layout QA / `preview` stills only. For current authoring rules see [`skills/apexplain/SKILL.md`](../skills/apexplain/SKILL.md).
+
 Agent-run explainer videos in the spirit of [explainroo](https://github.com/vincentsch/explainroo), designed so coding agents spend far fewer tokens: one ~2KB skill, declarative `scenes.json`, and a single `apexplain make` command.
 
 This document is the product and implementation plan. Work is sequenced in six phases so each phase ships a usable CLI surface before the next capability is added.
@@ -149,7 +151,7 @@ docs/apexplain-token-mvp.md # this plan
 - Write `skills/apexplain/SKILL.md` (~2KB) and one-line `AGENTS.md`.
 - Port `examples/leap-years` to `scenes.json` (no JS).
 - Golden test: valid project → MP4 exists; invalid scenes → JSON with `path` + `rule`.
-- Bump version / tag when this phase lands (shipped; current release is `v0.2.0`).
+- Bump version / tag when this phase lands (shipped; current release is `v0.2.2`).
 - **Exit criteria:** `apexplain make examples/leap-years` exits 0 with `out/video.mp4`; skill alone is enough for an agent to repeat the flow.
 
 ---

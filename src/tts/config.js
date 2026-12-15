@@ -137,6 +137,35 @@ export function resolveTtsEngine(lang, cfg = loadTtsSettings()) {
   return normalizeEngine(l, engines[l]);
 }
 
+/**
+ * Prefer Speakers-tab Drama/Kokoro assignments over a single-voice Vocello setting.
+ * Speakers tab only maps Kokoro/Drama clones — when those are set, TTS must use that engine
+ * so voice generation stays confined to the Speakers map.
+ */
+export function speakersPreferEngine(video, cfg = loadTtsSettings()) {
+  const speakers = video?.speakers;
+  if (!speakers || typeof speakers !== 'object' || Array.isArray(speakers)) return null;
+  const entries = Object.values(speakers);
+  if (!entries.length) return null;
+  const hasDrama = entries.some((e) => {
+    const d = String(e?.drama || '').trim().toLowerCase();
+    return d && d !== 'none';
+  });
+  const hasKokoro = entries.some((e) => String(e?.kokoro || e?.voice || '').trim());
+  const lang = video?.lang || 'en';
+  const allowed = ENGINE_BY_LANG[lang] || ['kokoro'];
+  if (hasDrama && allowed.includes('drama')) return 'drama';
+  if (hasKokoro && allowed.includes('kokoro')) return 'kokoro';
+  return null;
+}
+
+/** Project TTS engine: Speakers-tab voice maps win over Settings Vocello when applicable. */
+export function resolveProjectTtsEngine(video, cfg = loadTtsSettings()) {
+  const preferred = speakersPreferEngine(video, cfg);
+  if (preferred) return preferred;
+  return resolveTtsEngine(video?.lang || 'en', cfg);
+}
+
 export function normalizeTtsSettings(raw = {}) {
   const vIn = raw.vocello && typeof raw.vocello === 'object' ? raw.vocello : {};
   const kIn = raw.kokoro && typeof raw.kokoro === 'object' ? raw.kokoro : {};

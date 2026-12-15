@@ -1,6 +1,6 @@
 ---
 name: apexplain
-description: Make a short narrated explainer MP4 from script.md + scenes.json with one make command.
+description: Make a short narrated explainer MP4 via HyperFrames (kinetic GSAP + VO + SFX) from script.md + scene content.
 ---
 
 # Apexplain
@@ -11,7 +11,7 @@ Use when the user wants a short explainer video. Prefer this over a full studio.
 
 ```bash
 npx --yes apexplain init videos/<name> --title "..." --lang en|zh-HK|zh-CN --size 16:9
-# edit script.md + scenes.json
+# edit script.md + scenes.json (visual beat content)
 npx --yes apexplain make videos/<name> --dry-run
 npx --yes apexplain make videos/<name>
 # optional local UI (no CLI typing)
@@ -19,6 +19,8 @@ npx --yes apexplain ui --port 3847
 ```
 
 In a checkout: `node bin/apexplain.js …`.
+
+**Render:** `make` builds a **creative HyperFrames** composition (kinetic GSAP first — leap-creative-style motion density — then narration WAV + bundled transition SFX), captures with local Chrome + FFmpeg, then muxes audio. Autogenerate should design Visual beats for motion first, then write script/voice to land on those reveals. SoftIn slide layouts are **off by default**; opt in only via the UI **SoftIn slide layouts** checkbox (`"visual": "slides"`). First-time: `npm run setup:hyperframes`. Requires Node `>=22.19`. Offline after that setup (GSAP + SFX vendored; no CDN in the make path).
 
 ## Language
 
@@ -30,16 +32,16 @@ In a checkout: `node bin/apexplain.js …`.
 - **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Python 3.12, Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
   - Settings tabs: Autogenerate | Narration | **Voice clone** | Models — see `docs/settings.md`
   - **Voice clone library:** default narrator (`none` / **MTR Cantonese** / **林雪** / imported ids); import WAV+transcript under `~/.cache/apexplain/voices/<id>/` (≤12 customs)
-  - **Multi-speaker (Kokoro + Drama):** map ids in `video.json` `speakers` (**Speakers** tab); `## scene {speaker=id}` or line `@id: …` (not Fish `<|speaker:N|>` tags). Autogenerate dialogue uses **all** Speakers-tab ids with roughly even turns — not a host/guest-only subset. Vocello stays single-voice (ids ignored for TTS). Chunks Recreate can override voice/speaker.
+  - **Multi-speaker (Kokoro + Drama):** map ids in `video.json` `speakers` (**Speakers** tab); `## scene {speaker=id}` or line `@id: …` (not Fish `<|speaker:N|>` tags). Autogenerate **always** casts **all** Speakers-tab ids into `script.md` with roughly even turns when any Speakers are listed — not a host/guest-only subset. Vocello stays single-voice (Drama/Kokoro use these assignments; Vocello ignores ids for TTS). Chunks Recreate can override voice/speaker.
   - Weights on-demand: install Kokoro, Vocello, Drama, or any combination
 
 ## Files
 
-- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, optional `targetSeconds` (15–600; rough finished length), optional `motion` (see below), optional chrome `progress` / `chapters` (see below)
+- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below)
 - `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them). Used by **Make video**.
 - `exact-speech.md` — optional; same format as `script.md`. Autogenerate fills from storyboard exact wording + emotions/pauses. **Export WAV** can adopt this instead of `script.md`.
-- `scenes.json` — one layout per scene id; optional per-scene `motion` overrides `video.json`
+- `scenes.json` — **visual beat content** keyed by scene id. Creative HyperFrames authors free-form `"html"` + declarative `"tweens"` (Make compiles to clips + GSAP). SoftIn `"layout"` remains for `"visual":"slides"` only
 
 ## Chrome (optional)
 
@@ -179,45 +181,37 @@ When Autogenerate (or a storyboard) shapes middles, prefer these arcs by intent 
 | **compare** | shared frame → left → right → when-to-choose |
 | **what** | definition → parts (`cards`) → example → takeaway |
 
-When `storyboard.md` is active, honor its beat order and scene ids; still apply layout, copy, and motion rules per beat.
+When `storyboard.md` is active, honor its beat order and scene ids; still apply HyperFrames beat, copy, and motion rules per scene.
 
-## Layouts (only these)
+## HyperFrames free-form (Creative default)
 
-- `title` — `{ "layout":"title", "title":"...", "subtitle":"..." }` (optional hero `"image"` / `"clipart"`)
-- `split` — `{ "layout":"split", "image":"assets/photo.jpg", "title":"Optional claim", "text":"Supporting line" }` — **photo left / text right** (prefer when a catalog photo carries the beat)
-- `figure` — `{ "layout":"figure", "image":"assets/photo.jpg", "text":"Short claim", "title":"Optional" }` — **large photo above claim**
-- `bleed` — `{ "layout":"bleed", "image":"assets/photo.jpg", "title":"...", "subtitle":"..." }` — near full-frame photo + overlay (rare open/close)
-- `steps` / `cards` / `flow` — `{ "layout":"steps", "cue":"sentence", "items":[{ "image":"emoji:rocket", "text":"Claim in ≤12 words" }] }` — **2–4 items**
-- `compare` — `{ "layout":"compare", "cue":"sentence", "left":{ "title":"Claim A", "text":"...", "image":"emoji:…" }, "right":{ "title":"Claim B", "text":"..." } }`
-- `stat` — `{ "layout":"stat", "value":"365.24", "unit":"days", "caption":"...", "image":"emoji:globe" }`
-- `chart` — `{ "layout":"chart", "kind":"bar"|"line"|"pie", "title":"...", "series":[{ "label":"A", "value":10 }], "highlight":0 }`
-- `timeline` — `{ "layout":"timeline", "cue":"sentence", "items":[{ "text":"1900 · start" }, { "text":"Today" }] }` — **2–4 items**
-- `quote` — `{ "layout":"quote", "text":"Keep hot answers close", "attrib":"design rule", "image":"emoji:book" }`
-- `funnel` — `{ "layout":"funnel", "cue":"sentence", "items":[{ "text":"All requests" }, { "text":"Cache check" }, { "text":"Hits" }] }` (wide→narrow stages)
+HyperFrames compositions are free-form HTML clips + GSAP. **Autogenerate / Creative should author `"html"` + `"tweens"`** — not SoftIn layout names.
 
-Optional `"clipart"` names: `doc`, `db`, `server`, `funnel`, `nodes`, `stack`, `magnifier`, `shield-block`, `book`, `cloud`, `gear`, `globe-wire`, `phone`, `person`, `cycle`, `bars`. Prefer clipart for mechanisms; Lucide `icon` only as a small accent when no `image`. Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` / `"emoji:1f680"` (requires `npm run setup:twemoji`). **Autogenerate:** when the user payload includes a tagged `assets` catalog, place each photo with `"image":"assets/<exact-filename>"` on the beat/item that best matches its description/tags (never invent filenames). Put `"image":"emoji:…"` on every other visual point. After the draft, remaining unused photos are LLM-matched into empty slots (MiniMax vision tags + text match; heuristic fallback); Twemoji fills whatever is still empty.
+```json
+{
+  "open": {
+    "title": "Short claim",
+    "html": "<div class=\"kicker\">Explainer</div><h1 class=\"headline\">Short claim</h1><p class=\"sub\">One line</p>",
+    "tweens": [
+      { "sel": ".kicker", "sentence": 0, "dur": 0.35, "from": { "autoAlpha": 0, "y": 16 }, "to": { "autoAlpha": 1, "y": 0 } },
+      { "sel": ".headline", "sentence": 0, "offset": 0.08, "dur": 0.65, "ease": "power4.out", "from": { "autoAlpha": 0, "y": 40 }, "to": { "autoAlpha": 1, "y": 0 } }
+    ],
+    "motion": { "fade": 0.35, "slidePx": 16 }
+  }
+}
+```
 
-`cue:"sentence"` reveals item/series *i* when sentence *i* starts. Optional per-item `at` or `marker`.
+- `html` — scene-inner markup only (no `<script>`, `<iframe>`, or remote URLs)
+- `tweens` — declarative seek-safe `from`/`to` (transforms + opacity only). Time with `"sentence":N` or `"at"` local seconds
+- Make wraps each scene as a HyperFrames clip and builds the paused timeline — it does **not** eval arbitrary JS
 
-### Pick layout by what the beat *shows* (quick decision)
+Legacy `"beat"` templates (hook/stack/flow/compare/punch/bars/takeaway/funnel) and SoftIn `"layout"` still compile if `html` is absent. SoftIn layouts remain the authoring surface only when `"visual":"slides"`.
 
-Autogenerate outline gives `relation` + `layoutHints` — **not a forced layout**. For each middle scene, choose the one layout that best fits that beat’s content (from `layoutHints` or this table). Do **not** round-robin or default to `cards`. Pair a fitting `"clipart"` when it clarifies the mechanism.
+Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` for post-assign. **Autogenerate (Creative):** invent distinct `html`+`tweens` per scene; lock reveals with `"sentence":N`. When a tagged `assets` catalog is present, place photos with `"image":"assets/<exact-filename>"` (never invent filenames). SoftIn `"layout"` + clipart tables apply only when `"visual":"slides"`.
 
-| Beat shows (visual relation) | Prefer layout | Clipart hint |
-| --- | --- | --- |
-| One photo + claim (catalog `assets/`) | `split` (prefer) or `figure` | — |
-| Ordered steps / procedure | `steps` | `gear`, `cycle` |
-| Cause→effect, pipeline, merge | `flow` | `nodes`, `stack` |
-| Filter / narrow / screen-out | `funnel` | `funnel` on first item |
-| Two sides, tradeoff, lookalike-vs-different | `compare` | `doc` / `shield-block` per side |
-| Parts / traits of one subject | `cards` (or `split` if one hero photo) | subject metaphor (`db`, `server`, …) |
-| One big number / magnitude | `stat` | `bars` |
-| 2–5 comparable numbers or a trend | `chart` | — |
-| History / eras / time axis | `timeline` | — |
-| Key line, source, memorable takeaway | `quote` | `book` |
-| Open / close hook | `title` (close may use `quote`; rare `bleed`) | hero emoji |
+### Free-form composition hints (not a forced template)
 
-At most one middle scene should be `cards` unless the beat truly is “parts of a whole”. Prefer `chart` when the beat has 2–5 comparable numbers.
+Vary HTML structure by what the scene shows — e.g. big number + caption; two columns; vertical claim stack; horizontal flow with arrows; bar rows. Always pair with 5–12 tweens on middles. Do not clone the same markup across scenes.
 
 Autogenerate (UI **Settings** LLM: local Gemma ~2 GB, or MiniMax API key — same choice as [apeditor](https://github.com/roxelfivan/apeditor)) **loads this skill** into the model system prompt when writing `script.md` + `scenes.json`.
 
@@ -233,9 +227,9 @@ Autogenerate (UI **Settings** LLM: local Gemma ~2 GB, or MiniMax API key — s
 
 Before Make, verify:
 
-1. Every visual point has `"image":"emoji:…"` (or `"assets/…"`)
-2. List item count matches spoken sentence count when `cue:"sentence"`
-3. No stacked icon + clipart + image; cover/close stays minimal
+1. Creative: every scene has `"html"` + `"tweens"` (middles ≥5 tweens); no `<script>` / remote URLs
+2. SoftIn slides only: list item count matches spoken sentences when `cue:"sentence"`
+3. Cover/close stays minimal; one hero idea per scene
 4. Every scene has a `"motion"` object (personality applied to the whole video)
 5. One returning token on open + a middle + close
 6. On-screen lines meet the reading floor (cut words if not)

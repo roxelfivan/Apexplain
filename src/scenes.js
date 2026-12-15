@@ -1,5 +1,9 @@
 /**
- * Validate scenes.json: declarative layouts + cue rules.
+ * Validate scenes.json: HyperFrames visual beats (+ SoftIn layout alias).
+ *
+ * HyperFrames itself has no SoftIn "layout" enum — only HTML clips + GSAP.
+ * Creative mode authors with `beat`; `layout` remains for SoftIn slides and
+ * backward-compatible scenes.json.
  */
 import { ApexError } from './errors.js';
 import { hasClipart, CLIPART_NAMES } from './clipart.js';
@@ -74,6 +78,7 @@ export function isValidImageRef(value) {
   return coerceImageRef(value) != null;
 }
 
+/** SoftIn / slides template kinds (kept for SoftIn mode + legacy scenes). */
 export const LAYOUTS = new Set([
   'title',
   'cards',
@@ -89,7 +94,89 @@ export const LAYOUTS = new Set([
   'figure',
   'bleed',
 ]);
+
+/**
+ * HyperFrames Creative visual-beat patterns (film composition, not SoftIn layouts).
+ * Authors should prefer `beat` in scenes.json for Creative projects.
+ */
+export const BEATS = new Set([
+  'hook', // kicker + headline + optional hero (was title/bleed/split/figure)
+  'stack', // vertical claim cards (was steps/cards/timeline)
+  'flow', // horizontal process
+  'compare', // two panels
+  'punch', // big number (was stat)
+  'bars', // chart
+  'takeaway', // closing line (was quote)
+  'funnel', // narrowing stages
+]);
+
+/** SoftIn layout → HyperFrames beat (Creative compile). */
+export const LAYOUT_TO_BEAT = Object.freeze({
+  title: 'hook',
+  bleed: 'hook',
+  split: 'hook',
+  figure: 'hook',
+  steps: 'stack',
+  cards: 'stack',
+  timeline: 'stack',
+  flow: 'flow',
+  compare: 'compare',
+  stat: 'punch',
+  chart: 'bars',
+  quote: 'takeaway',
+  funnel: 'funnel',
+});
+
+/** HyperFrames beat → SoftIn layout (slides / legacy validators). */
+export const BEAT_TO_LAYOUT = Object.freeze({
+  hook: 'title',
+  stack: 'steps',
+  flow: 'flow',
+  compare: 'compare',
+  punch: 'stat',
+  bars: 'chart',
+  takeaway: 'quote',
+  funnel: 'funnel',
+});
+
 export const CHART_KINDS = new Set(['bar', 'line', 'pie']);
+
+/** Resolve HyperFrames beat from scene (prefer `beat`, else map SoftIn `layout`). */
+export function resolveSceneBeat(scene) {
+  const beat = String(scene?.beat || '')
+    .trim()
+    .toLowerCase();
+  if (BEATS.has(beat)) return beat;
+  const layout = String(scene?.layout || '')
+    .trim()
+    .toLowerCase();
+  return LAYOUT_TO_BEAT[layout] || 'hook';
+}
+
+/** Resolve SoftIn layout alias (prefer `layout`, else map from `beat`). */
+export function resolveSceneLayout(scene) {
+  const layout = String(scene?.layout || '')
+    .trim()
+    .toLowerCase();
+  if (LAYOUTS.has(layout)) return layout;
+  const beat = String(scene?.beat || '')
+    .trim()
+    .toLowerCase();
+  return BEAT_TO_LAYOUT[beat] || 'title';
+}
+
+/**
+ * Fill both `beat` and `layout` so Creative and SoftIn paths share one scene object.
+ * Mutates and returns `scene`.
+ */
+export function normalizeSceneBeatFields(scene) {
+  if (!scene || typeof scene !== 'object') return scene;
+  const beat = resolveSceneBeat(scene);
+  const layout = resolveSceneLayout(scene);
+  scene.beat = beat;
+  scene.layout = layout;
+  return scene;
+}
 
 function fail(path, rule, message, hint = null) {
   throw new ApexError(message, {
@@ -270,18 +357,103 @@ function validateStat(scene, path) {
   validateCueFields(scene, path, { hasItems: false });
 }
 
+function validateFreeformTweens(scene, path) {
+  if (scene.tweens === undefined || scene.tweens === null) return;
+  if (!Array.isArray(scene.tweens)) {
+    fail(`${path}/tweens`, 'type', `"tweens" must be an array of declarative GSAP tweens`);
+  }
+  if (scene.tweens.length > 40) {
+    fail(`${path}/tweens`, 'max', `"tweens" may have at most 40 entries`);
+  }
+  scene.tweens.forEach((t, i) => {
+    const p = `${path}/tweens/${i}`;
+    if (!isPlainObject(t)) fail(p, 'type', `tween must be an object`);
+    const sel = String(t.sel || t.selector || '').trim();
+    if (!sel) fail(`${p}/sel`, 'required', `tween needs "sel" (CSS selector inside the scene)`);
+    if (!t.from && !t.to) {
+      fail(p, 'required', `tween needs "from" and/or "to" transform/opacity props`);
+    }
+  });
+}
+
 function validateScene(id, scene) {
   const path = `scenes.json/${id}`;
   if (!isPlainObject(scene)) fail(path, 'type', `scene "${id}" must be an object`);
-  requireString(scene, 'layout', path);
-  if (!LAYOUTS.has(scene.layout)) {
+
+  const hasHtml = scene.html != null && String(scene.html).trim() !== '';
+  const hasBeat = scene.beat != null && String(scene.beat).trim() !== '';
+  const hasLayout = scene.layout != null && String(scene.layout).trim() !== '';
+
+  // Free-form HyperFrames: html (+ optional tweens). SoftIn/beat templates remain as fallback.
+  if (hasHtml) {
+    if (typeof scene.html !== 'string') {
+      fail(`${path}/html`, 'type', `"html" must be a string (scene-inner markup)`);
+    }
+    if (scene.html.length > 80_000) {
+      fail(`${path}/html`, 'max', `"html" is too large (max 80k chars)`);
+    }
+    optionalString(scene, 'title', path);
+    optionalString(scene, 'kicker', path);
+    validateFreeformTweens(scene, path);
+    if (scene.motion !== undefined) {
+      validateMotion(scene.motion, `${path}/motion`);
+    }
+    if (hasBeat || hasLayout) {
+      if (hasBeat) {
+        const beat = String(scene.beat).trim().toLowerCase();
+        if (!BEATS.has(beat)) {
+          fail(`${path}/beat`, 'enum', `beat must be one of: ${[...BEATS].join(', ')}`);
+        }
+        scene.beat = beat;
+      }
+      if (hasLayout) {
+        const layout = String(scene.layout).trim().toLowerCase();
+        if (!LAYOUTS.has(layout)) {
+          fail(`${path}/layout`, 'enum', `layout must be one of: ${[...LAYOUTS].join(', ')}`);
+        }
+        scene.layout = layout;
+      }
+      if (hasBeat || hasLayout) normalizeSceneBeatFields(scene);
+    }
+    // Timing locks live on tweens[].sentence — SoftIn cue is optional noise; drop invalid.
+    if (scene.cue != null && scene.cue !== 'sentence') delete scene.cue;
+    return;
+  }
+
+  if (!hasBeat && !hasLayout) {
     fail(
-      `${path}/layout`,
-      'enum',
-      `layout must be one of: ${[...LAYOUTS].join(', ')}`,
-      'Pick title, cards, steps, compare, flow, stat, chart, timeline, quote, funnel, split, figure, or bleed.',
+      path,
+      'required',
+      `scene "${id}" needs "html" (free-form HyperFrames), "beat", or "layout"`,
+      `Prefer "html" + "tweens" for Creative. SoftIn "layout" only when slides checkbox is on.`,
     );
   }
+  if (hasBeat) {
+    const beat = String(scene.beat).trim().toLowerCase();
+    if (!BEATS.has(beat)) {
+      fail(
+        `${path}/beat`,
+        'enum',
+        `beat must be one of: ${[...BEATS].join(', ')}`,
+        'HyperFrames Creative uses beats (hook, stack, flow…), not SoftIn layouts.',
+      );
+    }
+    scene.beat = beat;
+  }
+  if (hasLayout) {
+    const layout = String(scene.layout).trim().toLowerCase();
+    if (!LAYOUTS.has(layout)) {
+      fail(
+        `${path}/layout`,
+        'enum',
+        `layout must be one of: ${[...LAYOUTS].join(', ')}`,
+        'Pick title, cards, steps, compare, flow, stat, chart, timeline, quote, funnel, split, figure, or bleed.',
+      );
+    }
+    scene.layout = layout;
+  }
+  normalizeSceneBeatFields(scene);
+
   if (scene.motion !== undefined) {
     validateMotion(scene.motion, `${path}/motion`);
   }
@@ -360,7 +532,7 @@ function validateScene(id, scene) {
  */
 export function validateScenes(raw) {
   if (!isPlainObject(raw)) {
-    fail('scenes.json', 'object', 'scenes.json must be an object of scene id → layout');
+    fail('scenes.json', 'object', 'scenes.json must be an object of scene id → beat (or layout)');
   }
   const ids = Object.keys(raw);
   if (!ids.length) fail('scenes.json', 'scenes', 'scenes.json has no scenes');

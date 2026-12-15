@@ -8,7 +8,7 @@ import { ApexError } from './errors.js';
 import { joinSpoken } from './script.js';
 import { loadProject } from './project.js';
 import { loadSpeechEngine } from './tts/index.js';
-import { DRAMA_LANGUAGES, loadTtsSettings, resolveTtsEngine } from './tts/config.js';
+import { DRAMA_LANGUAGES, loadTtsSettings, resolveProjectTtsEngine } from './tts/config.js';
 import { applyDramaEmotion, stripDramaMarkup } from './tts/drama-markup.js';
 import { concatAudio, encodeWavBuffer, readWav, trimSilence, writeWav } from './wav.js';
 import { TTS_SAMPLE_RATE } from './models.js';
@@ -198,7 +198,7 @@ export function chunkAudioToWavBuffer(samples, sampleRate) {
 function ttsOpts(video, tts) {
   const ttsCfg = tts?.ttsSettings || loadTtsSettings();
   const lang = video.lang || 'en';
-  const engine = tts?.engine || resolveTtsEngine(lang, ttsCfg);
+  const engine = tts?.engine || resolveProjectTtsEngine({ ...video, lang }, ttsCfg);
   return {
     engine,
     speed: resolveNarrationSpeed(video, engine, ttsCfg),

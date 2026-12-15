@@ -1,6 +1,6 @@
 {
   "name": "apexplain",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Agent-run explainer videos with a tiny skill and declarative scenes.",
   "type": "module",
   "bin": {
@@ -22,7 +22,7 @@
     "requirements.txt"
   ],
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22.19.0"
   },
   "license": "MIT",
   "repository": {
@@ -32,22 +32,31 @@
   "scripts": {
     "apexplain": "node bin/apexplain.js",
     "ui": "node bin/apexplain.js ui --port 3847",
-    "test": "node --test test/*.test.js",
+    "test": "APEXPLAIN_TTS=mock APEXPLAIN_HYPERFRAMES=mock node --test test/*.test.js",
+    "test:e2e": "APEXPLAIN_TTS=mock node --test test/make-full.test.js",
     "setup:vocello": "bash scripts/setup_vocello.sh",
     "setup:kokoro": "node scripts/setup_kokoro.mjs",
     "setup:drama": "node scripts/setup_drama.mjs",
     "drama:serve": "node scripts/drama_serve.mjs",
     "setup:gemma": "node scripts/setup_gemma.mjs",
-    "setup:twemoji": "node scripts/setup_twemoji.mjs"
+    "setup:twemoji": "node scripts/setup_twemoji.mjs",
+    "setup:hyperframes": "node scripts/setup_hyperframes.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
+    "@hyperframes/engine": "^0.10.45",
+    "@hyperframes/producer": "^0.10.45",
     "@napi-rs/canvas": "^1.2.0",
     "@twemoji/svg": "^15.0.0",
     "ffmpeg-static": "^5.2.0",
+    "gsap": "^3.15.1",
+    "hyperframes": "^0.10.45",
     "kokoro-js": "^1.2.1",
     "lucide-static": "^0.469.0",
     "opencc-js": "^1.4.2",
     "unicode-emoji-json": "^0.9.0"
+  },
+  "allowScripts": {
+    "puppeteer@25.13.0": true
   }
 }

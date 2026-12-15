@@ -67,6 +67,21 @@ function validateVideo(video) {
       rule: 'enum',
     });
   }
+  const visualRaw =
+    video.visual != null
+      ? String(video.visual).trim().toLowerCase()
+      : video.style != null
+        ? String(video.style).trim().toLowerCase()
+        : 'creative';
+  if (visualRaw && !['creative', 'slides', 'slide', 'classic'].includes(visualRaw)) {
+    throw new ApexError(`visual must be creative or slides, not "${video.visual || video.style}"`, {
+      code: 'bad_video',
+      path: 'video.json/visual',
+      rule: 'enum',
+      hint: 'creative = HyperFrames Visual beats (default); slides = SoftIn cards (UI checkbox opt-in)',
+    });
+  }
+  const visual = visualRaw === 'slides' || visualRaw === 'slide' || visualRaw === 'classic' ? 'slides' : 'creative';
   if (video.lang != null && !LANGS.has(video.lang)) {
     throw new ApexError(`lang must be en, zh-HK, or zh-CN, not "${video.lang}"`, {
       code: 'bad_video',
@@ -180,6 +195,8 @@ function validateVideo(video) {
     lang,
     size: video.size || '16:9',
     theme: video.theme || 'studio',
+    /** HyperFrames look: creative (default kinetic) or slides (SoftIn layouts). */
+    visual,
     voice: video.voice || defaultVoice,
     fps: Number.isFinite(video.fps) ? video.fps : 30,
     lead: Number.isFinite(video.lead) ? video.lead : 0.4,
