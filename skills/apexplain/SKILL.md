@@ -213,6 +213,8 @@ Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` 
 
 Pick **one pattern id per scene**; vary ids across middle scenes. Emit raw `"html"` + `"tweens"` — these are markup recipes, not `"layout"` / `"beat"` fields. Tags: `div` / `span` / `h1` / `h2` / `p` / `img` only (never `<button>` / `<script>` / forms). Use short classes below (not Tailwind soup). Middles: 5–12 tweens; lock reveals with `"sentence":N`. CTA chips = `.chip` / `.badge`. Full list: `apexplain docs freeform-patterns`.
 
+**Free-form motion craft:** ≥1 entrance tween per spoken sentence + 2–4 mid-scene flourishes (finite `repeat` only — never `repeat:-1`). Hero/title text lands then holds (no continuous yoyo on `.headline` / `.big-num` / `.quote-text`). Transforms + opacity only; absolute `"sentence":N` / `"at"` times. Vary eases across a scene. Prefer a declared treatment per beat (settle / stagger / bar grow) — avoid “slideshow tell” (every element the same fade+slide-up). Obey the **Reading floor** above for each sentence-locked reveal.
+
 | id | use | tween hooks |
 | --- | --- | --- |
 | `hero` | Open/close or single claim | `.kicker` `.headline` `.sub` |

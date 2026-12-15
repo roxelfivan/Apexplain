@@ -60,7 +60,12 @@ function creativeSkillExcerpt(sections) {
   const motionLean = [
     '## Motion (Creative)',
     'Every scene needs a `"motion"` object: `{ "fade": 0.35–0.45, "slidePx": 14–18, "stagger": 0.05–0.07 }`.',
-    'Lock reveals with tween `"sentence":N` (prefer over SoftIn cue). Middles: 5–12 tweens; transforms/opacity only.',
+    'Lock reveals with tween `"sentence":N` (prefer over SoftIn cue). Middles: 5–12 tweens; transforms/opacity only (autoAlpha, x, y, scale, scaleX, rotation) — absolute `"at"` / sentence times on the timeline.',
+    'Craft: ≥1 entrance tween per spoken sentence + 2–4 mid-scene flourishes (pulse/kick with finite repeat — never `repeat:-1`).',
+    'Titles/hero text land then hold — no continuous yoyo on `.headline` / `.big-num` / `.quote-text`.',
+    'Vary eases across a scene (`power3.out`, `expo.out`, `power2.out`, `back.out` …) — never one ease for every tween.',
+    'Prefer a declared motion treatment per beat (hero settle / list stagger / bar grow) — avoid “slideshow tell” where every element is the same fade+slide-up.',
+    'Reading floor: each sentence-locked reveal holds ≥ `max(0.7s, 0.3s × units)` until the next reveal/exit (cut on-screen words if short).',
   ].join('\n');
   const parts = [
     '# Apexplain (Creative free-form)',
@@ -266,8 +271,8 @@ export function buildAutogenerateSystemPrompt({
       : 'Do not use SoftIn clipart/layout fields. Optional "image":"emoji:shortcode" or "image":"assets/<file>" (listed assets only).',
     slidesOn
       ? 'HARD SoftIn: 2–4 list items (3 preferred); short CLAIMS ≤~12 words; open/close title; REQUIRED emoji/image on every visual point; pick ONE layoutHints layout per beat (no round-robin).'
-      : 'HARD free-form: every scene has html+tweens; vary pattern ids; claims ≤~12 words; one hero idea; ≥1 tween per spoken sentence + 2–4 flourishes; never set "layout" to a pattern id.',
-    'HARD craft: claims on-screen, narration explains (not verbatim); [pause]/[#marker]; reading floor max(0.7s, 0.3s×words); never invent stat numbers.',
+      : 'HARD free-form: every scene has html+tweens; vary pattern ids; claims ≤~12 words; one hero idea; ≥1 tween per spoken sentence + 2–4 flourishes; titles land then hold (no endless yoyo on hero text); vary eases; no slideshow-tell; never set "layout" to a pattern id.',
+    'HARD craft: claims on-screen, narration explains (not verbatim); [pause]/[#marker]; reading floor max(0.7s, 0.3s×units) per sentence-locked reveal; never invent stat numbers.',
     'ALWAYS per-scene motion: fade 0.35–0.45, stagger 0.05–0.07, slidePx 14–18. Plain words only; rare {shown|spoken}.',
     dramaOn
       ? dramaAutogenerateContract(lang)

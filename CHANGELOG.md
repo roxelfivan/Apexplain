@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.2.5 — 2026-12-16
+
+### Added
+- **HyperFrames lint** on `make` — runs `@hyperframes/lint` after compile; warnings are logged, hard-fail only for structural blockers (`missing_timeline_registry`, `gsap_infinite_repeat`).
+- **Reading-hold warnings** for free-form `"sentence":N` reveals (CJK/English unit floor) during creative compile.
+
+### Changed
+- Creative Autogenerate / skill guidance: stronger free-form motion craft (per-sentence entrances, finite flourishes, title hold, ease variety, no slideshow-tell).
+- Version bump to 0.2.5.
+
 ## 0.2.4 — 2026-12-16
 
 ### Changed

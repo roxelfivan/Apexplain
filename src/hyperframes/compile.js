@@ -18,6 +18,7 @@ import {
   planFreeformAnims,
   wrapFreeformBody,
 } from './freeform.js';
+import { collectProjectReadingHoldWarnings } from './reading-hold.js';
 import { compositionCss } from './theme-css.js';
 import { creativeCompositionCss } from './creative-css.js';
 import { loadHyperuiUtilitiesCss } from '../hyperui.js';
@@ -191,6 +192,11 @@ function compileCreative(project, timeline, { log }) {
   log(
     `hyperframes creative: ${freeformCount} free-form HTML scene(s), ${templateCount} beat-template scene(s), ${animPlan.length} GSAP tweens`,
   );
+  if (freeformCount) {
+    for (const w of collectProjectReadingHoldWarnings(timeline, project.scenes)) {
+      log(`warn: ${w}`);
+    }
+  }
 
   const chromeHtml = chapters.enabled
     ? `<div id="chrome">

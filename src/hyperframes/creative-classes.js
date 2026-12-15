@@ -146,6 +146,8 @@ export function freeformPatternGuidance() {
     'Prefer pattern classes (kicker, headline, big-num, panel, vs, card, step-*, flow-*, tl-*, quote-*, bar-*, chip, badge, callout, split). CTAs = .chip/.badge.',
     'Colours come from video.theme (studio|dark) via creative CSS vars — use classes, not inline color/background hex.',
     'Sizes: one hero per scene (headline/big-num). Prefer pattern classes — do not invent giant inline font-size; creative CSS scales type to the frame.',
+    'Motion craft: ≥1 tween per spoken sentence (`"sentence":N`) + 2–4 flourishes; titles land then hold (no endless yoyo on hero text); transforms/opacity only; vary eases; avoid identical fade+slide-up on every element.',
+    'Reading floor: hold each reveal ≥ max(0.7s, 0.3s×units) until the next reveal — cut on-screen words if the spoken beat is short.',
   ].join('\n');
 }
 
@@ -173,6 +175,8 @@ ${rows}
 - Scene-inner markup only: \`div\` / \`span\` / \`h1\` / \`h2\` / \`p\` / \`img\`
 - Never \`<script>\`, \`<iframe>\`, \`<button>\`, \`<form>\`, \`<input>\`, or remote \`http(s)\` URLs
 - Motion via declarative tweens (transforms + opacity); lock reveals with \`"sentence":N\`
+- ≥1 tween per spoken sentence + 2–4 mid-scene flourishes; titles land then hold (no continuous yoyo on hero text); vary eases; avoid slideshow-tell (same fade+slide on every element)
+- Reading floor: each reveal holds ≥ \`max(0.7s, 0.3s × units)\` until the next reveal/exit
 - Prefer these short classes over inventing Tailwind-style utility soup
 - Colours follow \`video.theme\` (\`studio\`|\`dark\`) — do not hardcode inline colour hex
 - One hero idea per scene; prefer pattern classes over inline \`font-size\` (CSS scales to frame)
