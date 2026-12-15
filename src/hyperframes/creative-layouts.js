@@ -66,9 +66,6 @@ function chipRow(L) {
 export function renderCreativeScene(layout, { sceneId } = {}) {
   const L = layout || { beat: 'hook', title: sceneId || '' };
   const beat = resolveSceneBeat(L);
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'creative-layouts.js:renderCreativeScene',message:'HyperFrames creative beat resolve',data:{sceneId:sceneId||null,beat,layout:L.layout||null,hasItems:Array.isArray(L.items)?L.items.length:0},timestamp:Date.now(),hypothesisId:'HF1',runId:'beat-align'})}).catch(()=>{});
-  // #endregion
   let body = '';
   const targets = [];
 
@@ -120,7 +117,7 @@ export function renderCreativeScene(layout, { sceneId } = {}) {
             <h3>${esc(left.title || '')}</h3>
             <div class="value">${esc(left.text || left.value || '')}</div>
           </div>
-          <div class="drift-arrow" data-anim="vs">≠</div>
+          <div class="vs" data-anim="vs">≠</div>
           <div class="panel warn" data-anim="item" data-i="1">
             ${mediaChip(right)}
             <h3>${esc(right.title || '')}</h3>

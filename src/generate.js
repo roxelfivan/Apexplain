@@ -1,7 +1,7 @@
 /**
  * Autogenerate ~1 min script + scenes from a topic title.
  * Outline is chosen from title intent (not a fixed Wikipedia TOC).
- * Copy comes from the Settings LLM (local Gemma or MiniMax). Stubs only when
+ * Copy comes from the Settings LLM (local Gemma, MiniMax, or OpenRouter). Stubs only when
  * APEXPLAIN_LLM=mock. Layout pick follows explainroo `docs pictures`.
  * zh-HK: Traditional Chinese (HK) + Cantonese polish.
  * zh-CN: Mandarin Simplified (no HK/Cantonese transforms).
@@ -280,28 +280,41 @@ export function minUnitsForBeat(role, quota) {
 }
 
 /** Rough speech budget for Autogenerate from video.json targetSeconds. */
-export function lengthGuidance(targetSeconds, lang = 'en', { middleCount = null } = {}) {
+export function lengthGuidance(
+  targetSeconds,
+  lang = 'en',
+  { middleCount = null, flexible = false } = {},
+) {
   const q = contentQuota(targetSeconds, lang, { middleCount });
+  const middles = Math.max(1, q.middleCount || middleCount || 3);
   if (!q.target) {
-    return (
-      'HARD: write enough speech for about 45–90 seconds. ' +
-      'Each middle scene needs at least 2–3 full spoken sentences with substance — not one-liners.'
-    );
+    return flexible
+      ? isCjkLang(lang)
+        ? `HARD：口白夠約 45–90 秒。自己發明 open + 約 ${middles} 個 middle + close 嘅 ## scene（主題專屬標題，唔好用「值得記住／常見誤解」呢類罐頭 TOC）。每個 middle 至少 2–3 句有料口白。`
+        : `HARD: write enough speech for about 45–90 seconds. Invent open + ~${middles} middle + close ## scenes with topic-specific headings (not a canned TOC like "worth remembering" / "common myths"). Each middle needs 2–3 substantive spoken sentences.`
+      : 'HARD: write enough speech for about 45–90 seconds. ' +
+        'Each middle scene needs at least 2–3 full spoken sentences with substance — not one-liners.';
   }
   if (isCjkLang(lang)) {
-    return (
-      `HARD length requirement：finished video ≈${q.target}s（接受 ${q.lo}–${q.hi}s）。` +
-      `必須寫齊 outline 全部 ## scenes。Open ≥${q.openSentences} 句，每個 middle ≥${q.perMiddle} 句，close ≥${q.closeSentences} 句。` +
-      `總口白至少 ≈${q.chars} 中文字。每個 beat 要達到 outline 入面嘅 minChars。` +
-      `短過預算就當失敗——唔好寫成短片 stub。`
-    );
+    return flexible
+      ? `HARD length requirement：finished video ≈${q.target}s（接受 ${q.lo}–${q.hi}s）。` +
+          `自己發明 open + ${middles} 個 middle + close（kebab-case ## id）。Open ≥${q.openSentences} 句，每個 middle ≥${q.perMiddle} 句，close ≥${q.closeSentences} 句。` +
+          `總口白至少 ≈${q.chars} 中文字。標題要貼主題——禁止罐頭「值得記住／常見誤解／概況」除非題目真係講誤解。` +
+          `短過預算就當失敗——唔好寫成短片 stub。`
+      : `HARD length requirement：finished video ≈${q.target}s（接受 ${q.lo}–${q.hi}s）。` +
+          `必須寫齊 outline 全部 ## scenes。Open ≥${q.openSentences} 句，每個 middle ≥${q.perMiddle} 句，close ≥${q.closeSentences} 句。` +
+          `總口白至少 ≈${q.chars} 中文字。每個 beat 要達到 outline 入面嘅 minChars。` +
+          `短過預算就當失敗——唔好寫成短片 stub。`;
   }
-  return (
-    `HARD length requirement: finished video ≈${q.target}s (accept ${q.lo}–${q.hi}s). ` +
-    `You MUST write every ## scene in the outline. Open ≥${q.openSentences} sentences, each middle ≥${q.perMiddle}, close ≥${q.closeSentences}. ` +
-    `Total spoken at least ≈${q.words} English words. Hit each beat's minWords. ` +
-    `A short stub (~45s / thin one-liners) is a failed response when the target is longer.`
-  );
+  return flexible
+    ? `HARD length requirement: finished video ≈${q.target}s (accept ${q.lo}–${q.hi}s). ` +
+        `Invent open + ${middles} middle + close ## scenes (kebab-case ids). Open ≥${q.openSentences}, each middle ≥${q.perMiddle}, close ≥${q.closeSentences}. ` +
+        `Total spoken ≈${q.words} English words. Headings must fit THIS title — ban generic TOC filler ("worth remembering", "common myths", "overview") unless the topic is actually about myths. ` +
+        `A short stub is a failed response when the target is longer.`
+    : `HARD length requirement: finished video ≈${q.target}s (accept ${q.lo}–${q.hi}s). ` +
+        `You MUST write every ## scene in the outline. Open ≥${q.openSentences} sentences, each middle ≥${q.perMiddle}, close ≥${q.closeSentences}. ` +
+        `Total spoken at least ≈${q.words} English words. Hit each beat's minWords. ` +
+        `A short stub (~45s / thin one-liners) is a failed response when the target is longer.`;
 }
 
 /** Fill-in skeleton so the model expands every beat instead of skipping. */
@@ -321,6 +334,89 @@ export function scriptSkeleton(outline, quota, lang = 'en') {
     lines.push('');
   }
   return lines.join('\n').trim() + '\n';
+}
+
+/**
+ * Soft skeleton when there is no storyboard — LLM invents ids/headings (no canned TOC).
+ */
+export function flexibleScriptSkeleton(topic, quota, lang = 'en') {
+  const zh = isCjkLang(lang);
+  const middles = Math.max(1, quota?.middleCount || 3);
+  const openN = minSentencesForBeat('open', quota);
+  const midN = minSentencesForBeat('middle', quota);
+  const closeN = minSentencesForBeat('close', quota);
+  const openU = minUnitsForBeat('open', quota);
+  const midU = minUnitsForBeat('middle', quota);
+  const closeU = minUnitsForBeat('close', quota);
+  const unitLabel = zh ? '字' : 'words';
+  const lines = ['# {{title}}', ''];
+  lines.push('## open');
+  lines.push(
+    zh
+      ? `（發明開場 hook；至少 ${openN} 句，約 ${openU}${unitLabel}）`
+      : `(Invent opening hook; ≥${openN} sentences, ~${openU} ${unitLabel})`,
+  );
+  lines.push('');
+  for (let i = 1; i <= middles; i++) {
+    lines.push(`## (invent-middle-${i}-id)`);
+    lines.push(
+      zh
+        ? `（改成主題專屬 kebab-case id + 標題；至少 ${midN} 句，約 ${midU}${unitLabel}。唔好用「值得記住／常見誤解」罐頭）`
+        : `(Replace with topic-specific kebab-case id + heading; ≥${midN} sentences, ~${midU} ${unitLabel}. No canned "worth remembering" / "common myths" TOC.)`,
+    );
+    lines.push('');
+  }
+  lines.push('## close');
+  lines.push(
+    zh
+      ? `（發明收束 takeaway；至少 ${closeN} 句，約 ${closeU}${unitLabel}）`
+      : `(Invent closing takeaway; ≥${closeN} sentences, ~${closeU} ${unitLabel})`,
+  );
+  lines.push('');
+  return lines.join('\n').replace(/\{\{title\}\}/g, String(topic || '').trim() || 'Explainer');
+}
+
+/** Soft role slots for flexible Autogenerate (no fixed headings). */
+export function flexibleOutlineSlots(targetSeconds, lang = 'en') {
+  const middleCount = middleCountForTarget(targetSeconds);
+  const quota = contentQuota(targetSeconds, lang, { middleCount });
+  const unitKey = quota.unit === 'chars' ? 'minChars' : 'minWords';
+  const slot = (role, id) => ({
+    id,
+    role,
+    heading: null,
+    invent: true,
+    minSentences: minSentencesForBeat(role, quota),
+    [unitKey]: minUnitsForBeat(role, quota),
+  });
+  return [
+    slot('open', 'open'),
+    ...Array.from({ length: middleCount }, (_, i) => slot('middle', `invent-middle-${i + 1}`)),
+    slot('close', 'close'),
+  ];
+}
+
+/** Build a light outline from scenes.json keys when script headings are thin. */
+export function outlineFromSceneKeys(scenes, lang = 'en') {
+  if (!scenes || typeof scenes !== 'object') return null;
+  const keys = Object.keys(scenes);
+  if (!keys.length) return null;
+  const used = new Set();
+  return keys.map((id, i) => {
+    const safe = slugSceneId(id, used);
+    const role = i === 0 ? 'open' : i === keys.length - 1 && keys.length > 1 ? 'close' : 'middle';
+    const scene = scenes[id] || {};
+    const heading =
+      scene.title || scene.kicker || scene.heading || (isCjkLang(lang) ? id : id);
+    return {
+      id: safe,
+      role,
+      heading: String(heading),
+      relation: role === 'open' || role === 'close' ? 'hook' : 'other',
+      beat: role === 'open' || role === 'close' ? 'hook' : 'stack',
+      layout: role === 'open' || role === 'close' ? 'title' : 'steps',
+    };
+  });
 }
 
 /**
@@ -428,42 +524,51 @@ export function buildExplainerMessages({
   const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
   const boardText = boardActive ? normalizeStoryboard(storyboard) : '';
-  const middleCount = (outline || []).filter((b) => b.role === 'middle').length;
+  /** Empty board → LLM invents the arc (no canned planOutline TOC in the prompt). */
+  const flexible = !boardActive;
+  const middleCount = flexible
+    ? middleCountForTarget(targetSeconds)
+    : (outline || []).filter((b) => b.role === 'middle').length;
   const quota = contentQuota(targetSeconds, lang, { middleCount });
-  const length = lengthGuidance(targetSeconds, lang, { middleCount });
+  const length = lengthGuidance(targetSeconds, lang, { middleCount, flexible });
   const unitKey = quota.unit === 'chars' ? 'minChars' : 'minWords';
   const slidesOn = !!slidesMode;
-  const beats = (outline || []).map((b) => {
-    const base = {
-      id: b.id,
-      role: b.role,
-      heading: b.heading,
-      relation: b.relation,
-      minSentences: minSentencesForBeat(b.role, quota),
-      [unitKey]: minUnitsForBeat(b.role, quota),
-      notes: b.notes || undefined,
-    };
-    if (slidesOn) {
-      return {
-        ...base,
-        layoutHints:
-          b.layoutHints ||
-          (b.role === 'open' || b.role === 'close'
-            ? ['title', 'bleed', 'quote']
-            : layoutHintsFor(b.relation || 'other')),
-        layout: b.layout || (b.role === 'open' || b.role === 'close' ? 'title' : null),
-      };
-    }
-    return {
-      ...base,
-      beatHints:
-        b.beatHints ||
-        (b.role === 'open' || b.role === 'close'
-          ? ['hook', 'takeaway']
-          : beatHintsFor(b.relation || 'other')),
-      beat: b.beat || LAYOUT_TO_BEAT[b.layout] || (b.role === 'open' || b.role === 'close' ? 'hook' : null),
-    };
-  });
+  const beats = flexible
+    ? flexibleOutlineSlots(targetSeconds, lang)
+    : (outline || []).map((b) => {
+        const base = {
+          id: b.id,
+          role: b.role,
+          heading: b.heading,
+          relation: b.relation,
+          minSentences: minSentencesForBeat(b.role, quota),
+          [unitKey]: minUnitsForBeat(b.role, quota),
+          notes: b.notes || undefined,
+        };
+        if (slidesOn) {
+          return {
+            ...base,
+            layoutHints:
+              b.layoutHints ||
+              (b.role === 'open' || b.role === 'close'
+                ? ['title', 'bleed', 'quote']
+                : layoutHintsFor(b.relation || 'other')),
+            layout: b.layout || (b.role === 'open' || b.role === 'close' ? 'title' : null),
+          };
+        }
+        return {
+          ...base,
+          beatHints:
+            b.beatHints ||
+            (b.role === 'open' || b.role === 'close'
+              ? ['hook', 'takeaway']
+              : beatHintsFor(b.relation || 'other')),
+          beat:
+            b.beat ||
+            LAYOUT_TO_BEAT[b.layout] ||
+            (b.role === 'open' || b.role === 'close' ? 'hook' : null),
+        };
+      });
   const ids = Array.isArray(speakerIds)
     ? speakerIds
     : speakers && typeof speakers === 'object'
@@ -511,8 +616,19 @@ export function buildExplainerMessages({
       totalSpoken: quota.amount,
       unit: quota.unit,
     },
+    outlineMode: flexible ? 'invent' : 'fixed',
     outline: beats,
-    scriptSkeleton: scriptSkeleton(outline, quota, lang).replace('{{title}}', topic),
+    scriptSkeleton: flexible
+      ? flexibleScriptSkeleton(topic, quota, lang)
+      : scriptSkeleton(outline, quota, lang).replace('{{title}}', topic),
+    ...(flexible
+      ? {
+          arcPick:
+            'No storyboard — INVENT the full arc from the title. Replace invent-middle-* placeholders with real kebab-case ## ids + topic-specific headings. ' +
+            `Need open + ${quota.middleCount} middles + close. Do NOT emit canned TOC beats (值得記住 / 常見誤解 / 概況 / "worth remembering" / "common myths" / generic "overview") unless the title is genuinely about myths/misconceptions. ` +
+            'script.md ## ids must match scenes.json keys.',
+        }
+      : {}),
     ...(slidesOn
       ? {
           layoutPick:
@@ -523,9 +639,10 @@ export function buildExplainerMessages({
       : {
           htmlPick:
             'SoftIn slides OFF. For EVERY scene write free-form "html" (scene-inner markup) + "tweens" (5–12 declarative fromTo specs on middles). No SoftIn layout-only or beat-template-only scenes. Vary composition; lock reveals with "sentence":N.',
-          contentPick:
-            'HyperFrames FREE-FORM FIRST: author scenes.json html+tweens for kinetic film, then write script lines that land on those reveals. ' +
-            'Expand scriptSkeleton to hit minSentences and minWords/minChars on EVERY beat. Under-writing vs targetSeconds fails.',
+          contentPick: flexible
+            ? 'HyperFrames FREE-FORM FIRST: invent scene ids, then html+tweens per scene, then narration that lands on those reveals. Hit speech budgets. Under-writing vs targetSeconds fails.'
+            : 'HyperFrames FREE-FORM FIRST: author scenes.json html+tweens for kinetic film, then write script lines that land on those reveals. ' +
+              'Expand scriptSkeleton to hit minSentences and minWords/minChars on EVERY beat. Under-writing vs targetSeconds fails.',
         }),
   };
   if (ids.length) {
@@ -538,9 +655,6 @@ export function buildExplainerMessages({
       `Rotate turns for roughly even line counts — do not limit to a subset. Use only these ids. ` +
       `Vocello stays single-voice (Drama/Kokoro use these assignments).`;
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:buildExplainerMessages',message:'Autogenerate LLM speaker casting payload',data:{lang,ttsEngine,speakerIds:ids,speakersConfigured,dialogueRequested,speakerPick:payload.speakerPick||null,systemHasHardCast:/HARD: every id in/.test(system),systemHasSpeakerMarkup:/\{speaker=id\}|@id:/.test(system),systemHasVocelloNote:/Vocello stays single-voice/.test(system),perMiddle:quota.perMiddle,targetSeconds,middleCount,boardActive},timestamp:Date.now(),hypothesisId:'E',runId:'post-fix'})}).catch(()=>{});
-  // #endregion
   if (boardActive) payload.storyboard = boardText;
   const catalog = Array.isArray(assetCatalog) ? assetCatalog.filter(Boolean) : [];
   if (catalog.length) {
@@ -556,13 +670,10 @@ export function buildExplainerMessages({
   const user = JSON.stringify(payload, null, 2);
   let lead = boardActive
     ? `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Use the storyboard as the base; expand it + scriptSkeleton to the full speech budget (${spokenLabel}). Then ${slidesOn ? 'pick SoftIn layouts' : 'write free-form HyperFrames html+tweens (SoftIn slides OFF)'}.`
-    : `LENGTH FIRST: targetSeconds=${target ?? 'default'}. Expand scriptSkeleton so every ## scene hits minSentences/${unitKey}. Total spoken ≥ ${spokenLabel}. Then ${slidesOn ? 'pick SoftIn layouts' : 'write free-form HyperFrames html+tweens (SoftIn slides OFF)'}.`;
+    : `LENGTH FIRST: targetSeconds=${target ?? 'default'}. No storyboard — invent the full scene arc from the title (see arcPick), then fill speech ≥ ${spokenLabel} and ${slidesOn ? 'SoftIn layouts' : 'free-form html+tweens'}.`;
   if (catalog.length) {
     lead += ` Then place the ${catalog.length} tagged project photo(s) from assets where they fit.`;
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:buildExplainerMessages',message:'Autogenerate visual mode',data:{slidesMode:slidesOn,hasHtmlPick:!!payload.htmlPick,hasLayoutPick:!!payload.layoutPick,hasBeatPick:!!payload.beatPick},timestamp:Date.now(),hypothesisId:'FF1',runId:'freeform-html'})}).catch(()=>{});
-  // #endregion
   return [
     { role: 'system', content: system },
     { role: 'user', content: `${lead}\n${user}` },
@@ -653,8 +764,14 @@ export async function generateExplainer({
   const intent = detectIntent(topic);
   const boardActive = storyboardIsActive(storyboard);
   const fromBoard = boardActive ? outlineFromStoryboard(storyboard, { intent, subject, lang }) : null;
-  const outline =
-    fromBoard || planOutline({ intent, topic, subject, facts: null, lang, targetSeconds });
+  // Storyboard ## headings win. Empty board: LLM invents the arc (flexible prompt).
+  // Mock/stub still uses planOutline for deterministic offline tests.
+  const flexibleArc = !fromBoard;
+  const outline = fromBoard
+    ? fromBoard
+    : useStubLlm() && !complete
+      ? planOutline({ intent, topic, subject, facts: null, lang, targetSeconds })
+      : flexibleOutlineSlots(targetSeconds, lang);
 
   let assetCatalog = null;
   if (projectRoot) {
@@ -715,7 +832,7 @@ export async function generateExplainer({
         code: 'llm_config',
         path: 'settings',
         rule: 'llm',
-        hint: ready.fix || 'Open the UI Settings page (gear) to choose Local Gemma or paste a MiniMax API key.',
+        hint: ready.fix || 'Open the UI Settings page (gear) to choose Local Gemma, MiniMax, or OpenRouter.',
       });
     }
   }
@@ -756,7 +873,7 @@ export async function generateExplainer({
     maxTokens == null ? 'maxTokens unlimited (API)' : `maxTokens ${maxTokens}`;
   log(
     `autogenerate: ${complete ? 'injected' : settings.provider} · ${intent} · ${subject}` +
-      (boardActive ? ' · storyboard' : '') +
+      (boardActive ? ' · storyboard' : flexibleArc ? ' · invent-arc' : '') +
       (assetCatalog?.length ? ` · ${assetCatalog.length} photo(s)` : '') +
       (Number.isFinite(Number(targetSeconds))
         ? ` · ${Math.round(Number(targetSeconds))}s · ${middleN} middles · ${tokenLabel}`
@@ -848,9 +965,14 @@ export async function generateExplainer({
     });
 
   const pack = async (parsed) => {
+    const derived =
+      (!boardActive &&
+        (outlineFromStoryboard(parsed.script, { intent, subject, lang }) ||
+          outlineFromSceneKeys(parsed.scenes, lang))) ||
+      outline;
     const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
       parsed.scenes,
-      outline,
+      derived,
       {
         projectRoot,
         assetCatalog,
@@ -867,9 +989,15 @@ export async function generateExplainer({
       source: complete ? 'injected' : settings.provider,
       subject,
       intent,
-      outline: outline.map((b) => ({ id: b.id, role: b.role, heading: b.heading, layout: b.layout })),
+      outline: derived.map((b) => ({
+        id: b.id,
+        role: b.role,
+        heading: b.heading,
+        layout: b.layout,
+      })),
       notes: parsed.notes,
       storyboard: boardActive,
+      inventArc: flexibleArc && !boardActive,
       assetsAssigned,
       emojiAssigned,
     };
@@ -885,9 +1013,6 @@ export async function generateExplainer({
       exactSpeech = exactFix.script;
       exactChanged = exactFix.changed;
     }
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:stampSpeakerCast',message:'Deterministic Speakers cast after Autogenerate',data:{source,speakerIds,scriptChanged:scriptFix.changed,exactChanged,applied:scriptFix.applied,missingAfter:findMissingSpeakerCast(scriptFix.script,speakerIds)},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
-    // #endregion
     if (scriptFix.changed) {
       log(
         `autogenerate: stamped Speakers cast (${scriptFix.applied.join(', ')}) into script.md`,
@@ -903,9 +1028,6 @@ export async function generateExplainer({
   const ensureSpeakerCast = async (result, priorText) => {
     if (!speakerIds.length) return result;
     const missing = findMissingSpeakerCast(result.script, speakerIds);
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'generate.js:ensureSpeakerCast',message:'Autogenerate Speakers cast check',data:{speakerIds,missing,hasCast:!missing.length},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
-    // #endregion
     if (!missing.length) return stampSpeakerCast(result, 'already-ok');
     log(
       `autogenerate: Speakers casting incomplete (missing ${missing.join(', ')}); retrying`,

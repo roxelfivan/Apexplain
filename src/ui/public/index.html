@@ -141,7 +141,7 @@
           <div>
             <p>
               <span class="empty-lead">No project yet</span>
-              Create one, then edit narration (<code>script.md</code>) and visual beats
+              Create one, then edit narration (<code>script.md</code>) and free-form HTML
               (<code>scenes.json</code>). Make renders a kinetic HyperFrames composition.
             </p>
             <p class="muted">After Create, the editor opens automatically.</p>
@@ -203,7 +203,7 @@
               Speakers
             </button>
             <button type="button" class="tab" role="tab" id="tab-scenes" data-tab="scenes" aria-controls="panel-scenes" aria-selected="false" tabindex="-1">
-              Visual beats
+              Free-form HTML
             </button>
             <button type="button" class="tab" role="tab" id="tab-exact-speech" data-tab="exact-speech" aria-controls="panel-exact-speech" aria-selected="false" tabindex="-1">
               Exact Speech
@@ -242,8 +242,8 @@
                   <span>SoftIn slide layouts</span>
                 </label>
                 <p id="slidesLayoutsHint" class="hint">
-                  Off by default — Visual beats use HyperFrames kinetic film (HTML clips + GSAP). Tick only to
-                  opt into older SoftIn card layouts (<code>video.json</code> → <code>"visual":"slides"</code>).
+                  Off by default — Free-form HTML scenes use <code>html</code> + GSAP <code>tweens</code>. Tick only to
+                  opt into SoftIn card <code>layout</code>s (<code>video.json</code> → <code>"visual":"slides"</code>).
                 </p>
                 <label for="chapters"
                   >Chapters (comma-separated)
@@ -321,9 +321,11 @@
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-scenes" data-panel="scenes" aria-labelledby="tab-scenes" hidden>
               <label for="scenesEditor"
-                >Visual beat content (<code>scenes.json</code>) — keys must match script scene ids. HyperFrames
-                Creative (default) uses free-form <code>html</code> + declarative <code>tweens</code> per scene.
-                SoftIn <code>layout</code> only when the SoftIn slide layouts checkbox is on.</label
+                >Free-form HTML (<code>scenes.json</code>) — keys must match <code>script.md</code> scene ids.
+                Each scene needs <code>"html"</code> (scene-inner markup) + <code>"tweens"</code> (declarative GSAP
+                from/to; lock reveals with <code>"sentence":N</code>). Prefer apexplain pattern classes
+                (<code>hero</code>/<code>stat</code>/<code>cards</code>/…) or optional HyperUI Tailwind utilities after
+                <code>npm run setup:hyperui</code>. SoftIn <code>layout</code> only when Project → SoftIn slide layouts is on.</label
               >
               <textarea id="scenesEditor" spellcheck="false" autocomplete="off"></textarea>
             </div>

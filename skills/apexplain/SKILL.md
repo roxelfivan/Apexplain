@@ -20,7 +20,7 @@ npx --yes apexplain ui --port 3847
 
 In a checkout: `node bin/apexplain.js …`.
 
-**Render:** `make` builds a **creative HyperFrames** composition (kinetic GSAP first — leap-creative-style motion density — then narration WAV + bundled transition SFX), captures with local Chrome + FFmpeg, then muxes audio. Autogenerate should design Visual beats for motion first, then write script/voice to land on those reveals. SoftIn slide layouts are **off by default**; opt in only via the UI **SoftIn slide layouts** checkbox (`"visual": "slides"`). First-time: `npm run setup:hyperframes`. Requires Node `>=22.19`. Offline after that setup (GSAP + SFX vendored; no CDN in the make path).
+**Render:** `make` builds a **creative HyperFrames** composition (kinetic GSAP first — leap-creative-style motion density — then narration WAV + bundled transition SFX), captures with local Chrome + FFmpeg, then muxes audio. Autogenerate should design Visual beats for motion first, then write script/voice to land on those reveals. SoftIn slide layouts are **off by default**; opt in only via the UI **SoftIn slide layouts** checkbox (`"visual": "slides"`). First-time: `npm run setup:hyperframes`. Optional full HyperUI Tailwind catalog: `npm run setup:hyperui` (offline under `~/.cache/apexplain/hyperui`; Make appends local utilities CSS). Requires Node `>=22.19`. Offline after that setup (GSAP + SFX vendored; no CDN in the make path).
 
 ## Language
 
@@ -209,9 +209,41 @@ Legacy `"beat"` templates (hook/stack/flow/compare/punch/bars/takeaway/funnel) a
 
 Optional `"image"`: user photo `"assets/name.jpg"`, or Twemoji `"emoji:rocket"` for post-assign. **Autogenerate (Creative):** invent distinct `html`+`tweens` per scene; lock reveals with `"sentence":N`. When a tagged `assets` catalog is present, place photos with `"image":"assets/<exact-filename>"` (never invent filenames). SoftIn `"layout"` + clipart tables apply only when `"visual":"slides"`.
 
-### Free-form composition hints (not a forced template)
+### Free-form beat patterns (recipes, not SoftIn enums)
 
-Vary HTML structure by what the scene shows — e.g. big number + caption; two columns; vertical claim stack; horizontal flow with arrows; bar rows. Always pair with 5–12 tweens on middles. Do not clone the same markup across scenes.
+Pick **one pattern id per scene**; vary ids across middle scenes. Emit raw `"html"` + `"tweens"` — these are markup recipes, not `"layout"` / `"beat"` fields. Tags: `div` / `span` / `h1` / `h2` / `p` / `img` only (never `<button>` / `<script>` / forms). Use short classes below (not Tailwind soup). Middles: 5–12 tweens; lock reveals with `"sentence":N`. CTA chips = `.chip` / `.badge`. Full list: `apexplain docs freeform-patterns`.
+
+| id | use | tween hooks |
+| --- | --- | --- |
+| `hero` | Open/close or single claim | `.kicker` `.headline` `.sub` |
+| `stat` | One hero metric | `.big-num` `.sub` |
+| `compare` | Two sides / before-after | `.panel` `.vs` |
+| `cards` | 2–3 claim tiles | `.card` |
+| `steps` | Ordered process | `.step-item` `.step-num` |
+| `flow` | Horizontal pipeline | `.flow-node` `.flow-arrow` |
+| `timeline` | Chronology / roadmap | `.tl-item` `.tl-dot` |
+| `quote` | Takeaway / attribution | `.quote-text` `.quote-attr` |
+| `bars` | Relative magnitudes | `.bar-row` `.bar-fill` (prefer `scaleX`) |
+| `chips` | Tag / callout row | `.chip` `.badge` |
+
+Minimal skeletons:
+
+- **hero:** `<div class="kicker">…</div><h1 class="headline">…</h1><p class="sub">…</p>`
+- **stat:** `<div class="kicker">…</div><div class="big-num">42<span class="unit">%</span></div><p class="sub">…</p>`
+- **compare:** `<div class="gap-row"><div class="panel" data-i="0">…</div><div class="vs">≠</div><div class="panel warn" data-i="1">…</div></div>`
+- **cards:** `<div class="card-row"><div class="card" data-i="0"><h3>…</h3><p class="value">…</p></div>…</div>`
+- **steps:** `<div class="step-col"><div class="step-item" data-i="0"><div class="step-num">1</div><div>…</div></div>…</div>`
+- **flow:** `<div class="flow-row"><div class="flow-node" data-i="0">…</div><div class="flow-arrow">→</div><div class="flow-node" data-i="1">…</div></div>`
+- **timeline:** `<div class="tl"><div class="tl-item" data-i="0"><div class="tl-dot"></div><div class="tl-body"><div class="tl-time">…</div><div class="tl-title">…</div></div></div></div>`
+- **quote:** `<p class="quote-text">…</p><p class="quote-attr">— …</p>`
+- **bars:** `<div class="bar-chart"><div class="bar-row" data-i="0"><div class="bar-label">…</div><div class="bar-track"><div class="bar-fill" style="width:70%"></div></div></div></div>`
+- **chips:** `<div class="chip-row"><div class="chip" data-i="0">…</div><div class="badge" data-i="1">…</div></div>`
+
+Also available: `.callout` / `.alert` strips, `.split` + `.split-col` two-column. Do not clone the same markup across scenes.
+
+### Offline HyperUI (full library)
+
+After `npm run setup:hyperui` / `apexplain setup hyperui`, the entire [HyperUI](https://hyperui.dev) example set lives under `~/.cache/apexplain/hyperui` (HTML examples + `llms-full.txt` + compiled Tailwind **utilities** CSS). Creative Make injects that CSS so HyperUI utility classnames render with **no CDN**. Browse: `apexplain docs hyperui`. Autogenerate may use HyperUI-style Tailwind compositions **or** apexplain short pattern classes. Adapt for video (large type, strip nav/forms); never `<button>`/`<script>` (sanitizer). Skip Chart.js-only charts — use `bars` pattern instead.
 
 Autogenerate (UI **Settings** LLM: local Gemma ~2 GB, or MiniMax API key — same choice as [apeditor](https://github.com/roxelfivan/apeditor)) **loads this skill** into the model system prompt when writing `script.md` + `scenes.json`.
 

@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.2.2** — one small skill → `script.md` + visual beats → kinetic **HyperFrames** `make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
+**v0.2.3** — one small skill → `script.md` + free-form HTML / visual beats → kinetic **HyperFrames** `make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 
@@ -53,13 +53,14 @@ After setup, **make / UI / preview / voice** use only on-disk assets — no Hugg
 |------|----------|
 | `make`, `preview`, `ui` Make video | **No HF** — Kokoro/Vocello/Drama weights from disk; Drama uses mlx-audio in-process (or local HTTP if `drama:serve` is up). Pixels via **HyperFrames** + local Chrome (after `setup:hyperframes`) |
 | `npm run setup:hyperframes` | **Once** — Chrome for Testing + GSAP check; vendored into `.cache/chrome` (no CDN in make) |
-| Autogenerate | **Local Gemma** (after `npm run setup:gemma` / Settings download) or **MiniMax** HTTPS if you pasted a key. `APEXPLAIN_LLM=mock` forces stubs |
+| Autogenerate | **Local Gemma** (after `npm run setup:gemma` / Settings download), **MiniMax**, or **OpenRouter** HTTPS if you pasted a key. `APEXPLAIN_LLM=mock` forces stubs |
 | `npm run setup:kokoro` / `setup:drama` or Settings download | **Once** — pulls weights into `~/.cache/apexplain` |
 | `npm run setup:gemma` | **Once** — Gemma 2 2B Instruct ONNX (~2 GB) for Autogenerate |
 | `npm run setup:vocello` | **Once** — Vocello downloads ~2.23 GB Voice Design weights |
 | `npm run drama:serve` | Local only — serves cached Drama checkpoint (no HF if already downloaded) |
 | First use of **MTR Cantonese** / **林雪** clone | **Once** — fetches the public Fish sample into `~/.cache/apexplain/voices/<id>/` (then offline) |
 | `npm run setup:twemoji` or UI Setup Twemoji | **Once** — copies Twemoji SVG (~8 MB) into `~/.cache/apexplain/twemoji/` |
+| `npm run setup:hyperui` | **Once** — HyperUI examples + Tailwind utilities CSS (~8 MB) into `~/.cache/apexplain/hyperui/` for Creative free-form HTML |
 
 Env knobs:
 
@@ -68,6 +69,7 @@ Env knobs:
 | `APEXPLAIN_ALLOW_HF=1` | Allow Hugging Face download at Kokoro/Gemma load (setup scripts set this) |
 | `APEXPLAIN_LLM=mock` | Stub Autogenerate (tests); no Gemma/MiniMax |
 | `APEXPLAIN_MINIMAX_API_KEY` | Overrides the MiniMax key stored in `~/.config/apexplain/llm.json` |
+| `APEXPLAIN_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY` | Overrides the OpenRouter key in `llm.json` when provider is OpenRouter |
 | `APEXPLAIN_TTS=mock` | No TTS models (tests) |
 | `APEXPLAIN_HYPERFRAMES=mock` | Skip Chrome; write a placeholder silent video (tests) |
 | `APEXPLAIN_CHROME` | Override Chrome / Chrome-for-Testing binary for HyperFrames |
@@ -161,6 +163,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 - **Local Model (~2 GB)** — Gemma 2 2B Instruct ONNX for Autogenerate (`npm run setup:gemma` or Download in Settings). No API key.
 - **Minimax** — paste your API key (stored in `~/.config/apexplain/llm.json`, mode 0600). Default endpoint `https://api.minimax.io/v1`, model `MiniMax-M3`.
+- **OpenRouter** — paste an [OpenRouter](https://openrouter.ai) key; default endpoint `https://openrouter.ai/api/v1`, model `openai/gpt-4o-mini` (any catalog model id works).
 - **Narration / Voice clone** — per-language engine (Kokoro / Vocello / Drama), Kokoro voice+speed, Vocello brief/seed, Drama **voice library** (default narrator + imports).
 - **Live voice** — top-bar booth: mic → on-device Cantonese transcript → Drama clone WAV/MP3 into a chosen folder (`Voice_first5.…`), with emotion presets and autoplay.
 - **Speakers / Exact Speech / Export WAV** — **Speakers** tab for multi-voice Kokoro/Drama; **Exact Speech** tab (`exact-speech.md`, Autogenerate from storyboard + emotions); toolbar **Export WAV** asks Exact Speech vs `script.md`, streams status, and previews in Output (`apexplain export <dir> --wav [--exact-speech]`).

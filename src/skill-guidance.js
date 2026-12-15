@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CLIPART_NAMES } from './clipart.js';
+import { freeformPatternGuidance } from './hyperframes/creative-classes.js';
+import { hyperuiAutogenerateGuidance } from './hyperui.js';
 import { ROOT } from './paths.js';
 
 export const SKILL_PATH = path.join(ROOT, 'skills', 'apexplain', 'SKILL.md');
@@ -19,16 +21,84 @@ export function stripFrontmatter(md) {
 }
 
 /**
- * Drop CLI/install noise that does not help script/scene writing.
- * Keeps Layouts, Script rules, Language, Files, Output.
+ * Split markdown into ## sections (heading text → body including heading line).
+ * @param {string} body
+ * @returns {Map<string, string>}
  */
-export function skillBodyForAutogenerate(md) {
-  const body = stripFrontmatter(md);
-  // Remove the Commands fenced block + heading — models don't need CLI how-to.
-  return body
+export function splitMarkdownSections(body) {
+  const map = new Map();
+  const text = String(body || '');
+  const re = /^## (.+)$/gm;
+  const hits = [...text.matchAll(re)];
+  if (!hits.length) {
+    map.set('', text.trim());
+    return map;
+  }
+  const preamble = text.slice(0, hits[0].index).trim();
+  if (preamble) map.set('', preamble);
+  for (let i = 0; i < hits.length; i++) {
+    const title = hits[i][1].trim();
+    const start = hits[i].index;
+    const end = i + 1 < hits.length ? hits[i + 1].index : text.length;
+    map.set(title, text.slice(start, end).trim());
+  }
+  return map;
+}
+
+/**
+ * Creative Autogenerate: drop SoftIn layout/motion tables and install fluff.
+ * Pattern skeletons live in the output contract (not duplicated here).
+ */
+function creativeSkillExcerpt(sections) {
+  const take = (title) => sections.get(title) || '';
+  const freeform = take('HyperFrames free-form (Creative default)')
+    // Skeletons / pick-list live in freeformPatternGuidance() — keep a short pointer.
+    .replace(
+      /### Free-form beat patterns[\s\S]*?(?=### Offline HyperUI|Autogenerate \(UI|\n## |$)/,
+      '### Free-form beat patterns\n\nPick pattern ids from the contract pick-list (hero/stat/compare/cards/steps/flow/timeline/quote/bars/chips). Emit raw `html`+`tweens`; never SoftIn `layout` enums.\n\n',
+    );
+  const motionLean = [
+    '## Motion (Creative)',
+    'Every scene needs a `"motion"` object: `{ "fade": 0.35–0.45, "slidePx": 14–18, "stagger": 0.05–0.07 }`.',
+    'Lock reveals with tween `"sentence":N` (prefer over SoftIn cue). Middles: 5–12 tweens; transforms/opacity only.',
+  ].join('\n');
+  const parts = [
+    '# Apexplain (Creative free-form)',
+    'Author `"html"` + `"tweens"` for kinetic HyperFrames. SoftIn slide layouts are OFF.',
+    take('Answer-first copy'),
+    take('Spoken craft'),
+    motionLean,
+    take('Visual coherence')
+      .replace(/\n- \*\*Deck arc\*\*[^\n]*/g, '')
+      .replace(/Prefer Twemoji[\s\S]*?clipart only[^\n]*/g, 'Prefer CSS/typographic kinetic design; optional Twemoji `"image":"emoji:…"` when useful.')
+      .replace(/reuse \*\*one\*\* concrete glyph[^\n]*/g, 'reuse one concrete emoji/short visual token on open + a middle + close'),
+    take('Data honesty').replace(/`chart` \/ `stat`/g, '`stat` / bars'),
+    take('Storyboard / beat recipes')
+      .replace(/`steps`\/`flow`/g, 'steps/flow patterns')
+      .replace(/`cards`/g, 'cards pattern')
+      .replace(/still apply HyperFrames beat, copy, and motion rules per scene\./g, 'still invent distinct html+tweens per scene.'),
+    freeform,
+    take('Script rules'),
+    take('Post-generate checklist')
+      .replace(/SoftIn slides only:[^\n]*/g, '')
+      .replace(/2\. SoftIn[\s\S]*?\n/g, ''),
+  ].filter(Boolean);
+  return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Drop CLI/install noise that does not help script/scene writing.
+ * Creative mode strips SoftIn layout/motion legacy; slides mode keeps SoftIn sections.
+ * @param {string} md
+ * @param {{ slidesMode?: boolean }} [opts]
+ */
+export function skillBodyForAutogenerate(md, { slidesMode = false } = {}) {
+  const body = stripFrontmatter(md)
     .replace(/^## Commands\n[\s\S]*?(?=\n## )/m, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+  if (slidesMode) return body;
+  return creativeSkillExcerpt(splitMarkdownSections(body));
 }
 
 let cachedRaw = null;
@@ -150,7 +220,8 @@ export function buildAutogenerateSystemPrompt({
   /** SoftIn slide layouts — only when UI checkbox / video.visual=slides. Default false = HyperFrames beats. */
   slidesMode = false,
 } = {}) {
-  const skill = skillBodyForAutogenerate(loadSkillMarkdown());
+  const slidesOn = !!slidesMode;
+  const skill = skillBodyForAutogenerate(loadSkillMarkdown(), { slidesMode: slidesOn });
   const t = Number(targetSeconds);
   const lengthLine =
     lengthHint ||
@@ -166,7 +237,6 @@ export function buildAutogenerateSystemPrompt({
   ].join('\n');
 
   const dramaOn = ttsEngine === 'drama';
-  const slidesOn = !!slidesMode;
   const visualContract = slidesOn
     ? [
         'PRIORITY: SoftIn slide layouts (user opted in). Author scenes.json with SoftIn "layout" kinds (title, steps, cards, compare, flow, stat, chart, timeline, quote, funnel, split, figure, bleed). Pick from layoutHints.',
@@ -174,47 +244,32 @@ export function buildAutogenerateSystemPrompt({
         'HARD SoftIn slides: every middle scene uses a layout from layoutHints; cue:"sentence" on lists; do not invent HyperFrames-only beat names as the primary field (optional "beat" alias OK).',
       ]
     : [
-        'PRIORITY (non-negotiable): HyperFrames FREE-FORM HTML + declarative GSAP FIRST, then voice/script. SoftIn slide layouts are OFF. Do NOT use SoftIn layout enums or Apexplain beat templates as the primary authoring form.',
-        'scenes = scenes.json keyed by scene id. Each scene MUST include "html" (scene-inner markup only — no <html>/<body>/<script>/<iframe>) and "tweens" (array of seek-safe fromTo specs). Make wraps each scene as a HyperFrames clip (data-start/data-duration) and builds a paused GSAP timeline from your tweens — it does NOT eval arbitrary JavaScript.',
-        'HARD free-form kinetic: every middle scene needs rich HTML (multiple elements with classes) + 5–12 tweens. Prefer transforms/opacity only in from/to (autoAlpha, x, y, scale, scaleX, rotation — never top/left/width/height). Time tweens with "sentence":0|1|2… to lock to VO, or "at" local seconds. Add optional title/kicker for labels. Twemoji: <img class="emoji" src="./assets/<hex>.svg"> only after emoji assign, or put "image":"emoji:shortcode" alongside html for post-processing — prefer plain text + CSS shapes when unsure.',
-        'Tween shape: { "sel":".headline", "sentence":0, "dur":0.6, "ease":"power3.out", "from":{"autoAlpha":0,"y":36}, "to":{"autoAlpha":1,"y":0} }. Optional stagger/yoyo/repeat (finite). Open/close may be fewer tweens but still use html+tweens.',
+        'PRIORITY: free-form "html" + "tweens" first (SoftIn OFF). No SoftIn layout enums / beat-template-only scenes.',
+        'Each scene: scene-inner html (div/span/h1/h2/p/img only — no script/iframe/button/form/input; no remote URLs) + tweens array. Middles 5–12 tweens; transforms/opacity only (autoAlpha,x,y,scale,scaleX,rotation). Time with "sentence":N or "at".',
+        'Tween shape: { "sel":".headline", "sentence":0, "dur":0.6, "ease":"power3.out", "from":{"autoAlpha":0,"y":36}, "to":{"autoAlpha":1,"y":0} }. Optional stagger / finite yoyo/repeat.',
+        freeformPatternGuidance(),
+        hyperuiAutogenerateGuidance(),
       ];
   const contract = [
     '## Autogenerate output contract',
     ...visualContract,
-    'Return ONLY a JSON object: { "script": string, "scenes": object, "exactSpeech": string }.',
-    'script = full script.md text (narration that lands on visual reveals / captions).',
-    'exactSpeech = optional script.md-format narration for Export WAV Exact Speech tab.',
+    'Return ONLY JSON: { "script": string, "scenes": object, "exactSpeech": string }.',
+    'script = script.md narration on visual reveals. exactSpeech = Export WAV text (or "").',
     boardActive
-      ? 'HARD Exact Speech: when storyboard is present, exactSpeech MUST preserve the storyboard’s exact spoken wording (do not paraphrase away the user’s lines). Same ## scene-id structure as script. Add performance: apexplain [pause] / [pause N], and when Drama TTS is on also light [direction], [sigh]/[short pause], sparingly <emphasis>…</emphasis>. Include {speaker=}/@id: when multi-speaker casting applies. If the storyboard has no spoken lines, set exactSpeech to "".'
-      : 'exactSpeech may be "" when there is no storyboard; otherwise mirror script with light pauses/emotions for Export WAV.',
-    slidesOn
-      ? 'Follow Layout / Script / Language / Professional layout rules in the Apexplain skill (SoftIn layouts opted in).'
-      : 'Follow Script / Language / Professional copy rules in the Apexplain skill above. SoftIn slides OFF — author free-form HyperFrames html+tweens (skill SoftIn layout tables are legacy only).',
+      ? 'HARD Exact Speech: preserve storyboard wording in exactSpeech; same ## scene ids; light [pause]/Drama cues when Drama; {speaker=}/@id: when casting applies. Empty storyboard spoken lines → exactSpeech "".'
+      : 'exactSpeech may be "" without a storyboard; else mirror script with light pauses.',
     langContractLine(lang),
-    `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}.`,
-    'Lucide names (map, home, train, globe, …) go in "icon", never in "clipart".',
     slidesOn
-      ? 'HARD professional layout: list layouts use 2–4 items (3 preferred); each on-screen line is a short CLAIM (≤~12 words); title cover/close = short title + optional subtitle + one hero image; plain words only.'
-      : 'HARD professional free-form copy: on-screen text is short CLAIMS (≤~12 words per line); one hero idea per scene; plain words only (no markdown *, #, -). HTML may use div/span/h1/h2/p/img with classes — invent layout freely (columns, stacks, big numbers, arrows).',
-    'HARD answer-first + spoken craft: on-screen text is claims; narration explains — do not read every on-screen word verbatim; use [pause] between heavy beats; [#marker] when a reveal must lock to speech. Reading floor: each title/list line/quote needs at least max(0.7s, 0.3s × word count) of that scene’s speech while visible; with cue sentence, size the matching sentence; cut on-screen words if it cannot fit.',
-    'HARD data honesty: never invent chart/stat numbers — values must appear in script or user brief.',
+      ? `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}. Lucide names go in "icon", never "clipart".`
+      : 'Do not use SoftIn clipart/layout fields. Optional "image":"emoji:shortcode" or "image":"assets/<file>" (listed assets only).',
     slidesOn
-      ? 'REQUIRED Twemoji: put "image":"emoji:shortcode" on EVERY visual point — each steps/cards/flow/timeline/funnel item, each compare left/right, and the scene hero for title/stat/quote/chart/split/figure/bleed. Keep one metaphor family. User photos use "image":"assets/name.jpg".'
-      : 'Images: prefer CSS/typographic kinetic design. Optional "image":"emoji:shortcode" on the scene for post-assign, or <img class="emoji" src="./assets/NAME"> only for files that will exist under assets/. User photos: "image":"assets/name.jpg". Do not use remote http(s) URLs in html.',
-    slidesOn
-      ? 'CRITICAL layout pick: choose ONE SoftIn layout from layoutHints by what the beat shows. Open/close→title (close may be quote). Do NOT round-robin. Allowed layouts: title, cards, steps, compare, flow, stat, chart, timeline, quote, funnel, split, figure, bleed.'
-      : 'CRITICAL free-form: every scene MUST have non-empty "html" and a "tweens" array. Vary composition per middle scene (do not clone the same markup). Lock reveals to speech with "sentence":N. Do NOT emit SoftIn layout-only scenes. Do NOT emit beat-template-only scenes (hook/stack/…) without html.',
-    slidesOn
-      ? 'Do NOT round-robin layouts. Do NOT default middle scenes to cards. Do not repeat the same middle layout twice in a row.'
-      : 'Do NOT round-robin identical HTML. Mid-scene kicks: extra tweens with yoyo/repeat 1–2 on scale after a reveal. Aim ≥1 tween per spoken sentence plus 2–4 flourish tweens.',
-    'One visual hero idea per scene.',
-    slidesOn ? 'cue must be exactly "sentence" or omitted.' : 'cue may be "sentence" when you also keep items for tooling; free-form timing should prefer tween "sentence" indices.',
-    'ALWAYS include a per-scene "motion" object: fade 0.35, stagger 0.05–0.07, slidePx 14–18. Do not omit motion; do not set enabled:false.',
-    'Do not wrap ordinary words in curly braces. Only use {shown|spoken} when on-screen text must differ from TTS (example: {API|A P I}). Prefer plain words.',
+      ? 'HARD SoftIn: 2–4 list items (3 preferred); short CLAIMS ≤~12 words; open/close title; REQUIRED emoji/image on every visual point; pick ONE layoutHints layout per beat (no round-robin).'
+      : 'HARD free-form: every scene has html+tweens; vary pattern ids; claims ≤~12 words; one hero idea; ≥1 tween per spoken sentence + 2–4 flourishes; never set "layout" to a pattern id.',
+    'HARD craft: claims on-screen, narration explains (not verbatim); [pause]/[#marker]; reading floor max(0.7s, 0.3s×words); never invent stat numbers.',
+    'ALWAYS per-scene motion: fade 0.35–0.45, stagger 0.05–0.07, slidePx 14–18. Plain words only; rare {shown|spoken}.',
     dramaOn
       ? dramaAutogenerateContract(lang)
-      : 'HARD: TTS is not Drama this run — do NOT emit Drama directions like [warm, steady] / [sigh] / [short pause], and do NOT emit paired tags <whisper> <emphasis> <soft> <fast> <slow> <stress> <forceful>. Use only [pause], [#marker], and rare {shown|spoken}.',
+      : 'HARD: not Drama — no [warm, steady]/[sigh]/[short pause] or <whisper>/<emphasis>/… tags. Only [pause], [#marker], rare {shown|spoken}.',
     multiSpeakerAutogenerateContract({
       speakerIds: Array.isArray(speakerIds) ? speakerIds : [],
       speakers,
@@ -222,15 +277,11 @@ export function buildAutogenerateSystemPrompt({
       dialogueRequested: !!dialogueRequested,
     }),
     slidesOn
-      ? 'Checklist before finishing: SoftIn layout on every scene; emoji (or assets/) on every visual point; items ≥ spoken sentences on middles; motion; returning token; reading floor; script narrates the slides.'
-      : 'Checklist before finishing: every scene has "html" + "tweens" (≥5 on middles); no <script>; transforms/opacity only; sentence-locked reveals; motion object; reading floor; script narrates the visuals. SoftIn slides checkbox is OFF.',
+      ? 'Checklist: SoftIn layout + emoji/assets on every visual point; items≥sentences; motion; returning token; reading floor.'
+      : 'Checklist: html+tweens (≥5 middles); no script/button; sentence-locked reveals; motion; reading floor; script narrates visuals.',
     boardActive
-      ? slidesOn
-        ? 'The user storyboard is authoritative for beat order, scene ids, and notes. Still pick SoftIn layout from layoutHints.'
-        : 'The user storyboard is authoritative for beat order, scene ids, and notes. Still invent distinct free-form html+tweens per scene.'
-      : slidesOn
-        ? 'Follow outline scene ids and headings; pick SoftIn layout per scene using layoutHints.'
-        : 'Follow outline scene ids and headings; invent free-form html+tweens per scene (vary composition).',
+      ? 'Storyboard is authoritative for beat order/ids; still invent visuals per scene.'
+      : 'No storyboard: invent the full ## scene arc from the title (topic-specific ids/headings — no canned 值得記住/常見誤解 TOC); invent distinct visuals per scene.',
   ].join('\n');
 
   return [

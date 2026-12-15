@@ -170,38 +170,6 @@ export async function exportScriptWav(
   const forceSynth = force || source === 'exact';
 
   let project = source === 'exact' ? projectWithExactSpeech(dir) : loadProject(dir);
-  // #region agent log
-  {
-    const scenes = (project.script?.scenes || []).map((s) => ({
-      id: s.id,
-      spokenHead: String(s.spoken || s.text || '').trim().slice(0, 100),
-      spokenLen: String(s.spoken || s.text || '').trim().length,
-    }));
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-      body: JSON.stringify({
-        sessionId: '01dbbf',
-        runId: 'post-fix',
-        hypothesisId: 'A',
-        location: 'audio-export.js:exportScriptWav',
-        message: 'export project loaded for synth',
-        data: {
-          source,
-          voiceSubdir,
-          forceSynth,
-          audioFormat,
-          projectSpeechSource: project.speechSource || null,
-          sceneCount: scenes.length,
-          scenes: scenes.slice(0, 6),
-          exactTextLen: String(project.exactSpeechText || '').trim().length,
-          exactNormalizedHead: String(project.script?.scenes?.[0]?.spoken || '').slice(0, 120),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
   if (source === 'exact') {
     log('export: using Exact Speech (exact-speech.md)…');
   }
@@ -255,60 +223,6 @@ export async function exportScriptWav(
     log(`export mp3 ${displayPath(mp3File)} (source=${source})`);
   }
 
-  // #region agent log
-  {
-    const firstVoice = project.script.scenes[0]
-      ? voicePaths(project, project.script.scenes[0].id, { subdir: voiceSubdir })
-      : null;
-    let firstVoiceText = null;
-    try {
-      if (firstVoice && fs.existsSync(firstVoice.json)) {
-        const info = JSON.parse(fs.readFileSync(firstVoice.json, 'utf8'));
-        firstVoiceText = String(info.chunks?.[0]?.text || info.sentences?.[0]?.text || '').slice(
-          0,
-          120,
-        );
-      }
-    } catch {
-      firstVoiceText = 'read-failed';
-    }
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-      body: JSON.stringify({
-        sessionId: '01dbbf',
-        runId: 'post-fix',
-        hypothesisId: 'A',
-        location: 'audio-export.js:exportScriptWav:done',
-        message: 'export audio written',
-        data: {
-          source,
-          voiceSubdir,
-          audioFormat,
-          duration,
-          outBytes: fs.existsSync(outFile) ? fs.statSync(outFile).size : 0,
-          mp3Bytes: mp3File && fs.existsSync(mp3File) ? fs.statSync(mp3File).size : 0,
-          firstSceneId: project.script.scenes[0]?.id || null,
-          firstVoiceText,
-          firstSpoken: String(project.script.scenes[0]?.spoken || '').slice(0, 120),
-          spokenMatchesExactHead:
-            source === 'exact' &&
-            String(firstVoiceText || '')
-              .replace(/\s+/g, '')
-              .includes(
-                String(project.exactSpeechText || '')
-                  .replace(/<!--[\s\S]*?-->/g, '')
-                  .replace(/^#[^#\n].*$/gm, '')
-                  .trim()
-                  .slice(0, 20)
-                  .replace(/\s+/g, ''),
-              ),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
   return {
     ok: true,
     dir: project.paths.root,

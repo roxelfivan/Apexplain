@@ -1,6 +1,12 @@
 /**
  * Kinetic / science-explainer CSS for creative HyperFrames compositions.
+ * Class contract: see FREEFORM_CLASSES / FREEFORM_PATTERNS in creative-classes.js
+ * (hero, stat, compare, cards, steps, flow, timeline, quote, bars, chips + badge/callout/split).
  */
+import { FREEFORM_CLASSES } from './creative-classes.js';
+
+export { FREEFORM_CLASSES };
+
 export function creativeCompositionCss({ width, height, lang = 'en' } = {}) {
   const cjk = lang === 'zh-HK' || lang === 'zh-CN';
   const font = cjk
@@ -74,12 +80,36 @@ html, body {
   font-size: 64px; font-weight: 800; letter-spacing: -0.03em; color: var(--earth);
 }
 .panel.warn .value { color: var(--warn); }
-.drift-arrow { font-size: 56px; align-self: center; color: var(--warn); font-weight: 800; }
-.chip {
+.vs, .drift-arrow { font-size: 56px; align-self: center; color: var(--warn); font-weight: 800; }
+.chip, .badge {
   font-size: 28px; font-weight: 700; padding: 14px 24px; border-radius: 16px;
   background: rgba(124,255,178,0.12); border: 1px solid rgba(124,255,178,0.35);
   color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center;
 }
+.badge {
+  font-size: 22px; padding: 10px 18px; border-radius: 999px; letter-spacing: 0.04em;
+  background: rgba(62,198,255,0.14); border-color: rgba(62,198,255,0.4); color: var(--earth);
+}
+.callout, .alert {
+  margin: 28px auto 0; max-width: 1100px; text-align: left;
+  padding: 22px 28px; border-radius: 18px; font-size: 30px; font-weight: 600; line-height: 1.35;
+  background: rgba(255,176,32,0.1); border: 1px solid rgba(255,176,32,0.35); color: var(--ink);
+}
+.alert {
+  background: rgba(255,107,107,0.12); border-color: rgba(255,107,107,0.4);
+}
+.split {
+  display: flex; gap: 40px; justify-content: center; align-items: stretch;
+  flex-wrap: wrap; margin-top: 28px; text-align: left;
+}
+.split-col {
+  flex: 1; min-width: 320px; max-width: 560px;
+  background: var(--card); border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 24px; padding: 28px 32px;
+}
+.split-col h3 { font-size: 26px; color: var(--muted); margin-bottom: 12px; font-weight: 600; }
+.split-col p { font-size: 30px; font-weight: 600; line-height: 1.35; }
 .step-col { flex-direction: column; align-items: stretch; max-width: 920px; margin-left: auto; margin-right: auto; }
 .step-item {
   display: flex; align-items: center; gap: 20px; text-align: left;
@@ -102,6 +132,29 @@ html, body {
   max-width: 1200px; margin: 0 auto;
 }
 .quote-attr { margin-top: 24px; font-size: 28px; color: var(--muted); }
+.tl {
+  max-width: 920px; margin: 28px auto 0; text-align: left;
+  position: relative; padding-left: 8px;
+}
+.tl::before {
+  content: ""; position: absolute; left: 27px; top: 12px; bottom: 12px; width: 3px;
+  background: rgba(62,198,255,0.35); border-radius: 999px;
+}
+.tl-item {
+  display: flex; align-items: flex-start; gap: 22px; margin: 0 0 28px; position: relative;
+}
+.tl-item:last-child { margin-bottom: 0; }
+.tl-dot {
+  flex-shrink: 0; width: 28px; height: 28px; margin-left: 6px; margin-top: 8px;
+  border-radius: 50%; background: var(--earth);
+  box-shadow: 0 0 0 6px rgba(62,198,255,0.18);
+}
+.tl-body { flex: 1; padding-top: 2px; }
+.tl-time {
+  font-size: 22px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted); font-weight: 600; margin-bottom: 6px;
+}
+.tl-title { font-size: 34px; font-weight: 700; line-height: 1.25; }
 .bar-chart { max-width: 900px; margin: 28px auto 0; text-align: left; }
 .bar-row { display: flex; align-items: center; gap: 16px; margin: 14px 0; }
 .bar-label { width: 120px; font-size: 26px; color: var(--muted); font-weight: 600; }

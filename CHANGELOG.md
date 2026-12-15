@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.2.3 — 2026-12-15
+
+### Added
+- **Invent-arc Autogenerate** — empty storyboard skips the canned TOC (`值得記住` / `常見誤解`); the LLM invents the full `##` scene arc from the title, then outline is derived from the script.
+- **Offline HyperUI** — `npm run setup:hyperui` / `apexplain setup hyperui` caches examples + Tailwind utilities for Creative free-form HTML (`apexplain docs hyperui`).
+- **OpenRouter** — Settings → LLM provider OpenRouter (OpenAI-compatible `https://openrouter.ai/api/v1`); env `APEXPLAIN_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY`.
+
+### Changed
+- UI **Free-form HTML** tab (was Visual beats); Creative Autogenerate prompts lean toward `html`+`tweens` (SoftIn layouts only when slides opted in).
+- Version bump to 0.2.3.
+
+### Fixed
+- HyperFrames no longer embeds Tailwind’s default **Apple Color Emoji** stack (~183 MB) from HyperUI utilities CSS (Chrome OTS rejects web fonts over 128 MB).
+
 ## 0.2.2 — 2026-12-15
 
 ### Changed

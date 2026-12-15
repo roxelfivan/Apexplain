@@ -97,9 +97,6 @@ async function withNetworkRetries(fn, { log, signal, label = 'request', attempts
       if (e?.name === 'AbortError') throw e;
       if (!isTransientNetworkError(e) || i === attempts - 1) throw e;
       const wait = 800 * 2 ** i;
-      // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'F',location:'minimax.js:withNetworkRetries',message:'transient network; retrying',data:{label,attempt:i+1,wait,msg:networkDetail(e).slice(0,200)},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       log(`llm: ${label} network blip (${networkDetail(e)}); retry ${i + 2}/${attempts} in ${wait}ms`);
       await sleep(wait, signal);
     }
@@ -192,10 +189,26 @@ async function readChatCompletionSse(res, { onDelta, signal } = {}) {
   } finally {
     signal?.removeEventListener?.('abort', abort);
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'pre-fix',hypothesisId:'C',location:'minimax.js:readChatCompletionSse',message:'sse finished',data:{contentLen:(content||'').length,reasoningLen:(reasoning||'').length,aborted:!!signal?.aborted},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return { content, reasoning };
+}
+
+function providerLabel(settings) {
+  const id = settings?.provider || 'minimax';
+  return getLlmProvider(id).label || id;
+}
+
+function cloudAuthHeaders(settings, key, { stream = false } = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${key}`,
+    ...(stream ? { Accept: 'text/event-stream' } : {}),
+  };
+  // OpenRouter asks for these optional attribution headers.
+  if (settings?.provider === 'openrouter') {
+    headers['HTTP-Referer'] = 'https://github.com/roxelfivan/Apexplain';
+    headers['X-Title'] = 'Apexplain';
+  }
+  return headers;
 }
 
 async function completeMinimaxOnce(
@@ -203,33 +216,31 @@ async function completeMinimaxOnce(
   settings,
   { log = () => {}, signal, maxTokens, model: modelOverride, stream = false, onDelta } = {},
 ) {
+  const label = providerLabel(settings);
   const key = settings?.apiKey?.trim();
   if (!key) {
-    throw new ApexError('Minimax API key is missing', {
+    throw new ApexError(`${label} API key is missing`, {
       code: 'llm_config',
       path: 'settings/apiKey',
       rule: 'required',
-      hint: 'Open Settings, choose Minimax, paste your API key, and Save.',
+      hint: `Open Settings, choose ${label}, paste your API key, and Save.`,
     });
   }
   const url = chatUrl(settings.apiEndpoint);
   const model =
     (typeof modelOverride === 'string' && modelOverride.trim()) ||
     settings.model ||
-    getLlmProvider('minimax').defaultModel;
+    getLlmProvider(settings?.provider || 'minimax').defaultModel;
   // Cloud API: omit max_tokens unless the caller passed an explicit positive budget
-  // (e.g. short vision tagging). Autogenerate passes null so MiniMax uses its model default.
+  // (e.g. short vision tagging). Autogenerate passes null so the provider uses its model default.
   const rawBudget = Number(maxTokens);
   const tokens =
     Number.isFinite(rawBudget) && rawBudget > 0 ? Math.max(1, Math.round(rawBudget)) : null;
   log(
-    `llm: MiniMax ${model} (${tokens == null ? 'max_tokens=default' : `max_tokens=${tokens}`}${
+    `llm: ${label} ${model} (${tokens == null ? 'max_tokens=default' : `max_tokens=${tokens}`}${
       stream ? ', stream' : ''
     })`,
   );
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'G',location:'minimax.js:completeMinimaxOnce:budget',message:'max_tokens decision',data:{model,stream:!!stream,rawMaxTokens:maxTokens??null,sentMaxTokens:tokens},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   const body = {
     model,
     messages,
@@ -239,32 +250,24 @@ async function completeMinimaxOnce(
   if (tokens != null) body.max_tokens = tokens;
   let res;
   try {
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'H',location:'minimax.js:completeMinimaxOnce:transport',message:'minimax fetch via HTTP/1.1 agent',data:{stream:!!stream,allowH2:false,connectTimeoutMs:60000},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     res = await minimaxFetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-        ...(stream ? { Accept: 'text/event-stream' } : {}),
-      },
+      headers: cloudAuthHeaders(settings, key, { stream }),
       body: JSON.stringify(body),
       // Overall ceiling for Autogenerate (thinking + long JSON). Transport timeouts are longer.
       signal: signal || AbortSignal.timeout(600_000),
     });
   } catch (e) {
-    // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'A',location:'minimax.js:completeMinimaxOnce:fetchCatch',message:'fetch threw before response',data:{stream:!!stream,name:e?.name,msg:String(e?.message||'').slice(0,200),causeName:e?.cause?.name||null,causeMsg:String(e?.cause?.message||'').slice(0,200),aborted:!!signal?.aborted},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (e?.name === 'AbortError') throw e;
     const detail = networkDetail(e);
-    const err = new ApexError(`Minimax request failed: ${detail}`, {
+    const err = new ApexError(`${label} request failed: ${detail}`, {
       code: 'llm_http',
       path: 'settings/apiEndpoint',
       rule: 'fetch',
       hint: isTransientNetworkError(e)
-        ? 'Network to api.minimax.io timed out or reset (Akamai edge). Check VPN/firewall and try again.'
+        ? settings?.provider === 'openrouter'
+          ? 'Network to openrouter.ai timed out or reset. Check VPN/firewall and try again.'
+          : 'Network to api.minimax.io timed out or reset (Akamai edge). Check VPN/firewall and try again.'
         : undefined,
     });
     err.cause = e;
@@ -272,9 +275,6 @@ async function completeMinimaxOnce(
   }
 
   if (stream) {
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'pre-fix',hypothesisId:'B',location:'minimax.js:completeMinimaxOnce:stream',message:'stream response headers',data:{ok:res.ok,status:res.status,contentType:String(res.headers?.get?.('content-type')||''),hasBody:!!res.body},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (!res.ok) {
       const raw = await res.text();
       let msg = raw.slice(0, 240);
@@ -284,10 +284,7 @@ async function completeMinimaxOnce(
       } catch {
         /* keep */
       }
-      // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'pre-fix',hypothesisId:'B',location:'minimax.js:completeMinimaxOnce:streamHttpError',message:'stream HTTP not ok',data:{status:res.status,msg:String(msg).slice(0,200)},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
-      throw new ApexError(`Minimax ${res.status}: ${msg}`, {
+      throw new ApexError(`${label} ${res.status}: ${msg}`, {
         code: 'llm_http',
         path: 'settings/apiKey',
         rule: 'http',
@@ -299,14 +296,8 @@ async function completeMinimaxOnce(
     try {
       ({ content, reasoning } = await readChatCompletionSse(res, { onDelta, signal }));
     } catch (e) {
-      // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'pre-fix',hypothesisId:'A',location:'minimax.js:completeMinimaxOnce:sseCatch',message:'SSE read threw',data:{name:e?.name,msg:String(e?.message||'').slice(0,200),causeName:e?.cause?.name||null,causeMsg:String(e?.cause?.message||'').slice(0,200),causeCode:e?.cause?.code||null,aborted:!!signal?.aborted},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       throw e;
     }
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'pre-fix',hypothesisId:'C',location:'minimax.js:completeMinimaxOnce:streamReturn',message:'stream path returning',data:{contentLen:String(content||'').length,reasoningLen:String(reasoning||'').length},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (reasoning && !String(content).includes('<think') && !String(content).includes('<reasoning')) {
       // Preserve reasoning for UI extract/log when API sends a side channel.
       return reasoning.trim()
@@ -321,7 +312,7 @@ async function completeMinimaxOnce(
   try {
     data = raw ? JSON.parse(raw) : {};
   } catch {
-    throw new ApexError(`Minimax returned non-JSON (${res.status})`, {
+    throw new ApexError(`${label} returned non-JSON (${res.status})`, {
       code: 'llm_http',
       path: 'settings/apiEndpoint',
       rule: 'json',
@@ -329,7 +320,7 @@ async function completeMinimaxOnce(
   }
   if (!res.ok) {
     const msg = data?.error?.message || data?.message || raw.slice(0, 240);
-    throw new ApexError(`Minimax ${res.status}: ${msg}`, {
+    throw new ApexError(`${label} ${res.status}: ${msg}`, {
       code: 'llm_http',
       path: 'settings/apiKey',
       rule: 'http',
@@ -338,7 +329,7 @@ async function completeMinimaxOnce(
   }
   const { content, reasoning } = completionTextFromMessage(data?.choices?.[0]?.message);
   if (typeof content !== 'string' || !content.trim()) {
-    throw new ApexError('Minimax returned an empty completion', {
+    throw new ApexError(`${label} returned an empty completion`, {
       code: 'llm_http',
       path: 'autogenerate',
       rule: 'empty',
@@ -374,18 +365,9 @@ export async function completeMinimax(
         { log, signal, label: 'stream', attempts: 2 },
       );
       if (typeof text === 'string' && text.trim()) {
-        // #region agent log
-        fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'C',location:'minimax.js:completeMinimax:streamOk',message:'stream succeeded',data:{len:text.trim().length},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         return text;
       }
-      // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'C',location:'minimax.js:completeMinimax:streamEmpty',message:'stream returned empty; falling back',data:{type:typeof text,len:String(text||'').length},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
     } catch (e) {
-      // #region agent log
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'A',location:'minimax.js:completeMinimax:streamFail',message:'stream failed',data:{name:e?.name,msg:String(e?.message||'').slice(0,240),code:e?.code||null,permanent:isPermanentHttpError(e),transient:isTransientNetworkError(e),aborted:!!signal?.aborted},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       if (e?.name === 'AbortError') throw e;
       // Bad model / auth / params — surface immediately (retrying non-stream won't help).
       if (isPermanentHttpError(e)) throw e;
@@ -404,11 +386,8 @@ export async function completeMinimax(
       }),
     { log, signal, label: 'non-stream', attempts: 3 },
   );
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d763c3'},body:JSON.stringify({sessionId:'d763c3',runId:'post-fix',hypothesisId:'E',location:'minimax.js:completeMinimax:nonStreamOk',message:'non-stream completed',data:{len:String(text||'').trim().length},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   if (typeof text !== 'string' || !text.trim()) {
-    throw new ApexError('Minimax returned an empty completion', {
+    throw new ApexError(`${providerLabel(settings)} returned an empty completion`, {
       code: 'llm_http',
       path: 'autogenerate',
       rule: 'empty',

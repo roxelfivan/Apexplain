@@ -19,7 +19,7 @@ Usage:
   apexplain ui [--port 3847]
   apexplain doctor [--lang en|zh-HK|zh-CN] [--json]
   apexplain docs [id] [--json]
-  apexplain setup twemoji|hyperframes
+  apexplain setup twemoji|hyperframes|hyperui
   apexplain help
   apexplain version
 
@@ -32,8 +32,9 @@ Drama needs local MLX weights (npm run setup:drama) + mlx-audio (Python 3.12).
 Optional Drama voice clone (e.g. MTR Cantonese / 林雪) is local ref_audio — see docs/settings.md.
 TTS weights are not in git — download on demand (CLI or UI Settings).
 Twemoji SVG art: npm run setup:twemoji (or apexplain setup twemoji) → use "image":"emoji:rocket".
+HyperUI offline library: npm run setup:hyperui (or apexplain setup hyperui) → full Tailwind components for Creative html.
 APEXPLAIN_TTS=mock skips models (tests). APEXPLAIN_HYPERFRAMES=mock skips Chrome (tests).
-See: apexplain docs overview | apexplain docs settings
+See: apexplain docs overview | apexplain docs settings | apexplain docs freeform-patterns | apexplain docs hyperui
 `;
 
 function parseArgs(argv) {
@@ -181,28 +182,37 @@ export async function run(argv) {
 
     if (cmd === 'setup') {
       const what = positionals[1];
-      if (what === 'hyperframes') {
+      if (what === 'hyperframes' || what === 'hyperui') {
         const { spawnSync } = await import('node:child_process');
         const { fileURLToPath } = await import('node:url');
         const path = await import('node:path');
-        const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '../scripts/setup_hyperframes.mjs');
-        const r = spawnSync(process.execPath, [script], { stdio: json ? 'pipe' : 'inherit', encoding: 'utf8' });
+        const scriptName =
+          what === 'hyperui' ? 'setup_hyperui.mjs' : 'setup_hyperframes.mjs';
+        const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '../scripts', scriptName);
+        const extra = what === 'hyperui' && flags.force ? ['--force'] : [];
+        const r = spawnSync(process.execPath, [script, ...extra], {
+          stdio: json ? 'pipe' : 'inherit',
+          encoding: 'utf8',
+        });
         if (r.status !== 0) {
-          throw new ApexError(r.stderr || r.stdout || 'setup:hyperframes failed', {
+          throw new ApexError(r.stderr || r.stdout || `setup:${what} failed`, {
             code: 'setup_failed',
-            rule: 'hyperframes',
+            rule: what,
           });
         }
-        report(json ? { ok: true, logs: String(r.stdout || '').split('\n').filter(Boolean) } : (r.stdout || 'ok: hyperframes'), {
-          json,
-        });
+        report(
+          json
+            ? { ok: true, logs: String(r.stdout || '').split('\n').filter(Boolean) }
+            : r.stdout || `ok: ${what}`,
+          { json },
+        );
         return;
       }
       if (what !== 'twemoji') {
-        throw new ApexError('usage: apexplain setup twemoji|hyperframes', {
+        throw new ApexError('usage: apexplain setup twemoji|hyperframes|hyperui', {
           code: 'usage',
           rule: 'args',
-          hint: 'setup twemoji → emoji SVG; setup hyperframes → Chrome for Testing + GSAP check',
+          hint: 'setup twemoji → emoji SVG; setup hyperframes → Chrome; setup hyperui → offline HyperUI library',
         });
       }
       const { ensureTwemojiNotice, setupTwemoji } = await import('./twemoji.js');

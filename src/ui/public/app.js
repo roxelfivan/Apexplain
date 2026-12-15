@@ -110,7 +110,7 @@ function syncChromeFromEditor() {
     if (progress) progress.checked = video.progress === true;
     if (slides) {
       const mode = String(video.visual || video.style || 'creative').toLowerCase();
-      // Default No: HyperFrames Visual beats dominate unless SoftIn slides is explicitly on.
+      // Default No: free-form HTML (creative) unless SoftIn slides is explicitly on.
       slides.checked = mode === 'slides' || mode === 'slide' || mode === 'classic';
     }
   } catch {
@@ -1393,7 +1393,7 @@ async function autogenerate() {
   clearLog();
   setOutputStatus('generating…', 'busy');
   revealOutput();
-  log('Autogenerating via Settings LLM (local Gemma or MiniMax)…');
+  log('Autogenerating via Settings LLM (local Gemma, MiniMax, or OpenRouter)…');
   makeAbort = new AbortController();
   setMakeRunning(true);
   try {
@@ -1497,32 +1497,6 @@ function askExportSpeechSource() {
     const modal = $('exportSpeechModal');
     const exactBtn = $('exportSpeechExact');
     const hasExact = exactSpeechEditorActive();
-    // #region agent log
-    {
-      const el = $('exactSpeechEditor');
-      const raw = String(el?.value || '');
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-        body: JSON.stringify({
-          sessionId: '01dbbf',
-          runId: 'post-fix',
-          hypothesisId: 'A',
-          location: 'app.js:askExportSpeechSource',
-          message: 'export speech source gate',
-          data: {
-            hasExact,
-            hasModal: !!modal,
-            exactLen: raw.trim().length,
-            exactHasHeading: /^##\s+\S+/m.test(raw.replace(/<!--[\s\S]*?-->/g, '')),
-            exactHead: raw.trim().slice(0, 120),
-            project: current || null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-    }
-    // #endregion
     if (!modal || !hasExact) {
       resolve('script');
       return;
@@ -1724,32 +1698,6 @@ async function exportWav() {
       return;
     }
     const audioFormat = await askExportAudioFormat();
-    // #region agent log
-    {
-      const el = $('exactSpeechEditor');
-      const raw = String(el?.value || '');
-      fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-        body: JSON.stringify({
-          sessionId: '01dbbf',
-          runId: 'post-fix',
-          hypothesisId: 'A',
-          location: 'app.js:exportWav',
-          message: 'exportWav speechSource+format chosen',
-          data: {
-            speechSource,
-            audioFormat,
-            hasExact: exactSpeechEditorActive(),
-            exactLen: raw.trim().length,
-            exactHead: raw.trim().slice(0, 120),
-            project: current || null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-    }
-    // #endregion
     if (audioFormat == null) {
       if (btn) btn.disabled = false;
       return;
@@ -2109,8 +2057,9 @@ function applyProviderUi(providerId) {
   const preset = (settingsCache?.providers || []).find((p) => p.id === providerId);
   $('llmHelp').textContent = preset?.helpText || '';
   const gemma = providerId === 'local-gemma';
+  const cloud = !!preset?.requiresApiKey;
   $('gemmaFields').classList.toggle('hidden', !gemma);
-  $('minimaxFields').classList.toggle('hidden', gemma);
+  $('minimaxFields').classList.toggle('hidden', !cloud);
   if (preset) {
     if (gemma) {
       $('llmEndpoint').value = preset.defaultEndpoint;
@@ -2149,7 +2098,7 @@ async function openSettings() {
   $('llmApiKey').value = '';
   $('llmApiKey').placeholder = data.apiKeySet
     ? `Saved key ${data.apiKeyHint} — paste to replace`
-    : data.apiKeyPlaceholder || 'Paste your Minimax API key…';
+    : data.apiKeyPlaceholder || 'Paste your API key…';
   $('llmApiKey').type = 'password';
   $('llmShowKey').textContent = 'Show';
   applyProviderUi(data.provider);

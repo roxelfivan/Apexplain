@@ -9,6 +9,7 @@ import {
   generateExplainer,
   outlineFromStoryboard,
   storyboardIsActive,
+  flexibleOutlineSlots,
 } from '../src/generate.js';
 import { fileURLToPath } from 'node:url';
 import {
@@ -67,6 +68,19 @@ describe('llm settings', () => {
   it('normalizes unknown provider to local-gemma', () => {
     const n = normalizeLlmSettings({ provider: 'openai', apiKey: 'x' });
     assert.equal(n.provider, 'local-gemma');
+  });
+
+  it('accepts OpenRouter provider with default endpoint/model', () => {
+    const saved = saveLlmSettings({
+      provider: 'openrouter',
+      apiKey: 'sk-or-test',
+    });
+    assert.equal(saved.provider, 'openrouter');
+    assert.equal(saved.model, 'openai/gpt-4o-mini');
+    assert.match(saved.apiEndpoint, /openrouter\.ai/);
+    const pub = publicLlmSettings(saved);
+    assert.equal(pub.requiresApiKey, true);
+    assert.match(pub.label, /OpenRouter/i);
   });
 });
 
@@ -342,11 +356,62 @@ describe('storyboard outline', () => {
     });
     assert.match(msgs[1].content, /storyboard/);
     assert.match(msgs[1].content, /Whiskers and claws/);
-    // System prompt is derived from skills/apexplain/SKILL.md
-    assert.match(msgs[0].content, /Apexplain skill/);
-    assert.match(msgs[0].content, /Never invent numbers/);
-    assert.match(msgs[0].content, /Layouts/);
-    assert.match(msgs[0].content, /clipart/);
+    assert.match(msgs[1].content, /"outlineMode": "fixed"/);
+    // System prompt is derived from skills/apexplain/SKILL.md (Creative lean when slides off)
+    assert.match(msgs[0].content, /Apexplain|Creative free-form/);
+    assert.match(msgs[0].content, /Never invent numbers|never invent stat/i);
+  });
+
+  it('empty storyboard uses invent-arc (no canned TOC outline)', () => {
+    const msgs = buildExplainerMessages({
+      topic: 'Celebrate CCC',
+      subject: 'Celebrate CCC',
+      intent: 'topic',
+      outline: flexibleOutlineSlots(60, 'zh-HK'),
+      lang: 'zh-HK',
+      targetSeconds: 60,
+    });
+    assert.match(msgs[1].content, /"outlineMode": "invent"/);
+    assert.match(msgs[1].content, /INVENT the full arc|arcPick/);
+    assert.match(msgs[1].content, /invent-middle-/);
+    assert.doesNotMatch(msgs[1].content, /"heading": "值得記住"/);
+    assert.doesNotMatch(msgs[1].content, /Celebrate CCC常見誤解/);
+  });
+
+  it('generateExplainer invent-arc derives outline from LLM script', async () => {
+    const complete = async (messages) => {
+      // Check user payload directly — JSON.stringify(messages) escapes inner quotes.
+      assert.match(messages[1].content, /"outlineMode": "invent"/);
+      assert.match(messages[1].content, /arcPick|INVENT the full arc/);
+      return JSON.stringify({
+        script:
+          '# CCC\n\n## open\nHook line one. Hook line two.\n\n## why-ccc\nMiddle A. Middle B. Middle C.\n\n## close\nTakeaway one. Takeaway two.\n',
+        scenes: {
+          open: {
+            html: '<h1 class="headline">CCC</h1>',
+            tweens: [{ sel: '.headline', sentence: 0, dur: 0.5, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+          'why-ccc': {
+            html: '<div class="card">Why</div>',
+            tweens: [{ sel: '.card', sentence: 0, dur: 0.5, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+          close: {
+            html: '<p class="quote-text">Done</p>',
+            tweens: [{ sel: '.quote-text', sentence: 0, dur: 0.5, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+        },
+        exactSpeech: '',
+      });
+    };
+    const g = await generateExplainer({
+      title: 'Celebrate CCC',
+      lang: 'zh-HK',
+      targetSeconds: 45,
+      complete,
+    });
+    assert.equal(g.inventArc, true);
+    assert.ok(g.outline.some((b) => b.id === 'why-ccc'));
+    assert.doesNotMatch(g.outline.map((b) => b.heading).join(' '), /值得記住|常見誤解/);
   });
 
   it('stamps Speakers cast into script when LLM omits markup', async () => {

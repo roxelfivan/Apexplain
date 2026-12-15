@@ -20,6 +20,7 @@ import {
 } from './freeform.js';
 import { compositionCss } from './theme-css.js';
 import { creativeCompositionCss } from './creative-css.js';
+import { loadHyperuiUtilitiesCss } from '../hyperui.js';
 import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
 
@@ -81,9 +82,6 @@ function copyTwemojiAssets(outAssets, scenes, log = () => {}) {
       log(`twemoji skip ${ref}: ${e.message || e}`);
     }
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'compile.js:copyTwemojiAssets',message:'Twemoji assets copied for HyperFrames',data:{emojiRefCount:emojis.length,copied:copied.map((c)=>c.key),failed,sampleRefs:emojis.slice(0,8)},timestamp:Date.now(),hypothesisId:'EMOJI',runId:'post-fix'})}).catch(()=>{});
-  // #endregion
   if (copied.length) log(`hyperframes: copied ${copied.length} Twemoji SVG(s)`);
   return copied;
 }
@@ -101,9 +99,6 @@ function slugDomId(ident) {
  */
 export function compileHyperframesComposition(project, timeline, { log = () => {} } = {}) {
   const visual = resolveVisualMode(project.video);
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'compile.js:compileHyperframesComposition',message:'resolve visual mode',data:{visual,raw:project?.video?.visual||null,slidesOptIn:visual==='slides'},timestamp:Date.now(),hypothesisId:'S1',runId:'slides-opt-in'})}).catch(()=>{});
-  // #endregion
   log(`hyperframes: visual=${visual}${visual === 'slides' ? ' (SoftIn slides opted in)' : ' (HyperFrames free-form / beats — default)'}`);
   if (visual === 'slides') {
     return compileSlides(project, timeline, { log });
@@ -195,9 +190,6 @@ function compileCreative(project, timeline, { log }) {
   log(
     `hyperframes creative: ${freeformCount} free-form HTML scene(s), ${templateCount} beat-template scene(s), ${animPlan.length} GSAP tweens`,
   );
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'compile.js:compileCreative',message:'freeform vs template scenes',data:{freeformCount,templateCount,animCount:animPlan.length,freeKinds:animPlan.filter((a)=>a.kind==='free').length},timestamp:Date.now(),hypothesisId:'FF1',runId:'freeform-html'})}).catch(()=>{});
-  // #endregion
 
   const chromeHtml = chapters.enabled
     ? `<div id="chrome">
@@ -217,7 +209,13 @@ function compileCreative(project, timeline, { log }) {
     ? `<div id="captions" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
     : '';
 
-  const css = creativeCompositionCss({ width, height, lang });
+  const hyperuiCss = loadHyperuiUtilitiesCss();
+  const creativeCss = creativeCompositionCss({ width, height, lang });
+  const css =
+    creativeCss +
+    (hyperuiCss
+      ? `\n/* HyperUI Tailwind utilities (offline ~/.cache/apexplain/hyperui) */\n${hyperuiCss}\n`
+      : '');
   const chapterBands = chapters.enabled
     ? chapters.items.map((c, i) => ({ i, start: c.start, end: c.end }))
     : [];

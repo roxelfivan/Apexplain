@@ -172,9 +172,6 @@ export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {
   if (configured.length && castingActive) {
     const missing = configured.filter((id) => !speakerIds.includes(id));
     const extras = speakerIds.filter((id) => !configured.includes(id));
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:checkProjectSpeakers',message:'Speakers tab vs script cast check',data:{engine,configured,speakerIds,missing,extras,hasVoiceMaps,castingActive,dramaMapped:configured.map((id)=>({id,drama:speakersMap[id]?.drama||null,kokoro:speakersMap[id]?.kokoro||null}))},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
-    // #endregion
     if (missing.length || extras.length) {
       const bits = [];
       if (missing.length) bits.push(`missing cast for Speakers-tab id(s): ${missing.join(', ')}`);
@@ -356,9 +353,6 @@ export function resolveChunkVoice(video, engine, ttsCfg = loadTtsSettings(), spe
   }
 
   // Vocello: single designed voice — ignore per-speaker casting.
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:resolveChunkVoice',message:'Vocello chunk voice forced to narrator',data:{engine,speakerId:sid,entry,narrator,ignoredDrama:entry?.drama||null,ignoredKokoro:entry?.kokoro||null},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-  // #endregion
   return narrator;
 }
 
@@ -511,9 +505,6 @@ async function renderScene({
         resolvedVoice: resolveChunkVoice(video, engine, ttsCfg, speakerId),
       };
     });
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'voice.js:synthesize',message:'Per-chunk Speakers voice resolution',data:{sceneId:scene.id,engine,voice,speed,chunkCount:speakIdx.length,speakers:video.speakers||null,speakerPerChunk},timestamp:Date.now(),hypothesisId:'SPEAKERS',runId:'post-fix'})}).catch(()=>{});
-    // #endregion
     if (engine === 'vocello' && speakIdx.length > 1 && typeof tts.generateMany === 'function') {
       throwIfAborted(signal);
       log(`voice ${scene.id}: generating ${speakIdx.length} chunks (shared Vocello seed)…`);
@@ -666,32 +657,6 @@ export async function synthesize(
     }
   }
 
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-    body: JSON.stringify({
-      sessionId: '01dbbf',
-      runId: 'pre-fix',
-      hypothesisId: 'C',
-      location: 'voice.js:synthesize',
-      message: 'synthesize plan',
-      data: {
-        voiceSubdir: subdir,
-        force: !!force,
-        sceneIds: script.scenes.map((s) => s.id),
-        todo: todo.map((t) => ({
-          id: t.scene.id,
-          chunkCount: t.chunks.length,
-          firstChunk: String(t.chunks[0]?.text || '').slice(0, 120),
-          spokenHead: String(t.scene.spoken || t.scene.text || '').slice(0, 120),
-        })),
-        cachedIds: Object.keys(result),
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
 
   if (!todo.length) return result;
 

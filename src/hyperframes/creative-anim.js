@@ -109,9 +109,6 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
   const heroAt = abs((sents[0]?.start ?? lead) + 0.06);
   const subAt = abs(sents[1]?.start ?? (sents[0]?.start ?? lead) + 0.48);
 
-  // #region agent log
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'creative-anim.js:planCreativeSceneAnims',message:'anim plan beat',data:{sceneId:sc?.id||null,beat,layout:L.layout||null,sentCount:sents.length},timestamp:Date.now(),hypothesisId:'HF1',runId:'beat-align'})}).catch(()=>{});
-  // #endregion
 
   if (beat === 'hook') {
     push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.35 });
@@ -337,16 +334,6 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     });
   }
 
-  // #region agent log
-  const itemN = Array.isArray(L.items)
-    ? L.items.length
-    : beat === 'bars' && Array.isArray(L.series)
-      ? L.series.length
-      : beat === 'compare'
-        ? 2
-        : 0;
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'creative-anim.js:planCreativeSceneAnims',message:'HyperFrames-first kinetic density',data:{sceneId:sc.id,beat,layout:L.layout||null,sentenceCount:sents.length,itemCount:itemN,chipCount:chips.length,animCount:plan.length,animsPerSentence:sents.length?+(plan.length/sents.length).toFixed(2):null,kinds:plan.map((p)=>p.kind)},timestamp:Date.now(),hypothesisId:'HF1',runId:'beat-align'})}).catch(()=>{});
-  // #endregion
 
   return plan;
 }

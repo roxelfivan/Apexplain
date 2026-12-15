@@ -11,6 +11,7 @@ import { loadTtsSettings, resolveTtsEngine } from './tts/config.js';
 import { normalizeDramaBaseUrl, probeDrama, probeMlxAudio } from './tts/drama.js';
 import { probeVocello } from './tts/vocello.js';
 import { resolveTextFont } from './fonts.js';
+import { probeHyperui } from './hyperui.js';
 import { probeTwemoji } from './twemoji.js';
 import { findChrome } from './hyperframes/chrome.js';
 
@@ -205,6 +206,19 @@ function checkTwemoji() {
   };
 }
 
+function checkHyperui() {
+  const probe = probeHyperui();
+  return {
+    name: 'hyperui',
+    ok: true,
+    required: false,
+    detail: probe.ok
+      ? probe.detail
+      : `${probe.detail} (optional — full HyperUI Tailwind catalog for Creative html)`,
+    ...(probe.ok ? {} : { fix: probe.fix }),
+  };
+}
+
 /**
  * Report local toolchain readiness for Apexplain.
  * @param {{ lang?: string }} [opts]
@@ -235,6 +249,7 @@ export function doctor(opts = {}) {
     },
     checkFfmpeg(),
     checkTwemoji(),
+    checkHyperui(),
     checkVocello({ required: needVocello }),
     checkDrama({ required: needDrama, baseUrl: tts.drama?.baseUrl }),
     checkCjkFont({ required: needCjk }),

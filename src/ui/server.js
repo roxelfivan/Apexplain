@@ -1374,42 +1374,6 @@ async function handleApi(req, res, url) {
       try {
         const speechSource = body?.speechSource === 'exact' ? 'exact' : 'script';
         const audioFormat = body?.format === 'mp3' ? 'mp3' : 'wav';
-        // #region agent log
-        {
-          const paths = projectPaths(dir);
-          const exactRaw = fs.existsSync(paths.exactSpeech)
-            ? fs.readFileSync(paths.exactSpeech, 'utf8')
-            : '';
-          fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '01dbbf' },
-            body: JSON.stringify({
-              sessionId: '01dbbf',
-              runId: 'post-fix',
-              hypothesisId: 'A',
-              location: 'server.js:export/wav-stream',
-              message: 'wav-stream request',
-              data: {
-                project: path.basename(dir),
-                bodySpeechSource: body?.speechSource ?? null,
-                speechSource,
-                audioFormat,
-                force: !!body?.force,
-                exactOnDiskLen: String(exactRaw).trim().length,
-                exactOnDiskHead: String(exactRaw).trim().slice(0, 120),
-                exactHasHeading: /^##\s+\S+/m.test(
-                  String(exactRaw).replace(/<!--[\s\S]*?-->/g, ''),
-                ),
-                exactBodyActive: String(exactRaw)
-                  .replace(/<!--[\s\S]*?-->/g, '')
-                  .replace(/^#[^#\n].*$/gm, '')
-                  .trim().length > 0,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-        }
-        // #endregion
         const result = await exportScriptWav(dir, {
           force: !!body?.force,
           speechSource,
@@ -1489,9 +1453,6 @@ function serveStatic(req, res, url) {
   rel = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    // #region agent log
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'495139'},body:JSON.stringify({sessionId:'495139',location:'server.js:serveStatic',message:'static 404',data:{pathname:url.pathname,rel,method:req.method},timestamp:Date.now(),hypothesisId:'F1',runId:'favicon-404'})}).catch(()=>{});
-    // #endregion
     sendText(res, 404, 'Not found');
     return;
   }

@@ -1,6 +1,6 @@
 /**
- * LLM settings for Autogenerate — Local Gemma or MiniMax.
- * Mirrors apeditor Settings: provider picker + API key (MiniMax only).
+ * LLM settings for Autogenerate — Local Gemma, MiniMax, or OpenRouter.
+ * Mirrors apeditor Settings: provider picker + API key for cloud providers.
  * Stored on this machine at ~/.config/apexplain/llm.json (mode 0600).
  */
 import fs from 'node:fs';
@@ -31,7 +31,28 @@ export const LLM_PROVIDERS = [
       'OpenAI-compatible. A base URL like https://api.minimax.io/v1 is fine — /chat/completions is appended automatically. The key is stored only in this machine’s llm.json and sent as Authorization: Bearer to that HTTPS endpoint.',
     apiKeyPlaceholder: 'Paste your Minimax API key…',
   },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    requiresApiKey: true,
+    defaultEndpoint: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    modelPresets: [
+      'openai/gpt-4o-mini',
+      'openai/gpt-4o',
+      'anthropic/claude-sonnet-4',
+      'google/gemini-2.5-flash',
+      'google/gemini-2.5-pro',
+      'deepseek/deepseek-chat',
+      'meta-llama/llama-4-maverick',
+    ],
+    helpText:
+      'OpenAI-compatible via OpenRouter (https://openrouter.ai). Paste an OpenRouter key; pick any model id from their catalog (presets below are common Autogenerate choices). /chat/completions is appended to the endpoint automatically.',
+    apiKeyPlaceholder: 'Paste your OpenRouter API key…',
+  },
 ];
+
+const PROVIDER_IDS = new Set(LLM_PROVIDERS.map((p) => p.id));
 
 export const DEFAULT_LLM = {
   provider: 'local-gemma',
@@ -45,11 +66,16 @@ export function getLlmProvider(id) {
 }
 
 export function requiresApiKey(id) {
-  return id === 'minimax';
+  return !!getLlmProvider(id).requiresApiKey;
 }
 
 export function usesLocalGemma(id) {
   return id === 'local-gemma';
+}
+
+/** Cloud OpenAI-compatible providers (MiniMax, OpenRouter). */
+export function usesOpenAiCompatible(id) {
+  return id === 'minimax' || id === 'openrouter';
 }
 
 export function configDir() {
@@ -69,7 +95,7 @@ function maskKey(key) {
 }
 
 export function normalizeLlmSettings(raw = {}) {
-  const provider = raw.provider === 'minimax' ? 'minimax' : 'local-gemma';
+  const provider = PROVIDER_IDS.has(raw.provider) ? raw.provider : 'local-gemma';
   const preset = getLlmProvider(provider);
   const endpoint =
     typeof raw.apiEndpoint === 'string' && raw.apiEndpoint.trim()
@@ -79,6 +105,22 @@ export function normalizeLlmSettings(raw = {}) {
     typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : preset.defaultModel;
   const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
   return { provider, apiEndpoint: endpoint, model, apiKey };
+}
+
+function envApiKeyFor(provider) {
+  if (provider === 'openrouter') {
+    return process.env.APEXPLAIN_OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || '';
+  }
+  if (provider === 'minimax') {
+    return process.env.APEXPLAIN_MINIMAX_API_KEY || process.env.MINIMAX_API_KEY || '';
+  }
+  return (
+    process.env.APEXPLAIN_MINIMAX_API_KEY ||
+    process.env.MINIMAX_API_KEY ||
+    process.env.APEXPLAIN_OPENROUTER_API_KEY ||
+    process.env.OPENROUTER_API_KEY ||
+    ''
+  );
 }
 
 export function loadLlmSettings() {
@@ -96,7 +138,7 @@ export function loadLlmSettings() {
     });
   }
   const cfg = normalizeLlmSettings(fromFile);
-  const envKey = process.env.APEXPLAIN_MINIMAX_API_KEY || process.env.MINIMAX_API_KEY;
+  const envKey = envApiKeyFor(cfg.provider);
   if (envKey && envKey.trim()) cfg.apiKey = envKey.trim();
   return cfg;
 }

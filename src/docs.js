@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from './errors.js';
+import { freeformPatternsDocBody } from './hyperframes/creative-classes.js';
+import { hyperuiDocsBody } from './hyperui.js';
 import { DOCS_DIR, ROOT } from './paths.js';
 
 const TOPICS = {
@@ -11,6 +13,20 @@ const TOPICS = {
   settings: {
     file: 'settings.md',
     summary: 'Settings: Autogenerate LLM (Gemma/MiniMax) and on-demand TTS (Kokoro/Vocello/Drama + MTR clone)',
+  },
+  'freeform-patterns': {
+    file: null,
+    summary: 'Creative free-form beat patterns (html+tweens class recipes)',
+    get inline() {
+      return freeformPatternsDocBody();
+    },
+  },
+  hyperui: {
+    file: null,
+    summary: 'Offline HyperUI library (full Tailwind component catalog)',
+    get inline() {
+      return hyperuiDocsBody();
+    },
   },
   overview: {
     file: null,
@@ -30,7 +46,7 @@ Requires Node \`>=22.19\`. Default TTS: \`en\` → Kokoro; \`zh-HK\` → Vocello
 Multi-speaker: \`video.json\` \`speakers\` map + \`{speaker=}\` / \`@id:\` (Kokoro + Drama; Vocello single-voice). Exact Speech: \`exact-speech.md\` (Autogenerate from storyboard + emotions); Export WAV can adopt it or \`script.md\`.
 TTS/LLM weights are **not in git** — download on demand. Make/TTS are local-first (HF only with \`APEXPLAIN_ALLOW_HF=1\`). Autogenerate uses the Settings LLM (local Gemma or MiniMax) and **injects \`skills/apexplain/SKILL.md\` into the model system prompt** when writing script + scenes.
 
-Layouts: \`title\`, \`cards\`, \`steps\`, \`compare\`, \`flow\`, \`stat\`, \`chart\`, \`timeline\`, \`quote\`, \`funnel\`, \`split\`, \`figure\`, \`bleed\` (optional \`clipart\` / Lucide \`icon\` / \`"image":"emoji:rocket"\` or \`"image":"assets/name.jpg"\`). Twemoji: \`npm run setup:twemoji\`. Output: \`out/video.mp4\` (+ optional \`out/script.wav\`).
+Creative default: free-form \`html\` + \`tweens\` (pattern recipes: \`apexplain docs freeform-patterns\`; full HyperUI Tailwind catalog offline after \`npm run setup:hyperui\` — \`apexplain docs hyperui\`). SoftIn layouts when \`"visual":"slides"\`: \`title\`, \`cards\`, \`steps\`, \`compare\`, \`flow\`, \`stat\`, \`chart\`, \`timeline\`, \`quote\`, \`funnel\`, \`split\`, \`figure\`, \`bleed\` (optional \`clipart\` / Lucide \`icon\` / \`"image":"emoji:rocket"\` or \`"image":"assets/name.jpg"\`). Twemoji: \`npm run setup:twemoji\`. Output: \`out/video.mp4\` (+ optional \`out/script.wav\`).
 `,
   },
 };
