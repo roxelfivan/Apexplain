@@ -12,7 +12,7 @@ Same provider choice as [apeditor](https://github.com/roxelfivan/apeditor), plus
 |----------|------------|---------------|
 | **Local Gemma** | Gemma 2 2B Instruct ONNX on this machine | ~2 GB; `npm run setup:gemma` or **Download from Hugging Face** |
 | **Minimax** | Chat Completions HTTPS (`https://api.minimax.io/v1`) | API key in `~/.config/apexplain/llm.json` (mode 0600); env `APEXPLAIN_MINIMAX_API_KEY` |
-| **OpenRouter** | OpenAI-compatible HTTPS (`https://openrouter.ai/api/v1`) | Same `llm.json`; env `APEXPLAIN_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY`. Default model `openai/gpt-4o-mini` — any [OpenRouter model id](https://openrouter.ai/models) works |
+| **OpenRouter** | OpenAI-compatible HTTPS (`https://openrouter.ai/api/v1`) | Same `llm.json`; env `APEXPLAIN_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY`. Default model `openrouter/free` — any [OpenRouter model id](https://openrouter.ai/models) works |
 
 `APEXPLAIN_LLM=mock` keeps stub Autogenerate for tests. Save in Settings stores the provider (and cloud API key if you pasted one).
 

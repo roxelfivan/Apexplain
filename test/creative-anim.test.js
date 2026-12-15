@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { planCreativeSceneAnims } from '../src/hyperframes/creative-anim.js';
+import { resolveMotion } from '../src/motion.js';
 
 describe('planCreativeSceneAnims', () => {
   it('locks step items to sentence beats and adds a late pulse', () => {
@@ -49,5 +50,32 @@ describe('planCreativeSceneAnims', () => {
     const plan = planCreativeSceneAnims(sc, { layout: 'title', title: 'Hi', subtitle: 'There' }, 'scene-open');
     assert.ok(plan.some((a) => a.kind === 'hero'));
     assert.ok(plan.some((a) => a.kind === 'pulse'));
+  });
+
+  it('scales preset durs and attaches slidePx from resolveMotion', () => {
+    const sc = {
+      id: 'open',
+      start: 0,
+      dur: 5,
+      lead: 0.12,
+      sentences: [
+        { start: 0.12, dur: 1.2 },
+        { start: 1.5, dur: 1.5 },
+      ],
+    };
+    const motion = resolveMotion({ fade: 0.8, slidePx: 24 });
+    const plan = planCreativeSceneAnims(
+      sc,
+      { layout: 'title', title: 'Hi', subtitle: 'There' },
+      'scene-open',
+      { motion },
+    );
+    const hero = plan.find((a) => a.kind === 'hero');
+    assert.ok(hero);
+    assert.equal(hero.slidePx, 24);
+    // Preset hero dur 0.65 × (0.8 / 0.4) = 1.3
+    assert.equal(hero.dur, 1.3);
+    const fades = plan.filter((a) => a.kind === 'fade');
+    assert.ok(fades.every((a) => a.slidePx === 24));
   });
 });

@@ -108,7 +108,7 @@ export function compileHyperframesComposition(project, timeline, { log = () => {
 
 function compileCreative(project, timeline, { log }) {
   const frameCtx = createFrameContext(project.video);
-  const { width, height, safe, type } = frameCtx;
+  const { width, height, theme, safe, type } = frameCtx;
   const fps = timeline.fps || project.video.fps || 30;
   const duration = timeline.duration;
   const lang = project.video.lang || 'en';
@@ -152,14 +152,15 @@ function compileCreative(project, timeline, { log }) {
     if (!layout) continue;
     const sceneDomId = `scene-${slugDomId(sc.id)}`;
     let body;
+    const motion = resolveMotion(project.video?.motion, layout.motion);
     if (isFreeformScene(layout)) {
       freeformCount += 1;
       body = wrapFreeformBody(layout.html, { sceneId: sc.id });
-      animPlan.push(...planFreeformAnims(sc, layout, sceneDomId));
+      animPlan.push(...planFreeformAnims(sc, layout, sceneDomId, { motion }));
     } else {
       templateCount += 1;
-      ({ html: body } = renderCreativeScene(layout, { sceneId: sc.id }));
-      animPlan.push(...planCreativeSceneAnims(sc, layout, sceneDomId));
+      ({ html: body } = renderCreativeScene(layout, { sceneId: sc.id, theme }));
+      animPlan.push(...planCreativeSceneAnims(sc, layout, sceneDomId, { motion }));
     }
     sceneHtml.push(
       `<section class="clip scene" id="${escAttr(sceneDomId)}" data-scene-id="${escAttr(sc.id)}" data-start="${sc.start}" data-duration="${sc.dur}" data-track-index="0" data-track-kind="graphics">
@@ -210,7 +211,7 @@ function compileCreative(project, timeline, { log }) {
     : '';
 
   const hyperuiCss = loadHyperuiUtilitiesCss();
-  const creativeCss = creativeCompositionCss({ width, height, lang });
+  const creativeCss = creativeCompositionCss({ width, height, lang, theme });
   const css =
     creativeCss +
     (hyperuiCss
@@ -339,10 +340,12 @@ for (const a of ANIMS) {
     );
     continue;
   }
+  const slideY = Number.isFinite(Number(a.slidePx)) ? Number(a.slidePx) : null;
   if (a.kind === 'hero') {
+    const y = slideY != null ? slideY : 36;
     tl.fromTo(
       els,
-      { autoAlpha: 0, y: 36 },
+      { autoAlpha: 0, y },
       { autoAlpha: 1, y: 0, duration: d || 0.65, ease: 'power4.out' },
       a.at,
     );
@@ -358,18 +361,21 @@ for (const a of ANIMS) {
     continue;
   }
   if (a.kind === 'slide') {
+    const y = slideY != null ? Math.min(16, slideY) : 12;
+    const x = slideY != null ? -Math.max(24, Math.round(slideY * 2.2)) : -40;
     tl.fromTo(
       els,
-      { autoAlpha: 0, x: -40, y: 12 },
+      { autoAlpha: 0, x, y },
       { autoAlpha: 1, x: 0, y: 0, duration: d || 0.48, ease: 'power3.out' },
       a.at,
     );
     continue;
   }
   if (a.kind === 'stagger') {
+    const x = slideY != null ? -Math.max(20, Math.round(slideY * 2)) : -36;
     tl.fromTo(
       els,
-      { autoAlpha: 0, x: -36 },
+      { autoAlpha: 0, x },
       {
         autoAlpha: 1,
         x: 0,
@@ -381,12 +387,15 @@ for (const a of ANIMS) {
     );
     continue;
   }
-  tl.fromTo(
-    els,
-    { autoAlpha: 0, y: 28 },
-    { autoAlpha: 1, y: 0, duration: d || 0.45, ease: 'power3.out' },
-    a.at,
-  );
+  {
+    const y = slideY != null ? slideY : 28;
+    tl.fromTo(
+      els,
+      { autoAlpha: 0, y },
+      { autoAlpha: 1, y: 0, duration: d || 0.45, ease: 'power3.out' },
+      a.at,
+    );
+  }
 }
 
 const fill = document.getElementById('chrome-fill');

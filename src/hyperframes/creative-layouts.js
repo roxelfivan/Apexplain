@@ -6,6 +6,7 @@ import { iconSvg } from './html-layouts.js';
 import { emojiImgHtml } from './emoji-html.js';
 import { esc, escAttr } from './escape.js';
 import { resolveSceneBeat } from '../scenes.js';
+import { resolveCreativePalette } from './creative-css.js';
 
 function itemText(it) {
   if (it == null) return '';
@@ -13,9 +14,9 @@ function itemText(it) {
   return it.text ?? it.title ?? it.label ?? it.value ?? '';
 }
 
-function mediaChip(it) {
+function mediaChip(it, iconColor) {
   if (!it || typeof it === 'string') return '';
-  if (it.icon) return iconSvg(it.icon, { size: 40, color: '#3ec6ff' });
+  if (it.icon) return iconSvg(it.icon, { size: 40, color: iconColor });
   if (it.image && String(it.image).startsWith('emoji:')) {
     return emojiImgHtml(it.image, { cls: 'emoji' });
   }
@@ -63,9 +64,10 @@ function chipRow(L) {
  * @returns {{ html: string, targets: { sel: string, kind: string }[] }}
  * targets are informational; compile uses planCreativeSceneAnims for timing.
  */
-export function renderCreativeScene(layout, { sceneId } = {}) {
+export function renderCreativeScene(layout, { sceneId, theme } = {}) {
   const L = layout || { beat: 'hook', title: sceneId || '' };
   const beat = resolveSceneBeat(L);
+  const iconColor = resolveCreativePalette(theme).earth;
   let body = '';
   const targets = [];
 
@@ -113,13 +115,13 @@ export function renderCreativeScene(layout, { sceneId } = {}) {
         <div class="kicker" data-anim="kicker">${esc(L.title || 'Compare')}</div>
         <div class="gap-row">
           <div class="panel" data-anim="item" data-i="0">
-            ${mediaChip(left)}
+            ${mediaChip(left, iconColor)}
             <h3>${esc(left.title || '')}</h3>
             <div class="value">${esc(left.text || left.value || '')}</div>
           </div>
           <div class="vs" data-anim="vs">≠</div>
           <div class="panel warn" data-anim="item" data-i="1">
-            ${mediaChip(right)}
+            ${mediaChip(right, iconColor)}
             <h3>${esc(right.title || '')}</h3>
             <div class="value">${esc(right.text || right.value || '')}</div>
           </div>
@@ -146,7 +148,7 @@ export function renderCreativeScene(layout, { sceneId } = {}) {
             .map(
               (it, i) => `
             <div class="card" data-anim="item" data-i="${i}">
-              ${mediaChip(it)}
+              ${mediaChip(it, iconColor)}
               <div>${esc(itemText(it))}</div>
             </div>`,
             )
@@ -162,7 +164,7 @@ export function renderCreativeScene(layout, { sceneId } = {}) {
               (it, i) => `
             <div class="step-item" data-anim="item" data-i="${i}">
               <div class="step-num">${i + 1}</div>
-              ${mediaChip(it)}
+              ${mediaChip(it, iconColor)}
               <div>${esc(itemText(it))}</div>
             </div>`,
             )
@@ -182,7 +184,7 @@ export function renderCreativeScene(layout, { sceneId } = {}) {
       items.forEach((it, i) => {
         if (i) parts.push(`<div class="flow-arrow" aria-hidden="true">→</div>`);
         parts.push(
-          `<div class="flow-node" data-anim="item" data-i="${i}">${mediaChip(it)}${esc(itemText(it))}</div>`,
+          `<div class="flow-node" data-anim="item" data-i="${i}">${mediaChip(it, iconColor)}${esc(itemText(it))}</div>`,
         );
       });
       body = `

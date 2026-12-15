@@ -4,10 +4,18 @@
  * (reveal + punch + hold pulse). Voice timing only supplies cue anchors.
  * Composition patterns use HyperFrames `beat` (not SoftIn layout).
  */
+import { resolveMotion } from '../motion.js';
 import { resolveSceneBeat } from '../scenes.js';
+
+/** Baseline fade used when authoring hardcoded preset durations. */
+const PRESET_FADE_REF = 0.4;
 
 function round3(n) {
   return Math.round(Number(n) * 1000) / 1000;
+}
+
+function clamp(n, lo, hi) {
+  return Math.min(hi, Math.max(lo, n));
 }
 
 function sentenceLocals(sc) {
@@ -58,46 +66,82 @@ function itemCueLocals(sc, layout, count) {
   });
 }
 
-function push(plan, entry) {
+function pushAnim(plan, entry, motionCtx) {
+  const e = { ...entry };
+  if (motionCtx && e.dur != null && Number.isFinite(Number(e.dur))) {
+    e.dur = Number(e.dur) * motionCtx.durScale;
+  }
+  if (
+    motionCtx?.slidePx > 0 &&
+    (e.kind === 'fade' || e.kind === 'hero' || e.kind === 'slide' || e.kind === 'stagger' || !e.kind)
+  ) {
+    e.slidePx = motionCtx.slidePx;
+  }
+  if (e.kind === 'stagger' && e.stagger == null && motionCtx?.stagger > 0) {
+    e.stagger = motionCtx.stagger;
+  }
   plan.push({
-    ...entry,
-    at: round3(entry.at),
-    dur: entry.dur != null ? round3(entry.dur) : undefined,
-    stagger: entry.stagger != null ? round3(entry.stagger) : undefined,
-    repeat: entry.repeat != null ? entry.repeat : undefined,
+    ...e,
+    at: round3(e.at),
+    dur: e.dur != null ? round3(e.dur) : undefined,
+    stagger: e.stagger != null ? round3(e.stagger) : undefined,
+    slidePx: e.slidePx != null ? round3(e.slidePx) : undefined,
+    repeat: e.repeat != null ? e.repeat : undefined,
   });
 }
 
 /** Extra HyperFrames life: pulse + kick around a primary reveal. */
-function pushSentenceFlourish(plan, { sceneId, sel, at, abs, sceneDur }) {
+function pushSentenceFlourish(plan, { sceneId, sel, at, abs, sceneDur, motionCtx }) {
   const local = Math.max(0, at);
-  push(plan, {
-    sceneId,
-    sel,
-    at: abs(local + 0.55),
-    kind: 'pulse',
-    dur: 0.45,
-  });
-  if (sceneDur > 2.4) {
-    push(plan, {
+  pushAnim(
+    plan,
+    {
       sceneId,
       sel,
-      at: abs(Math.min(sceneDur * 0.72, local + 1.35)),
-      kind: 'kick',
-      dur: 0.55,
-      repeat: 1,
-    });
+      at: abs(local + 0.55),
+      kind: 'pulse',
+      dur: 0.45,
+    },
+    motionCtx,
+  );
+  if (sceneDur > 2.4) {
+    pushAnim(
+      plan,
+      {
+        sceneId,
+        sel,
+        at: abs(Math.min(sceneDur * 0.72, local + 1.35)),
+        kind: 'kick',
+        dur: 0.55,
+        repeat: 1,
+      },
+      motionCtx,
+    );
   }
 }
 
 /**
  * Build absolute-time GSAP plan for one creative scene.
  * HyperFrames motion first — denser than one-reveal-per-item.
+ * @param {object} [opts]
+ * @param {object} [opts.motion] resolved motion, or layers via videoMotion/sceneMotion
+ * @param {object} [opts.videoMotion]
+ * @param {object} [opts.sceneMotion]
  */
-export function planCreativeSceneAnims(sc, layout, sceneDomId) {
+export function planCreativeSceneAnims(sc, layout, sceneDomId, opts = {}) {
   const plan = [];
   const L = layout || {};
   const beat = resolveSceneBeat(L);
+  const motion =
+    opts.motion ||
+    resolveMotion(opts.videoMotion, opts.sceneMotion ?? L.motion);
+  const fade = motion.enabled ? clamp(Number(motion.fade) || PRESET_FADE_REF, 0.05, 1.5) : 0.05;
+  const motionCtx = {
+    durScale: fade / PRESET_FADE_REF,
+    slidePx: motion.enabled ? clamp(Number(motion.slidePx) || 0, 0, 80) : 0,
+    stagger: motion.enabled ? clamp(Number(motion.stagger) || 0, 0, 1) : 0,
+  };
+  const add = (entry) => pushAnim(plan, entry, motionCtx);
   const lead = Number(sc?.lead) || 0.12;
   const start = Number(sc?.start) || 0;
   const dur = Math.max(0.5, Number(sc?.dur) || 4);
@@ -111,20 +155,21 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
 
 
   if (beat === 'hook') {
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.35 });
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'hero', dur: 0.65 });
-    push(plan, { sceneId: sc.id, sel: `${root} .hero-media, ${root} .emoji.hero-emoji`, at: heroAt + 0.05, kind: 'pop', dur: 0.5 });
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.45 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.35 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'hero', dur: 0.65 });
+    add({ sceneId: sc.id, sel: `${root} .hero-media, ${root} .emoji.hero-emoji`, at: heroAt + 0.05, kind: 'pop', dur: 0.5 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.45 });
     pushSentenceFlourish(plan, {
       sceneId: sc.id,
       sel: `${root} [data-anim="hero"]`,
       at: heroAt - start,
       abs,
       sceneDur: dur,
+      motionCtx,
     });
     // Per later sentence: micro-kick so the frame stays alive with VO.
     for (let i = 1; i < sents.length; i++) {
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="hero"]`,
         at: abs(sents[i].start + 0.12),
@@ -133,18 +178,19 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
       });
     }
   } else if (beat === 'punch') {
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'pop', dur: 0.55 });
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.4 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'pop', dur: 0.55 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.4 });
     pushSentenceFlourish(plan, {
       sceneId: sc.id,
       sel: `${root} [data-anim="hero"]`,
       at: heroAt - start,
       abs,
       sceneDur: dur,
+      motionCtx,
     });
     for (let i = 1; i < sents.length; i++) {
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="hero"]`,
         at: abs(sents[i].start + 0.1),
@@ -154,17 +200,18 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
       });
     }
   } else if (beat === 'takeaway') {
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'hero', dur: 0.7 });
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.4 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="hero"]`, at: heroAt, kind: 'hero', dur: 0.7 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="sub"]`, at: subAt, kind: 'fade', dur: 0.4 });
     pushSentenceFlourish(plan, {
       sceneId: sc.id,
       sel: `${root} [data-anim="hero"]`,
       at: heroAt - start,
       abs,
       sceneDur: dur,
+      motionCtx,
     });
     for (let i = 1; i < sents.length; i++) {
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="hero"]`,
         at: abs(sents[i].start + 0.08),
@@ -174,36 +221,36 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     }
   } else if (beat === 'compare') {
     const cues = itemCueLocals(sc, L, 2);
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
-    push(plan, {
+    add({ sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="item"][data-i="0"]`,
       at: abs(cues[0] ?? lead + 0.12),
       kind: 'slide',
       dur: 0.48,
     });
-    push(plan, {
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="item"][data-i="0"] .emoji`,
       at: abs((cues[0] ?? lead) + 0.1),
       kind: 'pop',
       dur: 0.4,
     });
-    push(plan, {
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="vs"]`,
       at: abs((cues[0] ?? lead) + 0.32),
       kind: 'pop',
       dur: 0.38,
     });
-    push(plan, {
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="item"][data-i="1"]`,
       at: abs(cues[1] ?? (cues[0] ?? lead) + 0.65),
       kind: 'slide',
       dur: 0.48,
     });
-    push(plan, {
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="item"][data-i="1"] .emoji`,
       at: abs((cues[1] ?? (cues[0] ?? lead) + 0.65) + 0.1),
@@ -216,28 +263,30 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
       at: (cues[1] ?? cues[0] ?? lead) + 0.7,
       abs,
       sceneDur: dur,
+      motionCtx,
     });
   } else if (beat === 'bars') {
     const series = Array.isArray(L.series) ? L.series : [];
     const cues = itemCueLocals(sc, L, series.length);
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
     series.forEach((_, i) => {
-      const at = abs(cues[i] ?? lead + 0.18 + i * 0.5);
-      push(plan, {
+      const gap = 0.5 + motionCtx.stagger * 4;
+      const at = abs(cues[i] ?? lead + 0.18 + i * gap);
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"]`,
         at,
         kind: 'slide',
         dur: 0.38,
       });
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"] .bar-fill`,
         at: at + 0.06,
         kind: 'bars',
         dur: 0.6,
       });
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"]`,
         at: at + 0.55,
@@ -249,19 +298,20 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     // stack / funnel / flow (HyperFrames beats; SoftIn steps/cards/timeline map here)
     const items = Array.isArray(L.items) ? L.items : [];
     const cues = itemCueLocals(sc, L, items.length);
-    push(plan, { sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
+    add({ sceneId: sc.id, sel: `${root} [data-anim="kicker"]`, at: kickerAt, kind: 'fade', dur: 0.3 });
     items.forEach((_, i) => {
-      const local = cues[i] ?? lead + 0.18 + i * 0.5;
+      const gap = 0.5 + motionCtx.stagger * 4;
+      const local = cues[i] ?? lead + 0.18 + i * gap;
       const at = abs(local);
       const enter = beat === 'flow' ? 'pop' : 'slide';
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"]`,
         at,
         kind: enter,
         dur: 0.46,
       });
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"] .emoji`,
         at: at + 0.08,
@@ -269,7 +319,7 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
         dur: 0.38,
       });
       // Second motion on the same sentence/item — HyperFrames energy.
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"][data-i="${i}"]`,
         at: abs(local + 0.55),
@@ -279,7 +329,7 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     });
     if (items.length && dur > 2.8) {
       const lastAt = cues[items.length - 1] ?? lead + items.length * 0.5;
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="item"]`,
         at: abs(lastAt + 0.75),
@@ -291,7 +341,7 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     // Orphan sentences with no matching item still get a flourish on the last item / kicker.
     if (sents.length > items.length && items.length) {
       for (let i = items.length; i < sents.length; i++) {
-        push(plan, {
+        add({
           sceneId: sc.id,
           sel: `${root} [data-anim="item"][data-i="${items.length - 1}"]`,
           at: abs(sents[i].start + 0.1),
@@ -307,14 +357,14 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     const base = sents[Math.min(1, Math.max(0, sents.length - 1))]?.start ?? lead + 1.0;
     chips.forEach((_, i) => {
       const at = abs(base + 0.28 + i * 0.45);
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="chip"][data-i="${i}"]`,
         at,
         kind: 'pop',
         dur: 0.38,
       });
-      push(plan, {
+      add({
         sceneId: sc.id,
         sel: `${root} [data-anim="chip"][data-i="${i}"]`,
         at: at + 0.55,
@@ -325,7 +375,7 @@ export function planCreativeSceneAnims(sc, layout, sceneDomId) {
     });
   } else if (sents.length >= 2 && dur > 3.5 && beat !== 'bars') {
     // No chips authored — still add a late HyperFrames kick on the hero/items.
-    push(plan, {
+    add({
       sceneId: sc.id,
       sel: `${root} [data-anim="hero"], ${root} [data-anim="item"]`,
       at: abs(dur * 0.58),

@@ -76,7 +76,7 @@ describe('llm settings', () => {
       apiKey: 'sk-or-test',
     });
     assert.equal(saved.provider, 'openrouter');
-    assert.equal(saved.model, 'openai/gpt-4o-mini');
+    assert.equal(saved.model, 'openrouter/free');
     assert.match(saved.apiEndpoint, /openrouter\.ai/);
     const pub = publicLlmSettings(saved);
     assert.equal(pub.requiresApiKey, true);

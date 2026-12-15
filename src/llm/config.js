@@ -36,8 +36,9 @@ export const LLM_PROVIDERS = [
     label: 'OpenRouter',
     requiresApiKey: true,
     defaultEndpoint: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
+    defaultModel: 'openrouter/free',
     modelPresets: [
+      'openrouter/free',
       'openai/gpt-4o-mini',
       'openai/gpt-4o',
       'anthropic/claude-sonnet-4',

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.4 — 2026-12-16
+
+### Changed
+- **Motion settings** — creative presets and free-form tweens honor `video.motion` / scene motion (`fade`, `slidePx`, `stagger`) instead of hardcoded timings.
+- Creative Autogenerate guidance: theme palette via pattern classes only (no inline color/background hex; no giant inline `font-size`).
+- OpenRouter default model → `openrouter/free`.
+- Version bump to 0.2.4.
+
 ## 0.2.3 — 2026-12-15
 
 ### Added

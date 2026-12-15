@@ -144,6 +144,8 @@ export function freeformPatternGuidance() {
     'Skeleton examples (div/span/h1/h2/p/img only — never button/script/form; no remote URLs). Other ids follow the same hooks:',
     skeletons,
     'Prefer pattern classes (kicker, headline, big-num, panel, vs, card, step-*, flow-*, tl-*, quote-*, bar-*, chip, badge, callout, split). CTAs = .chip/.badge.',
+    'Colours come from video.theme (studio|dark) via creative CSS vars — use classes, not inline color/background hex.',
+    'Sizes: one hero per scene (headline/big-num). Prefer pattern classes — do not invent giant inline font-size; creative CSS scales type to the frame.',
   ].join('\n');
 }
 
@@ -172,6 +174,8 @@ ${rows}
 - Never \`<script>\`, \`<iframe>\`, \`<button>\`, \`<form>\`, \`<input>\`, or remote \`http(s)\` URLs
 - Motion via declarative tweens (transforms + opacity); lock reveals with \`"sentence":N\`
 - Prefer these short classes over inventing Tailwind-style utility soup
+- Colours follow \`video.theme\` (\`studio\`|\`dark\`) — do not hardcode inline colour hex
+- One hero idea per scene; prefer pattern classes over inline \`font-size\` (CSS scales to frame)
 - Vary pattern id across middle scenes; pair with 5–12 tweens
 
 ## Skeletons

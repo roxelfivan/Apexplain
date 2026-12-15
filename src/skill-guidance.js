@@ -246,6 +246,8 @@ export function buildAutogenerateSystemPrompt({
     : [
         'PRIORITY: free-form "html" + "tweens" first (SoftIn OFF). No SoftIn layout enums / beat-template-only scenes.',
         'Each scene: scene-inner html (div/span/h1/h2/p/img only — no script/iframe/button/form/input; no remote URLs) + tweens array. Middles 5–12 tweens; transforms/opacity only (autoAlpha,x,y,scale,scaleX,rotation). Time with "sentence":N or "at".',
+        'Colours: use pattern classes only — palette comes from video.theme (studio|dark). No inline color/background hex.',
+        'Sizes: one hero per scene; use pattern classes (headline/big-num/card/…) — no giant inline font-size (CSS scales to frame).',
         'Tween shape: { "sel":".headline", "sentence":0, "dur":0.6, "ease":"power3.out", "from":{"autoAlpha":0,"y":36}, "to":{"autoAlpha":1,"y":0} }. Optional stagger / finite yoyo/repeat.',
         freeformPatternGuidance(),
         hyperuiAutogenerateGuidance(),

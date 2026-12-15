@@ -3,6 +3,7 @@
  * Autogenerate authors markup + from/to tweens; Make never evals LLM JavaScript.
  */
 import { escAttr } from './escape.js';
+import { resolveMotion } from '../motion.js';
 
 const FORBIDDEN_TAG_RE =
   /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button|select)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
@@ -85,13 +86,57 @@ export function sanitizeTweenProps(obj) {
 }
 
 /**
+ * Fill sparse from/to with seek-safe entrance defaults from motion.slidePx.
+ */
+export function applyMotionTweenDefaults(fromIn, toIn, motion) {
+  const slidePx = motion?.enabled === false ? 0 : Math.max(0, Number(motion?.slidePx) || 0);
+  let from = { ...fromIn };
+  let to = { ...toIn };
+  const hasFrom = Object.keys(from).length > 0;
+  const hasTo = Object.keys(to).length > 0;
+  if (!hasFrom && !hasTo) return { from, to };
+
+  if (!hasFrom) {
+    from = { autoAlpha: 0 };
+    if (slidePx > 0) from.y = slidePx;
+  } else if (
+    slidePx > 0 &&
+    from.y === undefined &&
+    (from.autoAlpha === 0 || from.opacity === 0) &&
+    (to.y === undefined || to.y === 0)
+  ) {
+    from = { ...from, y: slidePx };
+  }
+
+  if (!hasTo) {
+    to = { autoAlpha: 1 };
+    if (from.y != null) to.y = 0;
+  } else if (from.y != null && to.y === undefined) {
+    to = { ...to, y: 0 };
+  }
+  return { from, to };
+}
+
+/**
  * Build absolute-time freeform anim entries for the creative runtime.
+ * @param {object} [opts]
+ * @param {object} [opts.motion] already-resolved motion, or layers via videoMotion/sceneMotion
+ * @param {object} [opts.videoMotion]
+ * @param {object} [opts.sceneMotion]
  * @returns {object[]}
  */
-export function planFreeformAnims(sc, scene, sceneDomId) {
+export function planFreeformAnims(sc, scene, sceneDomId, opts = {}) {
   const plan = [];
   const tweens = Array.isArray(scene?.tweens) ? scene.tweens : [];
   if (!tweens.length) return plan;
+
+  const motion =
+    opts.motion ||
+    resolveMotion(opts.videoMotion, opts.sceneMotion ?? scene?.motion);
+  const defaultDur = motion.enabled
+    ? Math.min(1.2, Math.max(0.15, Number(motion.fade) || 0.4))
+    : 0.05;
+  const defaultStagger = motion.enabled ? Math.max(0, Number(motion.stagger) || 0) : 0;
 
   const lead = Number(sc?.lead) || 0.12;
   const start = Number(sc?.start) || 0;
@@ -116,24 +161,34 @@ export function planFreeformAnims(sc, scene, sceneDomId) {
       }
     } else if (raw.at != null && Number.isFinite(Number(raw.at))) {
       localAt = Number(raw.at);
+    } else if (motion.enabled) {
+      // Sparse tween with no cue: nudge into the scene window (HF ~0.1–0.3s).
+      localAt = lead + 0.12;
     }
 
-    const from = sanitizeTweenProps(raw.from);
-    const to = sanitizeTweenProps(raw.to);
+    let from = sanitizeTweenProps(raw.from);
+    let to = sanitizeTweenProps(raw.to);
+    ({ from, to } = applyMotionTweenDefaults(from, to, motion));
     if (!Object.keys(from).length && !Object.keys(to).length) continue;
 
+    const hasDur = raw.dur != null && Number.isFinite(Number(raw.dur));
+    const hasEase = typeof raw.ease === 'string' && raw.ease.length < 40;
+    // Vary default arrival eases across a scene (never one ease for everything).
+    const defaultEases = ['power3.out', 'expo.out', 'power2.out', 'power4.out'];
     const entry = {
       sceneId: sc.id,
       sel,
       at: round3(abs(localAt)),
       kind: 'free',
-      dur: Math.min(3, Math.max(0.05, Number(raw.dur) || 0.5)),
-      ease: typeof raw.ease === 'string' && raw.ease.length < 40 ? raw.ease : 'power3.out',
+      dur: Math.min(3, Math.max(0.05, hasDur ? Number(raw.dur) : defaultDur)),
+      ease: hasEase ? raw.ease : defaultEases[plan.length % defaultEases.length],
       from,
-      to: Object.keys(to).length ? to : { autoAlpha: 1 },
+      to,
     };
     if (raw.stagger != null && Number.isFinite(Number(raw.stagger))) {
       entry.stagger = Math.min(1, Math.max(0, Number(raw.stagger)));
+    } else if (defaultStagger > 0) {
+      entry.stagger = Math.min(1, defaultStagger);
     }
     if (raw.yoyo === true) entry.yoyo = true;
     if (raw.repeat != null && Number.isFinite(Number(raw.repeat))) {

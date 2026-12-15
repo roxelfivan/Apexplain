@@ -7,11 +7,16 @@ import {
   freeformPatternGuidance,
   freeformPatternsDocBody,
 } from '../src/hyperframes/creative-classes.js';
-import { creativeCompositionCss } from '../src/hyperframes/creative-css.js';
+import {
+  creativeCompositionCss,
+  resolveCreativePalette,
+  resolveCreativeScale,
+} from '../src/hyperframes/creative-css.js';
 import {
   sanitizeSceneHtml,
   wrapFreeformBody,
 } from '../src/hyperframes/freeform.js';
+import { getTheme } from '../src/theme.js';
 import { getDoc, listTopics } from '../src/docs.js';
 
 describe('creative free-form class contract', () => {
@@ -41,11 +46,57 @@ describe('creative free-form class contract', () => {
     }
   });
 
+  it('scales type and cards from short-side unit for 16:9 and 9:16', () => {
+    const landscape = resolveCreativeScale(1920, 1080);
+    const portrait = resolveCreativeScale(1080, 1920);
+    assert.equal(landscape.u, 10.8);
+    assert.equal(portrait.u, 10.8);
+    assert.ok(landscape.headline >= landscape.floor);
+    assert.ok(landscape.body >= landscape.floor);
+    assert.ok(landscape.headline >= Math.round(landscape.short * 0.05));
+    assert.ok(landscape.headline <= Math.round(landscape.short * 0.09));
+    assert.notEqual(landscape.cardW, portrait.cardW);
+    const css16 = creativeCompositionCss({ width: 1920, height: 1080 });
+    const css9 = creativeCompositionCss({ width: 1080, height: 1920 });
+    assert.match(css16, new RegExp(`\\.card \\{ width: ${landscape.cardW}px`));
+    assert.match(css9, new RegExp(`\\.card \\{ width: ${portrait.cardW}px`));
+    assert.match(css16, /--type-headline:/);
+  });
+
+  it('maps video.theme studio vs dark into distinct creative CSS vars', () => {
+    const studio = getTheme('studio');
+    const dark = getTheme('dark');
+    const studioCss = creativeCompositionCss({
+      width: 1920,
+      height: 1080,
+      theme: studio,
+    });
+    const darkCss = creativeCompositionCss({
+      width: 1920,
+      height: 1080,
+      theme: dark,
+    });
+    assert.match(studioCss, new RegExp(`--void:\\s*${studio.bg}`));
+    assert.match(studioCss, new RegExp(`--ink:\\s*${studio.ink}`));
+    assert.match(studioCss, new RegExp(`--sun:\\s*${studio.accent}`));
+    assert.match(darkCss, new RegExp(`--void:\\s*${dark.bg}`));
+    assert.match(darkCss, new RegExp(`--ink:\\s*${dark.ink}`));
+    assert.notEqual(
+      resolveCreativePalette(studio).void,
+      resolveCreativePalette(dark).void,
+    );
+    assert.notEqual(
+      resolveCreativePalette(studio).ink,
+      resolveCreativePalette(dark).ink,
+    );
+  });
+
   it('pattern guidance lists pick-list and forbids buttons', () => {
     const g = freeformPatternGuidance();
     assert.match(g, /DEFAULT visual system: apexplain pattern/);
     assert.match(g, /tl-item|timeline/);
     assert.match(g, /never button/);
+    assert.match(g, /video\.theme/);
     for (const id of FREEFORM_PATTERN_IDS) {
       assert.match(g, new RegExp(`\\b${id}\\b`));
     }
