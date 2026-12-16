@@ -13,6 +13,7 @@ import { gsapVendorPath } from './paths.js';
 import { collectSoftTargets, renderLayoutHtml } from './html-layouts.js';
 import { renderCreativeScene } from './creative-layouts.js';
 import { planCreativeSceneAnims } from './creative-anim.js';
+import { harvestAssetSrcsFromHtml } from '../assets.js';
 import {
   isFreeformScene,
   planFreeformAnims,
@@ -49,7 +50,13 @@ function gatherImageFields(scenes) {
       else if (v && typeof v === 'object') visit(v);
     }
   };
-  for (const layout of Object.values(scenes || {})) visit(layout);
+  for (const layout of Object.values(scenes || {})) {
+    visit(layout);
+    // Free-form html may reference ./assets/… without a JSON image field.
+    if (typeof layout?.html === 'string') {
+      for (const rel of harvestAssetSrcsFromHtml(layout.html)) photos.add(rel);
+    }
+  }
   return { photos: [...photos], emojis: [...emojis] };
 }
 
@@ -156,7 +163,7 @@ function compileCreative(project, timeline, { log }) {
     const motion = resolveMotion(project.video?.motion, layout.motion);
     if (isFreeformScene(layout)) {
       freeformCount += 1;
-      body = wrapFreeformBody(layout.html, { sceneId: sc.id });
+      body = wrapFreeformBody(layout.html, { sceneId: sc.id, image: layout.image });
       animPlan.push(...planFreeformAnims(sc, layout, sceneDomId, { motion }));
     } else {
       templateCount += 1;

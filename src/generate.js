@@ -663,9 +663,12 @@ export function buildExplainerMessages({
       description: a.description || '',
       tags: Array.isArray(a.tags) ? a.tags : [],
     }));
-    payload.assetPick =
-      'Place each listed photo with "image":"assets/<exact-filename>" on the beat/item that best matches its description/tags. ' +
-      'Use only listed filenames — never invent paths. Prefer real photos over emoji when a photo fits. Unused photos are OK.';
+    payload.assetPick = slidesOn
+      ? 'Place each listed photo with "image":"assets/<exact-filename>" on the beat/item that best matches its description/tags. ' +
+        'Use only listed filenames — never invent paths. Prefer real photos over emoji when a photo fits. Unused photos are OK.'
+      : 'Creative free-form: place photos with BOTH "image":"assets/<exact-filename>" AND a visible ' +
+        '<img class="asset-img" src="./assets/<exact-filename>" alt="" /> inside that scene\'s html ' +
+        '(or set image only — Make injects the img). Use only listed filenames; prefer photos over emoji when a photo fits.';
   }
   const user = JSON.stringify(payload, null, 2);
   let lead = boardActive

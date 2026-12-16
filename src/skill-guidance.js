@@ -268,7 +268,7 @@ export function buildAutogenerateSystemPrompt({
     langContractLine(lang),
     slidesOn
       ? `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}. Lucide names go in "icon", never "clipart".`
-      : 'Do not use SoftIn clipart/layout fields. Optional "image":"emoji:shortcode" or "image":"assets/<file>" (listed assets only).',
+      : 'Do not use SoftIn clipart/layout fields. Optional "image":"emoji:shortcode" or "image":"assets/<file>" (listed assets only). When placing a project photo, also put <img class="asset-img" src="./assets/<file>" /> in html (or set image and Make injects).',
     slidesOn
       ? 'HARD SoftIn: 2–4 list items (3 preferred); short CLAIMS ≤~12 words; open/close title; REQUIRED emoji/image on every visual point; pick ONE layoutHints layout per beat (no round-robin).'
       : 'HARD free-form: every scene has html+tweens; vary pattern ids; claims ≤~12 words; one hero idea; ≥1 tween per spoken sentence + 2–4 flourishes; titles land then hold (no endless yoyo on hero text); vary eases; no slideshow-tell; never set "layout" to a pattern id.',

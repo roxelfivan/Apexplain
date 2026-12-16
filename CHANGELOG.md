@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.6 — 2026-12-16
+
+### Added
+- **Free-form project photos** — harvest `./assets/…` from scene `html`, inject missing `<img>` from scene `"image"` at Assets assign / Make compile, and copy those files into the HyperFrames composition.
+
+### Changed
+- Creative Autogenerate asset guidance asks for both `"image"` and a visible `<img class="asset-img" …>` (Make still injects if image-only).
+- Version bump to 0.2.6.
+
 ## 0.2.5 — 2026-12-16
 
 ### Added

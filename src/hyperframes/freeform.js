@@ -3,7 +3,9 @@
  * Autogenerate authors markup + from/to tweens; Make never evals LLM JavaScript.
  */
 import { escAttr } from './escape.js';
+import { emojiImgHtml } from './emoji-html.js';
 import { resolveMotion } from '../motion.js';
+import { isEmojiImageRef } from '../twemoji.js';
 
 const FORBIDDEN_TAG_RE =
   /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button|select)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
@@ -206,8 +208,48 @@ export function freeformSceneLabel(scene, sceneId) {
   return sceneId || 'scene';
 }
 
-export function wrapFreeformBody(html, { sceneId } = {}) {
-  const clean = sanitizeSceneHtml(html);
+export function freeformHtmlHasImg(html) {
+  return /<img\b/i.test(String(html || ''));
+}
+
+/** Build a local asset or Twemoji <img> for free-form bodies. */
+export function assetImgTag(image, { hero = true } = {}) {
+  if (image == null || image === '') return '';
+  if (isEmojiImageRef(image)) {
+    return emojiImgHtml(image, { cls: hero ? 'emoji hero-emoji' : 'emoji' });
+  }
+  const raw = String(image).replace(/\\/g, '/').trim();
+  if (!raw || raw.startsWith('http') || raw.startsWith('data:')) return '';
+  const file = raw
+    .replace(/^\.\//, '')
+    .replace(/^assets\//, '')
+    .split('/')
+    .pop();
+  if (!file || file === '.' || file === '..') return '';
+  const cls = hero ? 'asset-img hero-asset' : 'asset-img';
+  return `<img class="${cls}" src="./assets/${escAttr(file)}" alt="" />`;
+}
+
+/**
+ * If scene.image is set and html has no <img>, inject a hero media chip.
+ * Prefer placing after `.kicker`; otherwise prepend.
+ */
+export function injectSceneImage(html, image) {
+  const clean = String(html || '');
+  if (!image || freeformHtmlHasImg(clean)) return clean;
+  const tag = assetImgTag(image, { hero: true });
+  if (!tag) return clean;
+  const withKicker = clean.replace(
+    /(<div\b[^>]*class="[^"]*\bkicker\b[^"]*"[^>]*>[\s\S]*?<\/div>)/i,
+    `$1${tag}`,
+  );
+  if (withKicker !== clean) return withKicker;
+  return `${tag}${clean}`;
+}
+
+export function wrapFreeformBody(html, { sceneId, image } = {}) {
+  const injected = injectSceneImage(html, image);
+  const clean = sanitizeSceneHtml(injected);
   if (!clean) {
     return `<h1 class="headline" data-anim="hero">${escAttr(sceneId || 'Scene')}</h1>`;
   }

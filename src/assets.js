@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from './errors.js';
+import { injectSceneImage } from './hyperframes/freeform.js';
 import { projectPaths } from './paths.js';
 import { isEmojiImageRef, resolveTwemojiRef } from './twemoji.js';
 
@@ -110,7 +111,40 @@ export function listAssets(projectRoot) {
 }
 
 /**
- * Walk a scenes map and collect { path, relative } for every "image" field.
+ * Normalize an html img src to `assets/<filename>` when local, else null.
+ */
+export function normalizeAssetSrc(src) {
+  if (src == null || typeof src !== 'string') return null;
+  let s = src.trim().replace(/\\/g, '/');
+  if (!s || s.startsWith('http') || s.startsWith('data:') || s.startsWith('emoji:')) {
+    return null;
+  }
+  s = s.replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!/^assets\/[^/]+$/.test(s)) return null;
+  const filename = s.slice('assets/'.length);
+  if (!filename || filename === '.' || filename === '..' || filename.includes('\0')) {
+    return null;
+  }
+  const ext = path.extname(filename).toLowerCase();
+  if (!ASSET_IMAGE_EXTS.has(ext)) return null;
+  return `assets/${filename}`;
+}
+
+/** Harvest local `assets/…` / `./assets/…` paths from free-form scene html. */
+export function harvestAssetSrcsFromHtml(html) {
+  const out = [];
+  const re = /\bsrc\s*=\s*(['"])(\.?\/?assets\/[^'"?#]+)\1/gi;
+  let m;
+  while ((m = re.exec(String(html || '')))) {
+    const rel = normalizeAssetSrc(m[2]);
+    if (rel) out.push(rel);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * Walk a scenes map and collect { path, relative } for every "image" field
+ * plus local asset srcs inside free-form `html`.
  */
 export function collectImageRefs(scenes) {
   const refs = [];
@@ -129,6 +163,11 @@ export function collectImageRefs(scenes) {
     }
     push(scene.left, `${base}/left`);
     push(scene.right, `${base}/right`);
+    if (typeof scene?.html === 'string' && scene.html.trim()) {
+      for (const rel of harvestAssetSrcsFromHtml(scene.html)) {
+        refs.push({ path: `${base}/html`, relative: rel });
+      }
+    }
   }
   return refs;
 }
@@ -169,6 +208,11 @@ export function sceneImageSlots(scene, sceneId) {
   const slots = [];
   if (!scene || typeof scene !== 'object') return slots;
   const base = sceneId;
+  const freeform = Boolean(String(scene.html || '').trim());
+  // Creative free-form: scene-level photo slot (Make injects into html if needed).
+  if (freeform) {
+    slots.push({ kind: 'scene', sceneId: base });
+  }
   if (
     scene.layout === 'title' ||
     scene.layout === 'stat' ||
@@ -177,7 +221,9 @@ export function sceneImageSlots(scene, sceneId) {
     scene.layout === 'figure' ||
     scene.layout === 'bleed'
   ) {
-    slots.push({ kind: 'scene', sceneId: base });
+    if (!slots.some((s) => s.kind === 'scene')) {
+      slots.push({ kind: 'scene', sceneId: base });
+    }
   }
   if (Array.isArray(scene.items)) {
     scene.items.forEach((_, i) => slots.push({ kind: 'item', sceneId: base, index: i }));
@@ -206,6 +252,11 @@ export function getSlotImage(scene, slot) {
 export function setSlotImage(scene, slot, relative) {
   if (slot.kind === 'scene') {
     scene.image = relative;
+    // Authoring visibility: patch free-form html so Assets assign shows in the editor.
+    // Make also injects at compile if html still has no <img>.
+    if (String(scene.html || '').trim() && relative) {
+      scene.html = injectSceneImage(scene.html, relative);
+    }
     return;
   }
   if (slot.kind === 'item') {
