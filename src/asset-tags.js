@@ -10,11 +10,16 @@ import {
   getSlotImage,
   listAssets,
   parseSlotKey,
+  projectAssetExists,
+  remapToExistingAsset,
+  repairAssetRefs,
   resolveAssetPath,
   sceneImageSlots,
   setSlotImage,
   slotKey,
+  slotNeedsProjectImage,
 } from './assets.js';
+import { isEmojiImageRef } from './twemoji.js';
 import { completeChat, completeMinimaxVision, minimaxVisionReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
 import { projectPaths } from './paths.js';
@@ -255,14 +260,14 @@ function summarizeScene(id, scene) {
   };
 }
 
-function listEmptySlots(scenes, scriptIds) {
+function listEmptySlots(projectRoot, scenes, scriptIds) {
   const ids = scriptIds?.length ? scriptIds : Object.keys(scenes || {});
   const empty = [];
   for (const id of ids) {
     const scene = scenes?.[id];
     if (!scene) continue;
     for (const slot of sceneImageSlots(scene, id)) {
-      if (!getSlotImage(scene, slot)) {
+      if (slotNeedsProjectImage(projectRoot, scene, slot)) {
         empty.push({
           sceneId: id,
           slot: slotKey(slot),
@@ -278,6 +283,8 @@ function usedAssetFilenames(projectRoot, scenes) {
   const used = new Set();
   for (const ref of collectImageRefs(scenes)) {
     try {
+      if (isEmojiImageRef(ref.relative)) continue;
+      if (!projectAssetExists(projectRoot, ref.relative)) continue;
       const r = resolveAssetPath(projectRoot, ref.relative);
       if (r.kind !== 'emoji' && r.filename) used.add(r.filename);
     } catch {
@@ -318,6 +325,11 @@ export function applyAssetAssignments(projectRoot, scenes, assignments) {
     if (!relative.startsWith('assets/')) {
       relative = `assets/${path.basename(relative)}`;
     }
+    // LLM often swaps .png for .jpg — remap by stem before rejecting.
+    if (!projectAssetExists(projectRoot, relative)) {
+      const mapped = remapToExistingAsset(projectRoot, relative);
+      if (mapped) relative = mapped;
+    }
     let resolved;
     try {
       resolved = resolveAssetPath(projectRoot, relative);
@@ -340,7 +352,7 @@ export function applyAssetAssignments(projectRoot, scenes, assignments) {
         (slot.kind !== 'side' || s.side === slot.side),
     );
     if (!ok) continue;
-    if (getSlotImage(scene, slot)) continue;
+    if (!slotNeedsProjectImage(projectRoot, scene, slot)) continue;
 
     setSlotImage(scene, slot, resolved.relative);
     usedFiles.add(resolved.filename);
@@ -376,12 +388,24 @@ export async function assignAssetsWithLlm(
     const tagged = await tagProjectAssets(projectRoot, { settings, log });
     cat = tagged.catalog;
   }
-  const used = usedAssetFilenames(projectRoot, scenes);
+  const repaired = repairAssetRefs(projectRoot, scenes);
+  let working = repaired.scenes;
+  if (repaired.repairs.length) {
+    log(
+      `asset-match: repaired ${repaired.repairs.length} asset path(s) (wrong extension / missing → stem match)`,
+    );
+  }
+  const used = usedAssetFilenames(projectRoot, working);
   const unused = (cat || []).filter((c) => !used.has(c.filename));
-  const empty = listEmptySlots(scenes, ids);
+  const empty = listEmptySlots(projectRoot, working, ids);
 
   if (!unused.length || !empty.length) {
-    return { scenes: structuredClone(scenes), assigned: [], source: 'none' };
+    return {
+      scenes: working,
+      assigned: [],
+      source: repaired.repairs.length ? 'repair' : 'none',
+      repairs: repaired.repairs,
+    };
   }
 
   const run =
@@ -410,6 +434,7 @@ export async function assignAssetsWithLlm(
           content:
             'You place user photos into explainer scene slots. Reply with ONLY JSON: ' +
             '{ "assignments": [{ "image":"assets/name.jpg", "sceneId":"id", "slot":"scene"|"item:0"|"side:left" }] }. ' +
+            'Copy image paths EXACTLY from the assets list (same filename + extension — never invent .png for a .jpg). ' +
             'Use each image at most once. Only use listed emptySlots. Prefer topical match (description/tags ↔ slot text). ' +
             'Skip a photo rather than force a bad fit. No markdown fences.',
         },
@@ -418,15 +443,19 @@ export async function assignAssetsWithLlm(
       { log, maxTokens: 1200 },
     );
     const rows = parseAssignmentsJson(text);
-    const applied = applyAssetAssignments(projectRoot, scenes, rows);
+    const applied = applyAssetAssignments(projectRoot, working, rows);
     if (applied.assigned.length) {
-      return { ...applied, source: 'llm' };
+      return { ...applied, source: 'llm', repairs: repaired.repairs };
     }
     log('asset-match: LLM returned no valid assignments; using heuristic');
   } catch (e) {
     log(`asset-match: LLM failed (${e.message}); using heuristic`);
   }
 
-  const heuristic = assignUnusedAssets(projectRoot, scenes, ids);
-  return { ...heuristic, source: 'heuristic' };
+  const heuristic = assignUnusedAssets(projectRoot, working, ids);
+  return {
+    ...heuristic,
+    source: 'heuristic',
+    repairs: [...(repaired.repairs || []), ...(heuristic.repairs || [])],
+  };
 }

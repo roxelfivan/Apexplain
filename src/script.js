@@ -11,6 +11,7 @@
  * Other [brackets] = Drama directions/sounds (passed to Drama TTS).
  */
 import { ApexError } from './errors.js';
+import { asciiSlug } from './slug.js';
 import { matchDramaTagAt } from './tts/drama-markup.js';
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -351,6 +352,329 @@ export function markerMap(units) {
   if (inSentence) sentenceCount++;
 
   return { marks, sentenceCount, chunks: speechChunks(units) };
+}
+
+/** Reserved storyboard headings — director notes for Autogenerate, never scenes.json keys. */
+export function isReservedStoryboardHeading(raw) {
+  const id = String(raw || '')
+    .trim()
+    .split(/\s+/)[0]
+    .replace(/\{[^}]*\}\s*$/, '')
+    .trim();
+  return /^(instruction|instructions)$/i.test(id);
+}
+
+/**
+ * Pull `## instruction` blocks out of storyboard/script markdown.
+ * @returns {{ text: string, instruction: string, repairs: string[] }}
+ */
+export function extractStoryboardInstruction(source) {
+  const repairs = [];
+  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  const noteLines = [];
+  let inNote = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const h = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (h && h[1] === '##') {
+      const rest = h[2].trim().replace(/\s*\{[^}]*\}\s*$/, '').trim();
+      const firstTok = rest.split(/\s+/)[0] || '';
+      if (isReservedStoryboardHeading(firstTok) || isReservedStoryboardHeading(rest)) {
+        inNote = true;
+        repairs.push('captured ## instruction (director notes, not a scene)');
+        continue;
+      }
+      inNote = false;
+      out.push(raw);
+      continue;
+    }
+    if (inNote) noteLines.push(raw);
+    else out.push(raw);
+  }
+  let text = out.join('\n').replace(/\n{3,}/g, '\n\n');
+  if (text.trim() && !text.endsWith('\n')) text += '\n';
+  return {
+    text,
+    instruction: noteLines.join('\n').trim(),
+    repairs,
+  };
+}
+
+/** True when leading prose looks like casting / director notes rather than narration. */
+export function looksLikeDirectorNotes(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  const lines = s.split(/\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  const castLine =
+    /^(host|guest|narrator|旁白|speaker\d*|speakers?\s*\d*)\s*(is|是|=|:|：)/i;
+  const castHits = lines.filter((l) => castLine.test(l) || /\bspeaker\d*\s+is\b/i.test(l));
+  return castHits.length >= 1 && castHits.length >= Math.ceil(lines.length / 2);
+}
+
+/**
+ * Heuristic repair for Autogenerate script.md quirks before parseScript.
+ * Fixes leading prose, soft headings, spaced/colon titles, and missing ## when sceneIds known.
+ * Strips `## instruction` (director notes are not scenes).
+ * @returns {{ script: string, repairs: string[], instruction?: string }}
+ */
+export function repairScriptMarkdown(source, { sceneIds = [] } = {}) {
+  const repairs = [];
+  let text = String(source || '').replace(/\r\n?/g, '\n');
+  if (!text.trim()) return { script: text, repairs };
+
+  // Director notes never belong in script.md / scene id lists.
+  const pulled = extractStoryboardInstruction(text);
+  let instruction = pulled.instruction || '';
+  if (pulled.instruction) {
+    text = pulled.text;
+    repairs.push(...pulled.repairs.map((r) => r.replace(/^captured/, 'stripped')));
+  }
+
+  const preferredIds = (Array.isArray(sceneIds) ? sceneIds : [])
+    .map((id) => String(id || '').trim())
+    .filter((id) => ID_RE.test(id) && !isReservedStoryboardHeading(id));
+
+  let lines = text.split('\n');
+
+  // Drop only meta preamble (LLM chatter), keep real narration for the first scene.
+  // Casting notes before ## open → strip (they belong in storyboard ## instruction).
+  const META_LEAD_RE =
+    /^(here('s| is)|sure[,!]?|okay[,!]?|thanks!?|以下|呢個係|this is (the )?(script|explainer)|i('ll| will)|let me|auto.?generat|full narration|notes?[.…:]*)\b/i;
+  const firstSceneHeading = lines.findIndex((l) => /^\s*##\s+\S/.test(l));
+  if (firstSceneHeading > 0) {
+    const before = lines.slice(0, firstSceneHeading);
+    const titleLine = before.find((l) => /^#\s+\S/.test(l.trim()) && !l.trim().startsWith('##'));
+    const lead = before.map((l) => l.trim()).filter((l) => l && !/^#\s+\S/.test(l));
+    if (looksLikeDirectorNotes(lead.join('\n'))) {
+      instruction = instruction
+        ? `${instruction}\n${lead.join('\n')}`
+        : lead.join('\n');
+      lines = (titleLine ? [titleLine, ''] : []).concat(lines.slice(firstSceneHeading));
+      repairs.push('moved leading casting notes out of script (use storyboard ## instruction)');
+    } else {
+      const firstHeading = lines.findIndex((l) => /^\s*#{1,2}\s+\S/.test(l));
+      if (firstHeading > 0) {
+        const leadAll = lines.slice(0, firstHeading).map((l) => l.trim()).filter(Boolean);
+        const onlyMeta =
+          leadAll.length > 0 &&
+          leadAll.every(
+            (l) =>
+              META_LEAD_RE.test(l) ||
+              /^[-*>]/.test(l) ||
+              /^(script|narration|storyboard)\s*:?\s*$/i.test(l) ||
+              /^filler line\b/i.test(l) ||
+              l.length < 4,
+          );
+        // Prefer stripping short English preamble blobs; keep CJK / long prose.
+        const looksLikeChatter =
+          onlyMeta ||
+          (leadAll.length <= 6 &&
+            leadAll.every((l) => !/[\u4e00-\u9fff]/.test(l) && (META_LEAD_RE.test(l) || l.length < 80)));
+        if (looksLikeChatter) {
+          lines = lines.slice(firstHeading);
+          repairs.push('stripped meta preamble before first heading');
+        }
+      }
+    }
+  }
+
+  const out = [];
+  let sawTitle = false;
+  let sceneIndex = 0;
+  const used = new Set();
+  let pendingLead = [];
+
+  const normalizeSceneId = (raw) => {
+    const s = String(raw || '').trim();
+    const sceneNum = /^scene[-_ ]?(\d+)$/i.exec(s);
+    if (sceneNum) return `scene-${sceneNum[1]}`;
+    return s;
+  };
+
+  const takeId = (raw, fallbackIndex) => {
+    const preferred = preferredIds[fallbackIndex];
+    if (preferred && !used.has(preferred)) {
+      used.add(preferred);
+      return preferred;
+    }
+    let base = normalizeSceneId(raw);
+    if (!ID_RE.test(base)) base = asciiSlug(raw, 40);
+    if (!base || !ID_RE.test(base)) base = `scene-${fallbackIndex + 1}`;
+    let id = base;
+    let n = 2;
+    while (used.has(id) || !ID_RE.test(id)) {
+      id = `${base}-${n++}`.slice(0, 48);
+    }
+    used.add(id);
+    return id;
+  };
+
+  /** Take buffered pre-scene narration (do not create a new ## — merge into next scene). */
+  const takePendingLead = () => {
+    const body = pendingLead.join('\n').trim();
+    pendingLead = [];
+    return body;
+  };
+
+  const emitSceneHeading = (id, attrs, { leftover = '', mergeLead = true } = {}) => {
+    const lead = mergeLead ? takePendingLead() : '';
+    out.push(`## ${id}${attrs || ''}`);
+    if (lead) {
+      out.push(lead);
+      repairs.push(`merged leading narration into ## ${id}`);
+    }
+    if (leftover) out.push(leftover);
+  };
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    // Soft heading: **Open** or *Close* alone on a line → ## open
+    const boldOnly = /^\*{1,2}([^*]+)\*{1,2}$/.exec(trimmed);
+    if (boldOnly && !trimmed.includes(' ')) {
+      const id = takeId(boldOnly[1], sceneIndex++);
+      emitSceneHeading(id, '');
+      repairs.push(`promoted emphasis heading to ## ${id}`);
+      continue;
+    }
+
+    const h = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (!h) {
+      // Narration before any ## → buffer, then merge into the first real scene.
+      if (!sawTitle && sceneIndex === 0 && !out.some((l) => /^##\s+/.test(l.trim()))) {
+        if (trimmed || pendingLead.length) pendingLead.push(raw);
+        continue;
+      }
+      if (sceneIndex === 0 && sawTitle && !out.some((l) => /^##\s+/.test(l.trim()))) {
+        if (trimmed || pendingLead.length) pendingLead.push(raw);
+        continue;
+      }
+      out.push(raw);
+      continue;
+    }
+    const hashes = h[1];
+    let rest = h[2].trim();
+    // Optional {attrs} at end
+    let attrs = '';
+    const attrMatch = /\s*(\{[^}]*\})\s*$/.exec(rest);
+    if (attrMatch) {
+      attrs = ` ${attrMatch[1]}`;
+      rest = rest.slice(0, attrMatch.index).trim();
+    }
+
+    // Single # title once at top
+    if (hashes === '#' && !sawTitle && sceneIndex === 0 && !out.some((l) => l.trim().startsWith('##'))) {
+      // If rest is a bare scene-ish id and preferred ids include it, treat as scene.
+      const maybeId = asciiSlug(rest, 40);
+      if (preferredIds.includes(rest) || preferredIds.includes(maybeId)) {
+        const id = takeId(rest, sceneIndex++);
+        emitSceneHeading(id, attrs);
+        repairs.push(`promoted # ${rest} to ## ${id}`);
+        sawTitle = true; // don't steal title slot
+        continue;
+      }
+      // Keep any buffered lead; merge when the first ## arrives.
+      out.push(`# ${rest}`);
+      sawTitle = true;
+      continue;
+    }
+
+    // Any other heading → ## scene-id
+    // "## open: Hook line" → id open, leftover becomes narration on next line
+    let idPart = rest;
+    let leftover = '';
+    const colon = /^([^:{]+)\s*[:：]\s*(.+)$/.exec(rest);
+    if (colon && !ID_RE.test(rest.split(/\s+/)[0])) {
+      idPart = colon[1].trim();
+      leftover = colon[2].trim();
+    } else if (/\s/.test(rest) && !ID_RE.test(rest)) {
+      // "## Open Hook" or "## 1. The problem"
+      idPart = rest;
+    }
+
+    const firstTok = normalizeSceneId(idPart.split(/\s+/)[0]);
+    idPart = normalizeSceneId(idPart);
+    let id;
+    if (ID_RE.test(idPart) && !used.has(idPart)) {
+      id = idPart;
+      used.add(id);
+      sceneIndex++;
+      if (idPart !== rest.split(/\s*\{/)[0].trim()) {
+        repairs.push(`normalized heading → ## ${id}`);
+      }
+    } else if (ID_RE.test(firstTok) && preferredIds.includes(firstTok) && !used.has(firstTok)) {
+      id = firstTok;
+      used.add(id);
+      sceneIndex++;
+      const after = String(rest).replace(/\{[^}]*\}\s*$/, '').trim().slice(firstTok.length).trim();
+      if (after) leftover = leftover ? `${after} ${leftover}` : after;
+    } else {
+      id = takeId(idPart, sceneIndex++);
+      if (idPart !== id) repairs.push(`slugified heading "${idPart}" → ## ${id}`);
+    }
+    emitSceneHeading(id, attrs, { leftover });
+  }
+
+  // EOF with lead still buffered and no ## yet → create scenes (only when needed).
+  const orphanLead = takePendingLead();
+  if (orphanLead && !out.some((l) => /^##\s+/.test(l.trim()))) {
+    if (preferredIds.length > 1) {
+      const chunks = orphanLead.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
+      if (chunks.length >= 2) {
+        for (let i = 0; i < preferredIds.length; i++) {
+          const id = takeId(preferredIds[i], sceneIndex++);
+          out.push(`## ${id}`);
+          out.push(chunks[i] || chunks[chunks.length - 1] || '…');
+          out.push('');
+        }
+        repairs.push(`partitioned leading narration into ${preferredIds.length} scenes`);
+      } else {
+        const id = takeId('open', sceneIndex++);
+        out.push(`## ${id}`);
+        out.push(orphanLead);
+        out.push('');
+        repairs.push(`wrapped leading narration under ## ${id}`);
+      }
+    } else {
+      const id = takeId('open', sceneIndex++);
+      out.push(`## ${id}`);
+      out.push(orphanLead);
+      out.push('');
+      repairs.push(`wrapped leading narration under ## ${id}`);
+    }
+  } else if (orphanLead) {
+    // Should be rare — append under last scene.
+    out.push(orphanLead);
+    repairs.push('appended leftover lead under last scene');
+  }
+
+  // No ## scenes but we have sceneIds: partition body under those ids.
+  const hasSceneHeading = out.some((l) => /^##\s+\S/.test(l.trim()));
+  if (!hasSceneHeading && preferredIds.length) {
+    const titleLine = out.find((l) => /^#\s+\S/.test(l.trim()));
+    const bodyLines = out.filter((l) => !/^#\s+\S/.test(l.trim()));
+    const body = bodyLines.join('\n').trim();
+    const chunks = body
+      ? body.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean)
+      : [];
+    const rebuilt = [];
+    if (titleLine) rebuilt.push(titleLine.trim());
+    for (let i = 0; i < preferredIds.length; i++) {
+      rebuilt.push(`## ${preferredIds[i]}`);
+      const chunk = chunks[i] || chunks[chunks.length - 1] || '…';
+      rebuilt.push(chunk);
+      rebuilt.push('');
+    }
+    repairs.push(`wrapped body into ${preferredIds.length} ## scenes from scenes.json keys`);
+    text = rebuilt.join('\n').replace(/\n{3,}/g, '\n\n');
+    if (!text.endsWith('\n')) text += '\n';
+    return { script: text, repairs, instruction };
+  }
+
+  text = out.join('\n').replace(/\n{3,}/g, '\n\n');
+  if (!text.endsWith('\n')) text += '\n';
+  return { script: text, repairs, instruction };
 }
 
 export function parseScript(source, { file = 'script.md' } = {}) {

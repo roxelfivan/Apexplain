@@ -17,7 +17,11 @@ import {
 } from './tts/config.js';
 import { DRAMA_MODEL } from './tts/drama.js';
 import { hasSpeakableAfterStrip, stripDramaMarkup } from './tts/drama-markup.js';
-import { listDramaVoices } from './tts/drama-voices.js';
+import {
+  ensureDramaVoicePreset,
+  fishDramaVoicePresetIds,
+  listDramaVoices,
+} from './tts/drama-voices.js';
 import { concatAudio, trimSilence, writeWav, readWav } from './wav.js';
 import { TTS_MODEL, TTS_SAMPLE_RATE, ttsDtype } from './models.js';
 
@@ -142,6 +146,47 @@ export function applySpeakerCastToScript(scriptMd, speakerIds = []) {
 }
 
 /**
+ * Fetch Fish sample WAVs for any Speakers-mapped builtin Drama presets that
+ * are not cached yet (hk-shaonv / jia-lan / …). Call before checkProjectSpeakers on Make.
+ */
+export async function ensureProjectDramaSpeakers(
+  project,
+  { ttsCfg = loadTtsSettings(), log = () => {} } = {},
+) {
+  const video = project?.video || {};
+  const engine = resolveProjectTtsEngine(video, ttsCfg);
+  if (engine !== 'drama' || process.env.APEXPLAIN_TTS === 'mock') {
+    return { fetched: [] };
+  }
+  const speakersMap =
+    video.speakers && typeof video.speakers === 'object' && !Array.isArray(video.speakers)
+      ? video.speakers
+      : {};
+  const needed = new Set();
+  for (const id of collectSpeakerIds(project.script, video)) {
+    const mapped = normalizeSpeakerId(speakersMap[id]?.drama || speakersMap[id]?.voice || id);
+    if (mapped && mapped !== 'none') needed.add(mapped);
+  }
+  for (const id of Object.keys(speakersMap)) {
+    const mapped = normalizeSpeakerId(speakersMap[id]?.drama || speakersMap[id]?.voice || '');
+    if (mapped && mapped !== 'none') needed.add(mapped);
+  }
+  const narrator = normalizeSpeakerId(ttsCfg?.drama?.voice || '');
+  if (narrator && narrator !== 'none') needed.add(narrator);
+
+  const presets = new Set(fishDramaVoicePresetIds());
+  const fetched = [];
+  for (const voiceId of needed) {
+    if (!presets.has(voiceId)) continue;
+    const before = listDramaVoices(ttsCfg.drama || {}).find((v) => v.id === voiceId);
+    if (before?.ready) continue;
+    await ensureDramaVoicePreset(voiceId, { log });
+    fetched.push(voiceId);
+  }
+  return { fetched };
+}
+
+/**
  * Validate Speakers-tab cast vs script markup and engine voice maps.
  * Throws when Speakers are configured but script casting is incomplete/extra,
  * or when Drama/Kokoro refs are missing.
@@ -238,13 +283,18 @@ export function checkProjectSpeakers(project, { ttsCfg = loadTtsSettings() } = {
   }
   if (missing.length) {
     const knownList = [...known].filter((k) => k !== 'none').slice(0, 12).join(', ');
+    const builtinMiss = missing.some((m) =>
+      fishDramaVoicePresetIds().some((id) => String(m).includes(id)),
+    );
     throw new ApexError(
       `unknown or unready Drama speaker(s): ${missing.join(', ')}. Known: ${knownList || '(import in Settings → Voice clone)'}`,
       {
         code: 'bad_speaker',
         path: 'script.md',
         rule: 'drama_voice',
-        hint: 'Import the clone in Settings → Voice clone, or map the id in video.json speakers.',
+        hint: builtinMiss
+          ? 'Builtin Fish clones auto-download on Make when online. Re-run Make, or open Settings → Voice clone and select the voice once to cache reference audio.'
+          : 'Import the clone in Settings → Voice clone, or map the id in video.json speakers.',
       },
     );
   }

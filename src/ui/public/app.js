@@ -10,8 +10,14 @@ function setMakeRunning(running) {
   if ($('makeBtn')) $('makeBtn').disabled = running;
   if ($('dryBtn')) $('dryBtn').disabled = running;
   if ($('generateBtn')) $('generateBtn').disabled = running;
+  if ($('reviewHtmlBtn')) $('reviewHtmlBtn').disabled = running;
   if ($('stopMakeBtn')) $('stopMakeBtn').disabled = !running;
 }
+
+/** @type {{ url: string, scenes: Array<{id:string,start:number,dur:number}>, width: number, height: number, activeSceneId: string | null } | null} */
+let htmlPreviewState = null;
+/** @type {AbortController | null} */
+let htmlCommentAbort = null;
 
 function slugify(input) {
   const s = String(input || '')
@@ -706,6 +712,7 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   syncChromeFromEditor();
   await ensureSpeakerVoiceOptions();
   syncSpeakersFromEditor();
+  syncMusicFromEditor();
   try {
     lang = parseVideoEditor().lang || 'en';
   } catch {
@@ -787,6 +794,168 @@ async function refreshAssets() {
     meta.appendChild(copy);
     meta.appendChild(del);
     li.appendChild(thumb);
+    li.appendChild(meta);
+    list.appendChild(li);
+  }
+}
+
+function musicDefaults() {
+  return { volume: 0.6, duck: 0.35, loop: true, fadeIn: 0.8, fadeOut: 1.2 };
+}
+
+function syncMusicToEditor() {
+  const enabled = $('musicEnabled');
+  const vol = $('musicVolume');
+  const duck = $('musicDuck');
+  if (!enabled) return;
+  let video;
+  try {
+    video = parseVideoEditor();
+  } catch {
+    return;
+  }
+  if (!enabled.checked) {
+    delete video.music;
+    $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+    return;
+  }
+  const existing = video.music && typeof video.music === 'object' ? video.music : {};
+  const file =
+    (typeof existing.file === 'string' && existing.file.trim()) ||
+    $('musicStatus')?.dataset?.file ||
+    '';
+  if (!file) {
+    delete video.music;
+    $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+    return;
+  }
+  const defaults = musicDefaults();
+  video.music = {
+    file,
+    volume: Number(vol?.value ?? defaults.volume),
+    duck: Number(duck?.value ?? defaults.duck),
+    loop: true,
+    fadeIn: defaults.fadeIn,
+    fadeOut: defaults.fadeOut,
+  };
+  $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+}
+
+function syncMusicFromEditor() {
+  const enabled = $('musicEnabled');
+  const vol = $('musicVolume');
+  const duck = $('musicDuck');
+  const volVal = $('musicVolumeVal');
+  const duckVal = $('musicDuckVal');
+  const status = $('musicStatus');
+  if (!enabled) return;
+  let music = null;
+  try {
+    const video = parseVideoEditor();
+    music = video.music && typeof video.music === 'object' ? video.music : null;
+  } catch {
+    return;
+  }
+  const defaults = musicDefaults();
+  const hasFile = Boolean(music?.file);
+  enabled.checked = hasFile;
+  if (vol) {
+    vol.value = String(music?.volume ?? defaults.volume);
+    if (volVal) volVal.textContent = Number(vol.value).toFixed(2);
+  }
+  if (duck) {
+    duck.value = String(music?.duck ?? defaults.duck);
+    if (duckVal) duckVal.textContent = Number(duck.value).toFixed(2);
+  }
+  if (status) {
+    if (hasFile) {
+      status.dataset.file = music.file;
+      status.textContent = `Active: ${music.file}`;
+    } else {
+      delete status.dataset.file;
+      status.textContent = 'No music selected — upload a file and enable.';
+    }
+  }
+  const preview = $('musicPreview');
+  if (preview && hasFile && current) {
+    const name = String(music.file).replace(/^assets\//, '');
+    preview.src = `/api/projects/${encodeURIComponent(current)}/music/${encodeURIComponent(name)}`;
+  } else if (preview) {
+    preview.removeAttribute('src');
+  }
+}
+
+async function refreshMusic() {
+  const list = $('musicList');
+  if (!list || !current) return;
+  syncMusicFromEditor();
+  const data = await api(`/api/projects/${encodeURIComponent(current)}/music`);
+  list.innerHTML = '';
+  if (!data.music?.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = 'No music yet — upload mp3/wav/m4a.';
+    list.appendChild(li);
+    return;
+  }
+  let activeFile = '';
+  try {
+    activeFile = parseVideoEditor().music?.file || '';
+  } catch {
+    activeFile = $('musicStatus')?.dataset?.file || '';
+  }
+  for (const a of data.music) {
+    const li = document.createElement('li');
+    li.className = 'asset-row';
+    const meta = document.createElement('div');
+    meta.className = 'asset-meta';
+    const code = document.createElement('code');
+    code.textContent = a.relative;
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'secondary';
+    use.textContent = a.relative === activeFile ? 'Selected' : 'Use';
+    use.disabled = a.relative === activeFile;
+    use.addEventListener('click', () => {
+      const status = $('musicStatus');
+      if (status) {
+        status.dataset.file = a.relative;
+        status.textContent = `Active: ${a.relative}`;
+      }
+      if ($('musicEnabled')) $('musicEnabled').checked = true;
+      syncMusicToEditor();
+      const preview = $('musicPreview');
+      if (preview) {
+        preview.src = `/api/projects/${encodeURIComponent(current)}/music/${encodeURIComponent(a.filename)}`;
+      }
+      refreshMusic().catch(() => {});
+      log(`music → ${a.relative}`, 'ok');
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'secondary';
+    del.textContent = 'Delete';
+    del.addEventListener('click', async () => {
+      if (!window.confirm(`Delete ${a.filename}?`)) return;
+      await api(`/api/projects/${encodeURIComponent(current)}/music/${encodeURIComponent(a.filename)}`, {
+        method: 'DELETE',
+      });
+      let video;
+      try {
+        video = parseVideoEditor();
+        if (video.music?.file === a.relative) {
+          delete video.music;
+          $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+        }
+      } catch {
+        /* ignore */
+      }
+      await refreshMusic();
+      log(`deleted ${a.relative}`, 'ok');
+    });
+    meta.appendChild(code);
+    meta.appendChild(use);
+    meta.appendChild(del);
     li.appendChild(meta);
     list.appendChild(li);
   }
@@ -1099,7 +1268,18 @@ async function assignUnusedAssets() {
   if (data.scenes) $('scenesEditor').value = data.scenes;
   const n = data.assigned?.length || 0;
   const via = data.source ? ` via ${data.source}` : '';
-  log(n ? `assigned ${n} image(s) into scenes.json${via}` : 'no unused assets to assign', n ? 'ok' : '');
+  const repaired = Array.isArray(data.repairs) ? data.repairs.length : 0;
+  if (repaired) {
+    log(`repaired ${repaired} asset path(s) (wrong extension / stem match)`, 'ok');
+  }
+  log(
+    n
+      ? `assigned ${n} image(s) into scenes.json${via}`
+      : repaired
+        ? 'asset paths repaired; no further empty slots to fill'
+        : 'no unused assets to assign',
+    n || repaired ? 'ok' : '',
+  );
   revealOutput();
 }
 
@@ -1243,6 +1423,7 @@ async function saveProject() {
   syncTargetSecondsToEditor();
   syncChromeToEditor();
   syncSpeakersToEditor();
+  syncMusicToEditor();
   const data = await api(`/api/projects/${encodeURIComponent(current)}/files`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -1382,6 +1563,551 @@ function runGenerateStream({ title, lang, storyboard, targetSeconds, speakers, v
       reject(e);
     }
   });
+}
+
+function runReviewHtmlStream({ signal, polish = true } = {}) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(current)}/review-html-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ polish }),
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        try {
+          const body = JSON.parse(text);
+          reject(Object.assign(new Error(body.error || body.message || text), { body }));
+        } catch {
+          reject(new Error(text || res.statusText));
+        }
+        return;
+      }
+      const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(
+            Object.assign(new Error('Review Free-form HTML stopped.'), {
+              name: 'AbortError',
+              body: { code: 'cancelled' },
+            }),
+          );
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload = null;
+      let errPayload = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const lines = part.split('\n');
+          let event = 'message';
+          let data = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (event === 'status') {
+            if (payload.state === 'started') setOutputStatus('reviewing HTML…', 'busy');
+            else if (payload.state === 'done') setOutputStatus('preview ready', 'ok');
+            else if (payload.state === 'cancelled') setOutputStatus('stopped', '');
+            else if (payload.state === 'error') setOutputStatus('error', 'err');
+          } else if (event === 'log') {
+            const line = payload.line || '';
+            const cls =
+              line.startsWith('thinking:') || line.includes('model thinking') ? 'muted' : '';
+            log(line, cls);
+            setOutputStatus('reviewing HTML…', 'busy');
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            errPayload = payload;
+          }
+        }
+      }
+      signal?.removeEventListener?.('abort', onAbort);
+      if (errPayload) {
+        const err = new Error(errPayload.message || 'review-html failed');
+        err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(
+          Object.assign(new Error('Review Free-form HTML stopped.'), {
+            name: 'AbortError',
+            body: { code: 'cancelled' },
+          }),
+        );
+        return;
+      }
+      resolve(donePayload || { ok: true });
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
+      reject(e);
+    }
+  });
+}
+
+function hideHtmlPreviewModal() {
+  const modal = $('htmlPreviewModal');
+  if (modal) modal.classList.add('hidden');
+  const frame = $('htmlPreviewFrame');
+  if (frame) {
+    frame.removeAttribute('src');
+  }
+}
+
+function setHtmlPreviewActiveScene(sc) {
+  if (!htmlPreviewState || !sc) return;
+  htmlPreviewState.activeSceneId = sc.id || null;
+  const label = $('htmlPreviewSceneLabel');
+  if (label) label.textContent = sc.id ? `“${sc.id}”` : 'this screen';
+  const list = $('htmlPreviewScenes');
+  if (list) {
+    list.querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-pressed', b.textContent === sc.id ? 'true' : 'false');
+    });
+  }
+}
+
+function seekHtmlPreviewScene(sc) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame?.contentWindow || !sc) return;
+  setHtmlPreviewActiveScene(sc);
+  // Seek near scene end so all entrance tweens have landed (full layout visible).
+  frame.contentWindow.postMessage(
+    { type: 'apexplain-scene', start: Number(sc.start) || 0, dur: Number(sc.dur) || 1 },
+    '*',
+  );
+}
+
+function setHtmlPreviewLlmStatus(text, cls = '') {
+  const el = $('htmlPreviewLlmStatus');
+  if (!el) return;
+  el.textContent = text || 'Idle';
+  el.className = `output-status html-preview-llm-status${cls ? ` ${cls}` : ''}`;
+}
+
+function clearHtmlPreviewLlmLog() {
+  const pre = $('htmlPreviewLlmLog');
+  if (pre) pre.textContent = '';
+}
+
+function appendHtmlPreviewLlmLog(line) {
+  const pre = $('htmlPreviewLlmLog');
+  if (!pre) return;
+  const text = String(line || '');
+  if (!text) return;
+  pre.textContent = pre.textContent ? `${pre.textContent}\n${text}` : text;
+  pre.scrollTop = pre.scrollHeight;
+}
+
+function setHtmlPreviewBusy(busy) {
+  const wrap = $('htmlPreviewFrame')?.parentElement;
+  if (wrap) wrap.classList.toggle('is-busy', !!busy);
+}
+
+function runHtmlCommentStream({ sceneId, comment, signal }) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(current)}/review-html-comment-stream`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sceneId, comment }),
+          signal,
+        },
+      );
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        try {
+          const body = JSON.parse(text);
+          reject(Object.assign(new Error(body.error || body.message || text), { body }));
+        } catch {
+          reject(new Error(text || res.statusText));
+        }
+        return;
+      }
+      const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(
+            Object.assign(new Error('HTML comment apply stopped.'), {
+              name: 'AbortError',
+              body: { code: 'cancelled' },
+            }),
+          );
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload = null;
+      let errPayload = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const lines = part.split('\n');
+          let event = 'message';
+          let data = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (event === 'status') {
+            if (payload.state === 'started') {
+              setOutputStatus('applying comment…', 'busy');
+              setHtmlPreviewLlmStatus('LLM rewriting…', 'busy');
+            } else if (payload.state === 'done') {
+              setOutputStatus('preview updated', 'ok');
+              setHtmlPreviewLlmStatus('Updated — refreshing preview…', 'ok');
+            } else if (payload.state === 'cancelled') {
+              setOutputStatus('stopped', '');
+              setHtmlPreviewLlmStatus('Stopped', '');
+            } else if (payload.state === 'error') {
+              setOutputStatus('error', 'err');
+              setHtmlPreviewLlmStatus('Error', 'err');
+            }
+          } else if (event === 'log') {
+            const line = payload.line || '';
+            const cls =
+              line.startsWith('thinking:') || line.includes('model thinking') ? 'muted' : '';
+            log(line, cls);
+            appendHtmlPreviewLlmLog(line);
+            if (line.startsWith('llm:')) setHtmlPreviewLlmStatus(line, 'busy');
+            else if (line.includes('applying comment') || line.includes('polishing') || line.includes('recompiling')) {
+              setHtmlPreviewLlmStatus(line.replace(/^review-html:\s*/i, ''), 'busy');
+            }
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            errPayload = payload;
+          }
+        }
+      }
+      signal?.removeEventListener?.('abort', onAbort);
+      if (errPayload) {
+        const err = new Error(errPayload.message || 'comment apply failed');
+        err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(
+          Object.assign(new Error('HTML comment apply stopped.'), {
+            name: 'AbortError',
+            body: { code: 'cancelled' },
+          }),
+        );
+        return;
+      }
+      resolve(donePayload || { ok: true });
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
+      reject(e);
+    }
+  });
+}
+
+/** Tear down and recreate the preview iframe, then seek to sceneId. */
+function reloadHtmlPreviewFrame(sceneId) {
+  return new Promise((resolve) => {
+    const old = $('htmlPreviewFrame');
+    const wrap = old?.parentElement;
+    if (!old || !wrap || !htmlPreviewState?.url) {
+      resolve();
+      return;
+    }
+    const next = old.cloneNode(false);
+    next.id = 'htmlPreviewFrame';
+    next.className = old.className;
+    next.title = old.title;
+    next.setAttribute('sandbox', old.getAttribute('sandbox') || 'allow-scripts allow-same-origin');
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      scaleHtmlPreviewFrame();
+      const sc =
+        htmlPreviewState.scenes.find((s) => s.id === sceneId) || htmlPreviewState.scenes[0];
+      if (sc) {
+        // Wait one frame so GSAP timeline exists inside the new document.
+        requestAnimationFrame(() => {
+          seekHtmlPreviewScene(sc);
+          resolve();
+        });
+      } else {
+        resolve();
+      }
+    };
+    next.addEventListener('load', finish, { once: true });
+    old.replaceWith(next);
+    next.src = `${htmlPreviewState.url}?t=${Date.now()}&scene=${encodeURIComponent(sceneId || '')}`;
+  });
+}
+
+async function applyHtmlPreviewCommentUi() {
+  if (!current || !htmlPreviewState) return;
+  const sceneId = htmlPreviewState.activeSceneId || htmlPreviewState.scenes?.[0]?.id;
+  const comment = String($('htmlPreviewComment')?.value || '').trim();
+  if (!sceneId) {
+    log('Pick a scene first.', 'err');
+    setHtmlPreviewLlmStatus('Pick a scene first', 'err');
+    return;
+  }
+  if (!comment) {
+    log('Enter a formatting comment first.', 'err');
+    setHtmlPreviewLlmStatus('Enter a comment first', 'err');
+    return;
+  }
+  if (htmlCommentAbort) {
+    htmlCommentAbort.abort();
+    htmlCommentAbort = null;
+  }
+  htmlCommentAbort = new AbortController();
+  const applyBtn = $('htmlPreviewApplyComment');
+  if (applyBtn) applyBtn.disabled = true;
+  if ($('stopMakeBtn')) $('stopMakeBtn').disabled = false;
+  clearHtmlPreviewLlmLog();
+  setHtmlPreviewBusy(true);
+  setHtmlPreviewLlmStatus(`Applying to “${sceneId}”…`, 'busy');
+  revealOutput();
+  setOutputStatus('applying comment…', 'busy');
+  log(`Applying comment to “${sceneId}”…`);
+  appendHtmlPreviewLlmLog(`Applying comment to “${sceneId}”…`);
+  try {
+    // Persist Free-form HTML editor → disk so the comment applies to what you see.
+    syncSpeakersToEditor();
+    syncTargetSecondsToEditor();
+    syncChromeToEditor();
+    await saveProject();
+    const data = await runHtmlCommentStream({
+      sceneId,
+      comment,
+      signal: htmlCommentAbort.signal,
+    });
+    if (typeof data.scenes === 'string' && data.scenes.trim()) {
+      $('scenesEditor').value = data.scenes;
+    }
+    htmlPreviewState.url = data.previewUrl || htmlPreviewState.url;
+    htmlPreviewState.scenes = Array.isArray(data.timelineScenes)
+      ? data.timelineScenes
+      : htmlPreviewState.scenes;
+    htmlPreviewState.width = data.width || htmlPreviewState.width;
+    htmlPreviewState.height = data.height || htmlPreviewState.height;
+    const keepId = sceneId;
+    setHtmlPreviewLlmStatus('Reloading this screen…', 'busy');
+    // Remount iframe so the browser cannot keep a stale HyperFrames document.
+    await reloadHtmlPreviewFrame(keepId);
+    if ($('htmlPreviewComment')) $('htmlPreviewComment').value = '';
+    setOutputStatus('preview updated', 'ok');
+    const changed =
+      data.htmlChanged === true || data.updated > 0
+        ? 'layout updated'
+        : 'saved (little/no markup change)';
+    setHtmlPreviewLlmStatus(`“${sceneId}” ${changed} — preview refreshed`, 'ok');
+    log(`Updated “${sceneId}” in Free-form HTML. Make video will use this.`, 'ok');
+    appendHtmlPreviewLlmLog(`Done — “${sceneId}” saved; preview remounted.`);
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.body?.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      setHtmlPreviewLlmStatus('Stopped', '');
+      log('Comment apply stopped.', '');
+      appendHtmlPreviewLlmLog('Stopped.');
+      return;
+    }
+    setOutputStatus('error', 'err');
+    setHtmlPreviewLlmStatus(e.message || 'Failed', 'err');
+    const hint = e.body?.hint ? `\n${e.body.hint}` : '';
+    log((e.message || 'comment apply failed') + hint, 'err');
+    appendHtmlPreviewLlmLog((e.message || 'comment apply failed') + hint);
+  } finally {
+    htmlCommentAbort = null;
+    setHtmlPreviewBusy(false);
+    if (applyBtn) applyBtn.disabled = false;
+    if ($('stopMakeBtn') && !makeAbort) $('stopMakeBtn').disabled = true;
+  }
+}
+
+/** Fit the fixed-pixel HyperFrames stage inside the iframe viewport. */
+function scaleHtmlPreviewFrame() {
+  const frame = $('htmlPreviewFrame');
+  const wrap = frame?.parentElement;
+  if (!frame || !wrap || !htmlPreviewState) return;
+  try {
+    const doc = frame.contentDocument;
+    const stage = doc?.getElementById('stage');
+    if (!stage || !doc.documentElement) return;
+    const w = htmlPreviewState.width || Number(stage.dataset.width) || 1920;
+    const h = htmlPreviewState.height || Number(stage.dataset.height) || 1080;
+    const availW = Math.max(1, wrap.clientWidth);
+    const availH = Math.max(1, wrap.clientHeight);
+    const scale = Math.min(availW / w, availH / h, 1);
+    const docEl = doc.documentElement;
+    const body = doc.body;
+    // zoom scales layout + paint (more reliable than transform for fixed-px HF stages).
+    docEl.style.zoom = String(scale);
+    docEl.style.overflow = 'hidden';
+    docEl.style.background = '#0e0c0a';
+    if (body) {
+      body.style.margin = '0';
+      body.style.overflow = 'hidden';
+      body.style.background = '#0e0c0a';
+    }
+    stage.style.transform = '';
+  } catch {
+    /* cross-origin / not ready */
+  }
+}
+
+function openHtmlPreviewModal(result) {
+  const modal = $('htmlPreviewModal');
+  const frame = $('htmlPreviewFrame');
+  const list = $('htmlPreviewScenes');
+  const meta = $('htmlPreviewMeta');
+  if (!modal || !frame || !list) return;
+
+  const timelineScenes = Array.isArray(result.timelineScenes)
+    ? result.timelineScenes
+    : Array.isArray(result.scenes)
+      ? result.scenes
+      : [];
+
+  htmlPreviewState = {
+    url: result.previewUrl,
+    scenes: timelineScenes,
+    width: result.width || 1920,
+    height: result.height || 1080,
+    activeSceneId: timelineScenes[0]?.id || null,
+  };
+
+  list.innerHTML = '';
+  htmlPreviewState.scenes.forEach((sc, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary';
+    btn.textContent = sc.id || `scene-${i + 1}`;
+    btn.addEventListener('click', () => seekHtmlPreviewScene(sc));
+    if (i === 0) btn.setAttribute('aria-pressed', 'true');
+    list.appendChild(btn);
+  });
+
+  if (meta) {
+    const n = htmlPreviewState.scenes.length;
+    meta.textContent = `${htmlPreviewState.width}×${htmlPreviewState.height} · ${n} screen(s). Click a scene, then comment to finetune formatting.`;
+  }
+  if ($('htmlPreviewComment')) $('htmlPreviewComment').value = '';
+  clearHtmlPreviewLlmLog();
+  setHtmlPreviewLlmStatus('Idle');
+  setHtmlPreviewBusy(false);
+  setHtmlPreviewActiveScene(htmlPreviewState.scenes[0]);
+
+  frame.onload = () => {
+    scaleHtmlPreviewFrame();
+    const first = htmlPreviewState?.scenes?.[0];
+    if (first) {
+      // GSAP timeline is ready after scripts in the iframe; slight defer via rAF.
+      requestAnimationFrame(() => {
+        seekHtmlPreviewScene(first);
+        scaleHtmlPreviewFrame();
+      });
+    }
+  };
+  frame.src = `${htmlPreviewState.url}?t=${Date.now()}`;
+  modal.classList.remove('hidden');
+  requestAnimationFrame(() => scaleHtmlPreviewFrame());
+}
+
+async function reviewFreeformHtmlUi() {
+  if (!current) return;
+  if (makeAbort) {
+    makeAbort.abort();
+    makeAbort = null;
+  }
+  clearLog();
+  setOutputStatus('reviewing HTML…', 'busy');
+  revealOutput();
+  log('Review Free-form HTML: compiling HyperFrames preview (no LLM)…');
+  makeAbort = new AbortController();
+  setMakeRunning(true);
+  try {
+    syncSpeakersToEditor();
+    syncTargetSecondsToEditor();
+    syncChromeToEditor();
+    await saveProject();
+    // Preview-only: compile final HTML screens. LLM polish is opt-in later if needed.
+    const data = await runReviewHtmlStream({ signal: makeAbort.signal, polish: false });
+    if (typeof data.scenes === 'string' && data.scenes.trim()) {
+      $('scenesEditor').value = data.scenes;
+    }
+    setTab('scenes');
+    setOutputStatus('preview ready', 'ok');
+    log(
+      `Preview ready · ${data.timelineScenes?.length ?? data.freeformCount ?? '?'} scene(s). Opening…`,
+      'ok',
+    );
+    revealOutput();
+    openHtmlPreviewModal(data);
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.body?.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      log('Review Free-form HTML stopped.', '');
+      revealOutput();
+      return;
+    }
+    setOutputStatus('error', 'err');
+    const hint = e.body?.hint ? `\n${e.body.hint}` : '';
+    log((e.message || 'review-html failed') + hint, 'err');
+    revealOutput();
+  } finally {
+    makeAbort = null;
+    setMakeRunning(false);
+  }
 }
 
 async function autogenerate() {
@@ -1869,6 +2595,12 @@ async function runMake({ dryRun = false } = {}) {
 }
 
 function stopMake() {
+  if (htmlCommentAbort) {
+    log('Stopping…');
+    setOutputStatus('stopping…', 'busy');
+    htmlCommentAbort.abort();
+    return;
+  }
   if (!makeAbort) return;
   log('Stopping…');
   setOutputStatus('stopping…', 'busy');
@@ -2025,6 +2757,7 @@ if ($('videoEditor')) {
     syncTargetSecondsFromEditor();
     syncChromeFromEditor();
     syncSpeakersFromEditor();
+    syncMusicFromEditor();
   });
 }
 
@@ -2126,6 +2859,9 @@ function fillDramaVoiceSelect(tts) {
     { id: 'none', label: 'Default (no clone)' },
     { id: 'mtr-cantonese', label: 'MTR Cantonese' },
     { id: 'lam-suet', label: '林雪' },
+    { id: 'hk-shaonv', label: '香港少女' },
+    { id: 'jia-lan', label: '嘉岚3.0' },
+    { id: 'chihaya-anon', label: '千早爱音' },
   ];
   const current = dramaVoiceSel.value || drama.voice || 'none';
   dramaVoiceSel.innerHTML = '';
@@ -2415,6 +3151,29 @@ async function downloadGemma() {
 $('createBtn').addEventListener('click', () => createProject());
 $('saveBtn').addEventListener('click', () => saveProject().catch((e) => log(e.message, 'err')));
 $('generateBtn').addEventListener('click', () => autogenerate());
+if ($('reviewHtmlBtn')) {
+  $('reviewHtmlBtn').addEventListener('click', () => reviewFreeformHtmlUi());
+}
+if ($('htmlPreviewClose')) {
+  $('htmlPreviewClose').addEventListener('click', () => hideHtmlPreviewModal());
+}
+if ($('htmlPreviewDone')) {
+  $('htmlPreviewDone').addEventListener('click', () => hideHtmlPreviewModal());
+}
+if ($('htmlPreviewOpenTab')) {
+  $('htmlPreviewOpenTab').addEventListener('click', () => {
+    const url = htmlPreviewState?.url;
+    if (url) window.open(`${url}?t=${Date.now()}`, '_blank', 'noopener');
+  });
+}
+if ($('htmlPreviewApplyComment')) {
+  $('htmlPreviewApplyComment').addEventListener('click', () => applyHtmlPreviewCommentUi());
+}
+if ($('htmlPreviewModal')) {
+  $('htmlPreviewModal').addEventListener('click', (ev) => {
+    if (ev.target === $('htmlPreviewModal')) hideHtmlPreviewModal();
+  });
+}
 $('dryBtn').addEventListener('click', () => runMake({ dryRun: true }));
 $('makeBtn').addEventListener('click', () => runMake({ dryRun: false }));
 if ($('exportWavBtn')) {
@@ -2484,7 +3243,67 @@ document.querySelectorAll('.tab').forEach((t) => {
       refreshSpeakersTab().catch((e) => log(e.message, 'err'));
     });
   }
+  if (t.dataset.tab === 'music') {
+    t.addEventListener('click', () => {
+      refreshMusic().catch((e) => log(e.message, 'err'));
+    });
+  }
 });
+
+function wireMusicControls() {
+  const enabled = $('musicEnabled');
+  const vol = $('musicVolume');
+  const duck = $('musicDuck');
+  const volVal = $('musicVolumeVal');
+  const duckVal = $('musicDuckVal');
+  const input = $('musicFileInput');
+  if (enabled) {
+    enabled.addEventListener('change', () => {
+      syncMusicToEditor();
+      syncMusicFromEditor();
+    });
+  }
+  if (vol) {
+    vol.addEventListener('input', () => {
+      if (volVal) volVal.textContent = Number(vol.value).toFixed(2);
+      syncMusicToEditor();
+    });
+  }
+  if (duck) {
+    duck.addEventListener('input', () => {
+      if (duckVal) duckVal.textContent = Number(duck.value).toFixed(2);
+      syncMusicToEditor();
+    });
+  }
+  if (input) {
+    input.addEventListener('change', async () => {
+      const files = [...(input.files || [])];
+      input.value = '';
+      if (!files.length || !current) return;
+      for (const file of files) {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        const data = btoa(binary);
+        const saved = await api(`/api/projects/${encodeURIComponent(current)}/music`, {
+          method: 'POST',
+          body: JSON.stringify({ filename: file.name, data }),
+        });
+        const status = $('musicStatus');
+        if (status) {
+          status.dataset.file = saved.relative;
+          status.textContent = `Active: ${saved.relative}`;
+        }
+        if ($('musicEnabled')) $('musicEnabled').checked = true;
+        syncMusicToEditor();
+        log(`uploaded ${saved.relative}`, 'ok');
+      }
+      await refreshMusic();
+    });
+  }
+}
+wireMusicControls();
 $('settingsBtn').addEventListener('click', () => openSettings().catch((e) => window.alert(e.message)));
 $('settingsClose').addEventListener('click', () => closeSettings());
 $('settingsCancel').addEventListener('click', () => closeSettings());

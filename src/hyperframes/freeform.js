@@ -247,9 +247,28 @@ export function injectSceneImage(html, image) {
   return `${tag}${clean}`;
 }
 
+/**
+ * When a project photo is assigned, upgrade plain `.asset-img` tags to hero size
+ * (Autogenerate often emits asset-img without hero-asset).
+ */
+export function upgradeAssetImgToHero(html, image) {
+  const clean = String(html || '');
+  if (!image || isEmojiImageRef(image)) return clean;
+  return clean.replace(/<img\b([^>]*?)\bclass=(["'])([^"']*)\2([^>]*)>/gi, (full, pre, q, cls, post) => {
+    const classes = String(cls || '')
+      .split(/\s+/)
+      .filter(Boolean);
+    if (!classes.includes('asset-img')) return full;
+    if (classes.includes('hero-asset') || classes.includes('asset-feature')) return full;
+    classes.push('hero-asset');
+    return `<img${pre}class=${q}${classes.join(' ')}${q}${post}>`;
+  });
+}
+
 export function wrapFreeformBody(html, { sceneId, image } = {}) {
   const injected = injectSceneImage(html, image);
-  const clean = sanitizeSceneHtml(injected);
+  const upgraded = upgradeAssetImgToHero(injected, image);
+  const clean = sanitizeSceneHtml(upgraded);
   if (!clean) {
     return `<h1 class="headline" data-anim="hero">${escAttr(sceneId || 'Scene')}</h1>`;
   }

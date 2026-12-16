@@ -557,6 +557,80 @@ export function cueTargets(layout) {
 }
 
 /**
+ * Make scenes.json keys match script ## ids.
+ * Prefer exact id hits; if counts match, remap 1:1 by order (fixes intro→open drift).
+ */
+export function alignScenesToScriptIds(scenes, scriptIds) {
+  if (!scenes || typeof scenes !== 'object' || Array.isArray(scenes)) return scenes;
+  const scriptList = (scriptIds || []).map((id) => String(id || '').trim()).filter(Boolean);
+  if (!scriptList.length) return scenes;
+  const sceneList = Object.keys(scenes);
+  const exact = {};
+  let hits = 0;
+  for (const id of scriptList) {
+    if (scenes[id]) {
+      exact[id] = scenes[id];
+      hits += 1;
+    }
+  }
+  if (hits === scriptList.length && hits === sceneList.length) return exact;
+  if (scriptList.length === sceneList.length) {
+    const out = {};
+    for (let i = 0; i < scriptList.length; i++) out[scriptList[i]] = scenes[sceneList[i]];
+    return out;
+  }
+  // Unequal counts: keep exact hits, then fill remaining script ids from unused scene values.
+  const usedVals = new Set(Object.keys(exact).map((k) => exact[k]));
+  const unused = sceneList.map((k) => scenes[k]).filter((v) => !usedVals.has(v));
+  let ui = 0;
+  const out = { ...exact };
+  for (const id of scriptList) {
+    if (out[id]) continue;
+    out[id] = unused[ui++] || unused[unused.length - 1] || scenes[sceneList[0]];
+  }
+  return out;
+}
+
+/** Minimal placeholder when script has more ## scenes than scenes.json entries. */
+function stubSceneForId(id) {
+  return {
+    html: `<h1 class="headline">${id}</h1>`,
+    tweens: [],
+  };
+}
+
+/**
+ * Ensure every script ## id has a scenes.json entry (remap by order when needed).
+ * @returns {{ scenes: object, repaired: boolean, repairs: string[] }}
+ */
+export function ensureScenesMatchScript(script, scenes) {
+  const scriptList = (script?.scenes || []).map((s) => s.id).filter(Boolean);
+  const before = Object.keys(scenes || {});
+  const aligned = alignScenesToScriptIds(scenes, scriptList) || {};
+  const repairs = [];
+  if (before.join('\0') !== Object.keys(aligned).join('\0')) {
+    repairs.push(
+      `aligned scenes.json keys to script ## ids (${before.join(', ') || '∅'} → ${scriptList.join(', ')})`,
+    );
+  }
+  // Force-fill any still-missing ids; drop orphans not in script.
+  const values = Object.values(aligned);
+  const next = {};
+  let filled = 0;
+  for (let i = 0; i < scriptList.length; i++) {
+    const id = scriptList[i];
+    if (aligned[id]) {
+      next[id] = aligned[id];
+    } else {
+      next[id] = values[i] || values[values.length - 1] || stubSceneForId(id);
+      filled += 1;
+    }
+  }
+  if (filled) repairs.push(`filled ${filled} missing scene(s) from neighbors/stubs`);
+  return { scenes: next, repaired: repairs.length > 0, repairs };
+}
+
+/**
  * Cross-check script scene ids against scenes.json keys and cue markers.
  */
 export function crossCheck(script, scenes) {

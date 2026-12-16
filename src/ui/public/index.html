@@ -159,6 +159,14 @@
               <button id="generateBtn" type="button" class="secondary" title="Fill script + scenes from the title">
                 Autogenerate
               </button>
+              <button
+                id="reviewHtmlBtn"
+                type="button"
+                class="secondary"
+                title="Compile and preview all free-form HTML screens (final HyperFrames composition — no LLM)"
+              >
+                Review Free-form HTML
+              </button>
               <button id="saveBtn" type="button">Save</button>
               <button id="dryBtn" type="button" class="secondary">Dry-run</button>
               <button id="makeBtn" type="button" class="primary">Make video</button>
@@ -175,7 +183,7 @@
                 type="button"
                 class="secondary"
                 disabled
-                title="Stop Make, Dry-run, or Autogenerate"
+                title="Stop Make, Dry-run, Autogenerate, or Review Free-form HTML"
               >
                 Stop
               </button>
@@ -187,6 +195,8 @@
             Make compiles a <strong>HyperFrames</strong> kinetic film (GSAP motion + narration + transition SFX).
             <strong>Autogenerate</strong> fills <code>script.md</code> + scene content from the title (or
             <code>storyboard.md</code>).
+            <strong>Review Free-form HTML</strong> compiles and previews every free-form HTML screen
+            (final HyperFrames composition — no LLM).
           </p>
 
           <div class="tabs" role="tablist" aria-label="Project files">
@@ -210,6 +220,9 @@
             </button>
             <button type="button" class="tab" role="tab" id="tab-assets" data-tab="assets" aria-controls="panel-assets" aria-selected="false" tabindex="-1">
               Assets
+            </button>
+            <button type="button" class="tab" role="tab" id="tab-music" data-tab="music" aria-controls="panel-music" aria-selected="false" tabindex="-1">
+              Music
             </button>
             <button type="button" class="tab" role="tab" id="tab-chunks" data-tab="chunks" aria-controls="panel-chunks" aria-selected="false" tabindex="-1">
               Chunks
@@ -365,6 +378,43 @@
               </details>
               <h3 class="settings-section">Uploaded photos</h3>
               <ul id="assetsList" class="assets-list" aria-label="Project assets"></ul>
+            </div>
+            <div class="pane tab-panel" role="tabpanel" id="panel-music" data-panel="music" aria-labelledby="tab-music" hidden>
+              <p class="hint">
+                Looping bed under narration. Upload mp3/wav/m4a, set volume, then <strong>Save</strong> and
+                <strong>Make video</strong>. Music ducks softly while speech plays.
+              </p>
+              <div class="assets-toolbar music-toolbar">
+                <label class="toggle-row">
+                  <input id="musicEnabled" type="checkbox" />
+                  Enable background music
+                </label>
+                <label class="secondary assets-upload">
+                  Upload music
+                  <input
+                    id="musicFileInput"
+                    type="file"
+                    accept="audio/mpeg,audio/wav,audio/mp4,audio/aac,audio/ogg,.mp3,.wav,.m4a,.aac,.ogg"
+                    hidden
+                  />
+                </label>
+              </div>
+              <div class="project-fields music-fields">
+                <label for="musicVolume"
+                  >Volume
+                  <input id="musicVolume" type="range" min="0" max="1" step="0.01" value="0.6" />
+                  <span id="musicVolumeVal" class="muted">0.60</span>
+                </label>
+                <label for="musicDuck"
+                  >Duck under narration
+                  <input id="musicDuck" type="range" min="0.05" max="1" step="0.05" value="0.35" />
+                  <span id="musicDuckVal" class="muted">0.35</span>
+                </label>
+              </div>
+              <p id="musicStatus" class="hint muted" role="status"></p>
+              <audio id="musicPreview" controls class="chunk-player" preload="none"></audio>
+              <h3 class="settings-section">Music files</h3>
+              <ul id="musicList" class="assets-list" aria-label="Background music files"></ul>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-chunks" data-panel="chunks" aria-labelledby="tab-chunks" hidden>
               <p class="hint">
@@ -537,6 +587,69 @@
         </div>
       </div>
     </div>
+    <div
+      id="htmlPreviewModal"
+      class="modal hidden"
+      role="dialog"
+      aria-labelledby="htmlPreviewTitle"
+      aria-modal="true"
+    >
+      <div class="modal-card html-preview-card">
+        <div class="modal-head">
+          <h2 id="htmlPreviewTitle">Free-form HTML preview</h2>
+          <button type="button" class="ghost" id="htmlPreviewClose" aria-label="Close preview">
+            Close
+          </button>
+        </div>
+        <div class="modal-body html-preview-body">
+          <p class="hint muted" id="htmlPreviewMeta">
+            Seek scenes to check position, size, and colour. Text was not rewritten.
+          </p>
+          <div class="html-preview-scenes" id="htmlPreviewScenes" role="toolbar" aria-label="Scenes"></div>
+          <div class="html-preview-frame-wrap">
+            <iframe
+              id="htmlPreviewFrame"
+              class="html-preview-frame"
+              title="HyperFrames composition preview"
+              sandbox="allow-scripts allow-same-origin"
+            ></iframe>
+          </div>
+          <div class="html-preview-comment">
+            <label for="htmlPreviewComment"
+              >Comment on <strong id="htmlPreviewSceneLabel">this screen</strong>
+              <textarea
+                id="htmlPreviewComment"
+                rows="3"
+                placeholder="e.g. Headline too large; tighten the card row; more space under the kicker…"
+              ></textarea>
+            </label>
+            <p class="hint muted" id="htmlPreviewCommentHint">
+              Formatting / size / layout only — wording and images stay the same. Saves into Free-form HTML
+              for Make video. After Apply, this screen reloads with the new layout.
+            </p>
+            <div class="html-preview-actions">
+              <button type="button" class="primary" id="htmlPreviewApplyComment">
+                Apply comment
+              </button>
+              <p id="htmlPreviewLlmStatus" class="output-status html-preview-llm-status" role="status">
+                Idle
+              </p>
+            </div>
+            <pre
+              id="htmlPreviewLlmLog"
+              class="html-preview-llm-log muted"
+              aria-live="polite"
+              aria-relevant="additions"
+            ></pre>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="secondary" id="htmlPreviewOpenTab">Open in tab</button>
+          <button type="button" class="primary" id="htmlPreviewDone">Done</button>
+        </div>
+      </div>
+    </div>
+
     <div id="exportSpeechModal" class="modal hidden" role="dialog" aria-labelledby="exportSpeechTitle" aria-modal="true">
       <div class="modal-card make-voice-card">
         <div class="modal-head">

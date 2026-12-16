@@ -31,6 +31,9 @@ export function storyboardChapters(storyboard) {
     if (!m) continue;
     const label = m[1].trim();
     if (!label) continue;
+    // ## instruction is director notes — not a chapter / scene beat.
+    const firstTok = label.split(/\s+/)[0] || '';
+    if (/^(instruction|instructions)$/i.test(firstTok)) continue;
     out.push({ label, id: slugChapterId(label) });
   }
   return out;

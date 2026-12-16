@@ -1,6 +1,6 @@
 /**
  * Build a single mono WAV matching the timeline (lead + voice + hold per scene).
- * Creative visual mode also mixes HyperFrames bundled SFX on cuts/reveals.
+ * Optional: HyperFrames pop/whoosh SFX (opt-in via video.sfx / APEXPLAIN_SFX=1) and looping BGM.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,8 +8,8 @@ import { ApexError } from './errors.js';
 import { TTS_SAMPLE_RATE } from './models.js';
 import { concatAudio, readWav, resampleMono, writeWav } from './wav.js';
 import { voicePaths } from './voice.js';
-import { resolveVisualMode } from './hyperframes/visual.js';
 import { materializeSfx, mixSfxOnto, planCreativeSfx } from './hyperframes/sfx.js';
+import { mixMusicOnto } from './music.js';
 
 /**
  * Concatenate scene voice WAVs with timeline lead/hold gaps.
@@ -77,10 +77,11 @@ export function buildSoundtrack(
   let audio = concatAudio(pieces);
   audio = audio.subarray(0, Math.min(audio.length, totalFrames));
 
+  // Animation pop/whoosh SFX are opt-in only (off by default — narration + BGM stay clear).
   const wantSfx =
-    sfx !== false &&
-    process.env.APEXPLAIN_SFX !== '0' &&
-    resolveVisualMode(project.video) === 'creative';
+    sfx === true ||
+    process.env.APEXPLAIN_SFX === '1' ||
+    project.video?.sfx === true;
 
   if (wantSfx) {
     const cues = planCreativeSfx(timeline);
@@ -88,6 +89,14 @@ export function buildSoundtrack(
     const sfxDir = path.join(project.paths.build, 'sfx');
     const sfxMap = materializeSfx(names, sfxDir, { sampleRate, log });
     audio = mixSfxOnto(audio, sampleRate, cues, sfxMap, { log });
+  }
+
+  const music = project.video?.music;
+  if (music?.file) {
+    audio = mixMusicOnto(audio, sampleRate, project.paths.root, music, {
+      buildDir: project.paths.build,
+      log,
+    });
   }
 
   const out = outFile || path.join(project.paths.build, 'soundtrack.wav');

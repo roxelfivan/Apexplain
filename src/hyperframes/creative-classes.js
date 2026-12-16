@@ -53,6 +53,7 @@ export const FREEFORM_CLASSES = Object.freeze([
   'hero-emoji',
   'asset-img',
   'hero-asset',
+  'asset-feature',
 ]);
 
 /**
@@ -148,7 +149,7 @@ export function freeformPatternGuidance() {
     'Sizes: one hero per scene (headline/big-num). Prefer pattern classes — do not invent giant inline font-size; creative CSS scales type to the frame.',
     'Motion craft: ≥1 tween per spoken sentence (`"sentence":N`) + 2–4 flourishes; titles land then hold (no endless yoyo on hero text); transforms/opacity only; vary eases; avoid identical fade+slide-up on every element.',
     'Reading floor: hold each reveal ≥ max(0.7s, 0.3s×units) until the next reveal — cut on-screen words if the spoken beat is short.',
-    'Photos: when the project has assets/, set "image":"assets/<exact-file>" and include <img class="asset-img" src="./assets/<exact-file>" alt="" /> in html (Make injects from image if html has no img).',
+    'Photos: when the project has assets/, set "image":"assets/<exact-file>" and include <img class="asset-img hero-asset" src="./assets/<exact-file>" alt="" /> in html (Make injects/upgrades to hero-asset if missing). Prefer full-width rows (card-row / gap-row / split / flow-row) so components spread across the safe area — avoid a narrow centered stack.',
   ].join('\n');
 }
 

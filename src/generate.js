@@ -19,6 +19,12 @@ import {
 } from './llm/parse.js';
 import { isCjkLang } from './project.js';
 import {
+  extractStoryboardInstruction,
+  isReservedStoryboardHeading,
+  looksLikeDirectorNotes,
+  repairScriptMarkdown,
+} from './script.js';
+import {
   buildAutogenerateSystemPrompt,
   storyboardRequestsDialogue,
 } from './skill-guidance.js';
@@ -96,6 +102,90 @@ export function storyboardIsActive(text) {
   return substantive.length > 0;
 }
 
+/** Re-insert ## instruction after # title (storyboard keeps director notes for humans). */
+function withInstructionBlock(board, instruction) {
+  const note = String(instruction || '').trim();
+  if (!note) return board;
+  const block = `## instruction\n${note}\n`;
+  const text = String(board || '');
+  const lines = text.split('\n');
+  const titleIdx = lines.findIndex((l) => /^#\s+\S/.test(l.trim()) && !l.trim().startsWith('##'));
+  if (titleIdx >= 0) {
+    const before = lines.slice(0, titleIdx + 1);
+    const after = lines.slice(titleIdx + 1);
+    // Drop a blank line right after title so we control spacing.
+    while (after.length && !after[0].trim()) after.shift();
+    return [...before, '', block.trimEnd(), '', ...after].join('\n').replace(/\n{3,}/g, '\n\n');
+  }
+  return `${block}\n${text}`.replace(/\n{3,}/g, '\n\n');
+}
+
+/**
+ * Preflight: fix storyboard ## syntax BEFORE the LLM runs.
+ * Digests ## instruction (director notes) — not a scene — and scene headings.
+ * @returns {{ storyboard: string, instruction: string, active: boolean, repairs: string[] }}
+ */
+export function prepareAutogenerateStoryboard(raw, { log = () => {} } = {}) {
+  const stripped = normalizeStoryboard(raw);
+  if (!stripped || !storyboardIsActive(stripped)) {
+    return { storyboard: '', instruction: '', active: false, repairs: [] };
+  }
+  const repairs = [];
+  // 1) Pull explicit ## instruction blocks (keep body for the LLM).
+  const extracted = extractStoryboardInstruction(stripped);
+  let instruction = extracted.instruction;
+  let body = extracted.text;
+  if (extracted.instruction) repairs.push(...extracted.repairs);
+
+  // 2) Promote leading casting notes → ## instruction (don't merge into ## open).
+  const lines = body.split('\n');
+  const firstScene = lines.findIndex((l) => /^\s*##\s+\S/.test(l));
+  if (firstScene > 0) {
+    const before = lines.slice(0, firstScene);
+    const lead = before
+      .map((l) => l.trim())
+      .filter((l) => l && !/^#\s+\S/.test(l));
+    const titleLine = before.find((l) => /^#\s+\S/.test(l.trim()) && !l.trim().startsWith('##'));
+    if (looksLikeDirectorNotes(lead.join('\n'))) {
+      const note = lead.join('\n').trim();
+      instruction = instruction ? `${instruction}\n${note}` : note;
+      const rest = lines.slice(firstScene);
+      body = (titleLine ? [titleLine, ''] : []).concat(rest).join('\n');
+      repairs.push('promoted leading casting notes to ## instruction');
+    }
+  }
+
+  // Provisional scene ids — never treat instruction as a scene.
+  const provisional = [];
+  for (const m of body.matchAll(/^##\s+([^\s{#]+)/gm)) {
+    let id = String(m[1] || '').trim();
+    const num = /^scene[-_ ]?(\d+)$/i.exec(id);
+    if (num) id = `scene-${num[1]}`;
+    if (isReservedStoryboardHeading(id)) continue;
+    if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) provisional.push(id);
+  }
+  const { script: repaired, repairs: sceneRepairs, instruction: strippedNote } =
+    repairScriptMarkdown(body, { sceneIds: provisional });
+  if (strippedNote && !instruction) instruction = strippedNote;
+  repairs.push(...sceneRepairs);
+
+  const storyboard = withInstructionBlock(repaired, instruction);
+  if (instruction) {
+    log(`autogenerate: preflight ## instruction (${instruction.split(/\n/).filter(Boolean).length} line(s))`);
+  }
+  if (repairs.length) {
+    log(`autogenerate: preflight storyboard repair (${repairs.join('; ')})`);
+  }
+  // Active = has real scene beats (## instruction alone does not activate storyboard mode).
+  const sceneOnly = extractStoryboardInstruction(storyboard).text;
+  return {
+    storyboard,
+    instruction: String(instruction || '').trim(),
+    active: storyboardIsActive(sceneOnly),
+    repairs,
+  };
+}
+
 /**
  * Build outline beats from ## headings in storyboard.md.
  * Returns null when there are no ## scene headings (caller keeps planOutline).
@@ -111,6 +201,9 @@ export function outlineFromStoryboard(text, { intent, subject, lang } = {}) {
     const headingLine = (nl === -1 ? block : block.slice(0, nl)).trim();
     const body = (nl === -1 ? '' : block.slice(nl + 1)).trim();
     if (!headingLine) continue;
+    const idTok = headingLine.match(/^([A-Za-z0-9][A-Za-z0-9_-]*)\b/);
+    // ## instruction is director notes for Autogenerate — not a scene beat.
+    if (idTok && isReservedStoryboardHeading(idTok[1])) continue;
     blocks.push({ headingLine, body });
   }
   if (!blocks.length) return null;
@@ -126,7 +219,7 @@ export function outlineFromStoryboard(text, { intent, subject, lang } = {}) {
     } else if (idMatch && b.headingLine === idMatch[1]) {
       heading = idMatch[1];
     }
-    if (!id || used.has(id) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) {
+    if (!id || used.has(id) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id) || isReservedStoryboardHeading(id)) {
       id = slugSceneId(heading, used);
     } else {
       used.add(id);
@@ -514,6 +607,8 @@ export function buildExplainerMessages({
   outline,
   lang = 'en',
   storyboard = '',
+  /** Director notes from ## instruction (not a scene). */
+  instruction = '',
   targetSeconds = null,
   assetCatalog = null,
   speakerIds = null,
@@ -523,7 +618,12 @@ export function buildExplainerMessages({
 }) {
   const zh = isCjkLang(lang);
   const boardActive = storyboardIsActive(storyboard);
-  const boardText = boardActive ? normalizeStoryboard(storyboard) : '';
+  // Storyboard in the prompt: scene beats only — instruction is a separate field.
+  const boardExtract = boardActive
+    ? extractStoryboardInstruction(normalizeStoryboard(storyboard))
+    : { text: '', instruction: '' };
+  const boardText = boardExtract.text.trim();
+  const directorNotes = String(instruction || boardExtract.instruction || '').trim();
   /** Empty board → LLM invents the arc (no canned planOutline TOC in the prompt). */
   const flexible = !boardActive;
   const middleCount = flexible
@@ -581,6 +681,7 @@ export function buildExplainerMessages({
   const dialogueRequested =
     speakersConfigured ||
     storyboardRequestsDialogue(boardText) ||
+    storyboardRequestsDialogue(directorNotes) ||
     storyboardRequestsDialogue(topic);
   const ttsEngine = resolveProjectTtsEngine(
     { lang, speakers: speakers && typeof speakers === 'object' ? speakers : null },
@@ -655,7 +756,15 @@ export function buildExplainerMessages({
       `Rotate turns for roughly even line counts — do not limit to a subset. Use only these ids. ` +
       `Vocello stays single-voice (Drama/Kokoro use these assignments).`;
   }
-  if (boardActive) payload.storyboard = boardText;
+  if (boardActive && boardText) payload.storyboard = boardText;
+  if (directorNotes) {
+    payload.instruction = directorNotes;
+    payload.instructionPick =
+      'HARD: obey payload.instruction (casting / director notes from storyboard ## instruction). ' +
+      'Apply roles via ## scene {speaker=id} or @id: lines using Speakers-tab ids. ' +
+      'Do NOT emit ## instruction (or ## instructions) in script.md or exactSpeech — those are not scenes. ' +
+      'scenes.json keys must match real scene ## ids only (e.g. open, cafe, breakup).';
+  }
   const catalog = Array.isArray(assetCatalog) ? assetCatalog.filter(Boolean) : [];
   if (catalog.length) {
     payload.assets = catalog.map((a) => ({
@@ -665,10 +774,11 @@ export function buildExplainerMessages({
     }));
     payload.assetPick = slidesOn
       ? 'Place each listed photo with "image":"assets/<exact-filename>" on the beat/item that best matches its description/tags. ' +
-        'Use only listed filenames — never invent paths. Prefer real photos over emoji when a photo fits. Unused photos are OK.'
+        'Copy filenames EXACTLY from the assets list — same spelling and extension (.jpg vs .png). Never invent or change extensions. Prefer real photos over emoji when a photo fits. Unused photos are OK.'
       : 'Creative free-form: place photos with BOTH "image":"assets/<exact-filename>" AND a visible ' +
-        '<img class="asset-img" src="./assets/<exact-filename>" alt="" /> inside that scene\'s html ' +
-        '(or set image only — Make injects the img). Use only listed filenames; prefer photos over emoji when a photo fits.';
+        '<img class="asset-img hero-asset" src="./assets/<exact-filename>" alt="" /> inside that scene\'s html ' +
+        '(or set image only — Make injects/upgrades to hero-asset). Spread components across the full safe area ' +
+        '(full-width card-row / split / flow-row). Copy filenames EXACTLY from the assets list (keep .jpg/.png/.webp as listed — never invent a different extension). Prefer photos over emoji when a photo fits.';
   }
   const user = JSON.stringify(payload, null, 2);
   let lead = boardActive
@@ -765,7 +875,11 @@ export async function generateExplainer({
   const topic = String(title || 'this topic').trim() || 'this topic';
   const subject = extractSubject(topic);
   const intent = detectIntent(topic);
-  const boardActive = storyboardIsActive(storyboard);
+  // Preflight: normalize storyboard ## syntax + digest ## instruction before outline / LLM.
+  const preparedBoard = prepareAutogenerateStoryboard(storyboard, { log });
+  storyboard = preparedBoard.storyboard;
+  const boardInstruction = preparedBoard.instruction || '';
+  const boardActive = preparedBoard.active;
   const fromBoard = boardActive ? outlineFromStoryboard(storyboard, { intent, subject, lang }) : null;
   // Storyboard ## headings win. Empty board: LLM invents the arc (flexible prompt).
   // Mock/stub still uses planOutline for deterministic offline tests.
@@ -824,7 +938,13 @@ export async function generateExplainer({
         log,
       },
     );
-    return { ...withExact, scenes, assetsAssigned, emojiAssigned };
+    return {
+      ...withExact,
+      scenes,
+      assetsAssigned,
+      emojiAssigned,
+      storyboardText: boardActive ? storyboard : '',
+    };
   }
 
   const settings = loadLlmSettings();
@@ -861,6 +981,7 @@ export async function generateExplainer({
     outline,
     lang,
     storyboard: boardActive ? storyboard : '',
+    instruction: boardInstruction,
     targetSeconds,
     assetCatalog,
     speakerIds,
@@ -1000,6 +1121,8 @@ export async function generateExplainer({
       })),
       notes: parsed.notes,
       storyboard: boardActive,
+      /** Prepared storyboard.md (includes ## instruction when present). */
+      storyboardText: boardActive ? storyboard : '',
       inventArc: flexibleArc && !boardActive,
       assetsAssigned,
       emojiAssigned,
@@ -1061,32 +1184,58 @@ export async function generateExplainer({
 
   let text = await run(messages, { log, settings, maxTokens, signal });
   try {
-    return await ensureSpeakerCast(await pack(parseLlmExplainer(text)), text);
+    const parsed = parseLlmExplainer(text);
+    if (parsed.scriptRepairs?.length) {
+      log(`autogenerate: repaired script.md (${parsed.scriptRepairs.join('; ')})`);
+    }
+    return await ensureSpeakerCast(await pack(parsed), text);
   } catch (first) {
     if (first?.rule === 'speakers_cast') throw first;
-    log(`autogenerate: invalid JSON, retrying (${first.message})`);
+    const isScript =
+      first?.code === 'bad_script' ||
+      first?.code === 'script_scenes' ||
+      String(first?.path || '').startsWith('script.md') ||
+      /script\.md|script has scene|scenes\.json does not|narration must come after/i.test(
+        String(first?.message || ''),
+      );
+    log(
+      `autogenerate: ${isScript ? 'script syntax' : 'invalid JSON'}, retrying (${first.message})`,
+    );
     text = await run(
       [
         ...messages,
         { role: 'assistant', content: String(text || '') },
         {
           role: 'user',
-          content:
-            `The previous reply was invalid (${first.message}). Reply with ONLY one JSON object and nothing else: ` +
-            `{ "script": "<full script.md markdown string>", "scenes": { "<scene-id>": { … } }, "exactSpeech": "<script.md-format string or empty>" }. ` +
-            `CRITICAL: "script" must be a non-empty STRING (the whole narration with ## scene headings), not an object. ` +
-            `Every list item / compare side MUST include string "text" (not only label/title). ` +
-            `Do NOT use <think> or <reasoning> tags — start with { immediately. ` +
-            `If a storyboard was provided, exactSpeech must keep that wording and add pauses/emotions. ` +
-            (speakerIds.length
-              ? `HARD Speakers: script MUST use ## scene {speaker=id} or @id: for EVERY Speakers id (${speakerIds.join(', ')}). `
-              : '') +
-            `Do not echo the outline/speakers request payload. Keep the FULL length budget — do not shorten.`,
+          content: isScript
+            ? `HARD FAIL script.md: ${first.message}. Reply with ONLY one JSON object and nothing else. ` +
+              `Fix "script" so: (1) optional single "# Title" once at the top; (2) every spoken line sits under a "## scene-id" heading; ` +
+              `(3) scene ids are letters/digits/-/_ only (e.g. ## open, ## how-it-works) — no spaces, no "Scene 1", no prose before the first ##; ` +
+              `(4) scenes.json keys MUST match those ## ids. ` +
+              `{ "script": "<full script.md>", "scenes": { "<scene-id>": { … } }, "exactSpeech": "<same format or empty>" }. ` +
+              `Do NOT use <think> tags — start with {. Keep the FULL length budget.` +
+              (speakerIds.length
+                ? ` HARD Speakers: ## scene {speaker=id} or @id: for EVERY Speakers id (${speakerIds.join(', ')}).`
+                : '')
+            : `The previous reply was invalid (${first.message}). Reply with ONLY one JSON object and nothing else: ` +
+              `{ "script": "<full script.md markdown string>", "scenes": { "<scene-id>": { … } }, "exactSpeech": "<script.md-format string or empty>" }. ` +
+              `CRITICAL: "script" must be a non-empty STRING (the whole narration with ## scene headings), not an object. ` +
+              `Every list item / compare side MUST include string "text" (not only label/title). ` +
+              `Do NOT use <think> or <reasoning> tags — start with { immediately. ` +
+              `If a storyboard was provided, exactSpeech must keep that wording and add pauses/emotions. ` +
+              (speakerIds.length
+                ? `HARD Speakers: script MUST use ## scene {speaker=id} or @id: for EVERY Speakers id (${speakerIds.join(', ')}). `
+                : '') +
+              `Do not echo the outline/speakers request payload. Keep the FULL length budget — do not shorten.`,
         },
       ],
       { log, settings, maxTokens, signal },
     );
-    return await ensureSpeakerCast(await pack(parseLlmExplainer(text)), text);
+    const retried = parseLlmExplainer(text);
+    if (retried.scriptRepairs?.length) {
+      log(`autogenerate: repaired script.md (${retried.scriptRepairs.join('; ')})`);
+    }
+    return await ensureSpeakerCast(await pack(retried), text);
   }
 }
 

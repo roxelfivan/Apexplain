@@ -287,7 +287,7 @@ export function buildAutogenerateSystemPrompt({
       ? 'Checklist: SoftIn layout + emoji/assets on every visual point; items≥sentences; motion; returning token; reading floor.'
       : 'Checklist: html+tweens (≥5 middles); no script/button; sentence-locked reveals; motion; reading floor; script narrates visuals.',
     boardActive
-      ? 'Storyboard is authoritative for beat order/ids; still invent visuals per scene.'
+      ? 'Storyboard is authoritative for beat order/ids; still invent visuals per scene. If payload.instruction exists, obey those casting/director notes. Never put ## instruction in script.md.'
       : 'No storyboard: invent the full ## scene arc from the title (topic-specific ids/headings — no canned 值得記住/常見誤解 TOC); invent distinct visuals per scene.',
   ].join('\n');
 

@@ -10,6 +10,8 @@ import {
   checkProjectAssets,
   ensureAssetsDir,
   listAssets,
+  remapToExistingAsset,
+  repairAssetRefs,
   resolveAssetPath,
   writeAssetFile,
 } from '../src/assets.js';
@@ -262,5 +264,35 @@ describe('assignUnusedAssets', () => {
     assert.equal(next.intro.image, 'assets/intro.png');
     assert.ok(assigned.length >= 2);
     assert.ok(next.body.items[0].image === 'assets/extra.png' || next.body.items[1].image === 'assets/extra.png');
+  });
+
+  it('remaps wrong extensions (images.png → images.jpg) and frees broken slots', () => {
+    const dir = tempProject();
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'images.jpg'));
+    fs.copyFileSync(sample, path.join(dir, 'assets', 'images-1.jpg'));
+    const scenes = {
+      open: {
+        html: '<h1 class="headline">O</h1><img class="asset-img" src="./assets/images.png" alt="" />',
+        image: 'assets/images.png',
+        tweens: [],
+      },
+      cafe: { html: '<h1 class="headline">C</h1>', tweens: [] },
+    };
+    assert.equal(remapToExistingAsset(dir, 'assets/images.png'), 'assets/images.jpg');
+    const { scenes: fixed, repairs } = repairAssetRefs(dir, scenes);
+    assert.ok(repairs.length);
+    assert.equal(fixed.open.image, 'assets/images.jpg');
+    assert.match(fixed.open.html, /images\.jpg/);
+    assert.ok(!/images\.png/.test(fixed.open.html));
+
+    const check = checkProjectAssets(dir, scenes);
+    assert.equal(check.scenes.open.image, 'assets/images.jpg');
+
+    const { assigned, scenes: next } = assignUnusedAssets(dir, {
+      open: { html: '<h1 class="headline">O</h1>', image: 'assets/images.png', tweens: [] },
+      cafe: { html: '<h1 class="headline">C</h1>', tweens: [] },
+    }, ['open', 'cafe']);
+    assert.equal(next.open.image, 'assets/images.jpg');
+    assert.ok(assigned.some((a) => a.sceneId === 'cafe') || next.cafe.image);
   });
 });

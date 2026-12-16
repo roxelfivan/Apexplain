@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ApexError, cancelledError } from '../errors.js';
 import { doctor } from '../doctor.js';
 import { generateExplainer, slugifyName } from '../generate.js';
+import { applyHtmlPreviewComment, reviewFreeformHtml } from '../review-html.js';
 import { ensurePhotoFirstImages } from '../llm/parse.js';
 import { initProject } from '../init.js';
 import { llmReady } from '../llm/complete.js';
@@ -55,9 +56,13 @@ import {
 import { assignAssetsWithLlm, tagProjectAssets } from '../asset-tags.js';
 import {
   deleteAssetFile,
+  deleteMusicFile,
   listAssets,
+  listMusicAssets,
   resolveAssetPath,
+  resolveMusicPath,
   writeAssetFile,
+  writeMusicFile,
 } from '../assets.js';
 import { packageVersion, projectPaths, ROOT } from '../paths.js';
 import { loadProject } from '../project.js';
@@ -166,6 +171,12 @@ function contentType(file) {
   if (file.endsWith('.js')) return 'text/javascript; charset=utf-8';
   if (file.endsWith('.mp4')) return 'video/mp4';
   if (file.endsWith('.svg')) return 'image/svg+xml';
+  if (file.endsWith('.png')) return 'image/png';
+  if (file.endsWith('.jpg') || file.endsWith('.jpeg')) return 'image/jpeg';
+  if (file.endsWith('.webp')) return 'image/webp';
+  if (file.endsWith('.gif')) return 'image/gif';
+  if (file.endsWith('.wav')) return 'audio/wav';
+  if (file.endsWith('.mp3')) return 'audio/mpeg';
   return 'application/octet-stream';
 }
 
@@ -699,6 +710,7 @@ async function handleApi(req, res, url) {
         intent,
         assetsAssigned,
         emojiAssigned,
+        storyboardText,
       } = await generateExplainer({
         title,
         lang,
@@ -727,6 +739,13 @@ async function handleApi(req, res, url) {
             : String(exactSpeech) + '\n'
           : '';
       fs.writeFileSync(paths.video, videoText);
+      // Persist preflight-normalized board (## instruction promoted/kept).
+      if (storyboardText != null && String(storyboardText).trim()) {
+        const boardOut = String(storyboardText).endsWith('\n')
+          ? String(storyboardText)
+          : String(storyboardText) + '\n';
+        fs.writeFileSync(paths.storyboard, boardOut);
+      }
       fs.writeFileSync(paths.script, script.endsWith('\n') ? script : script + '\n');
       fs.writeFileSync(paths.scenes, scenesText);
       if (exactSpeechText) {
@@ -763,6 +782,167 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ...result, logs });
     }
 
+    // Review Free-form HTML: polish formatting (LLM) + compile HyperFrames preview.
+    const reviewHtmlStream = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/review-html-stream$/,
+    );
+    if (reviewHtmlStream && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(reviewHtmlStream[1]));
+      const body = await readBody(req).catch(() => ({}));
+      const ac = new AbortController();
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
+      };
+      res.on('close', onDisconnect);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (res.socket) res.socket.setNoDelay(true);
+      const send = (event, data) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
+      };
+      const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
+        send('log', { line: String(line) });
+        await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
+      };
+      send('status', { state: 'started' });
+      try {
+        const result = await reviewFreeformHtml(dir, {
+          log: logLine,
+          signal: ac.signal,
+          polish: body?.polish !== false,
+        });
+        send('status', { state: 'done' });
+        send('done', result);
+      } catch (err) {
+        const cancelled =
+          err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'Review Free-form HTML stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // Apply a user comment to one free-form scene, then recompile preview.
+    const reviewHtmlComment = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/review-html-comment-stream$/,
+    );
+    if (reviewHtmlComment && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(reviewHtmlComment[1]));
+      const body = await readBody(req).catch(() => ({}));
+      const ac = new AbortController();
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
+      };
+      res.on('close', onDisconnect);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (res.socket) res.socket.setNoDelay(true);
+      const send = (event, data) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
+      };
+      const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
+        send('log', { line: String(line) });
+        await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
+      };
+      send('status', { state: 'started' });
+      try {
+        const result = await applyHtmlPreviewComment(dir, {
+          sceneId: body?.sceneId,
+          comment: body?.comment,
+          log: logLine,
+          signal: ac.signal,
+        });
+        send('status', { state: 'done' });
+        send('done', result);
+      } catch (err) {
+        const cancelled =
+          err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'HTML comment apply stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    const htmlPreview = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/html-preview(?:\/(.*))?$/,
+    );
+    if (htmlPreview && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(htmlPreview[1]));
+      const rel = decodeURIComponent(htmlPreview[2] || 'index.html').replace(/^\/+/, '');
+      if (!rel || rel.includes('..') || path.isAbsolute(rel)) {
+        return sendJson(res, 400, { error: 'bad preview path', code: 'bad_path' });
+      }
+      const root = path.join(dir, 'build', 'hyperframes');
+      const file = path.join(root, rel);
+      if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        return sendJson(res, 404, { error: 'preview not found', code: 'missing_preview' });
+      }
+      res.writeHead(200, {
+        'Content-Type': contentType(file),
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+
     // Streaming Autogenerate (live progress + model thinking in Output).
     const generateStream = url.pathname.match(/^\/api\/projects\/([^/]+)\/generate-stream$/);
     if (generateStream && req.method === 'POST') {
@@ -770,7 +950,9 @@ async function handleApi(req, res, url) {
       const body = await readBody(req);
       const ac = new AbortController();
       const onDisconnect = () => {
-        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+        // Abort without a reason object — ApexError as reason caused uncaught
+        // undici rejections that killed the UI process.
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
       };
       res.on('close', onDisconnect);
       res.writeHead(200, {
@@ -871,20 +1053,29 @@ async function handleApi(req, res, url) {
           body.exactSpeech.endsWith('\n') ? body.exactSpeech : body.exactSpeech + '\n',
         );
       }
+      let photoFirstFilled = 0;
       if (body.scenes != null) {
         let scenesObj = JSON.parse(body.scenes);
         const filled = ensurePhotoFirstImages(scenesObj);
         scenesObj = filled.scenes;
+        photoFirstFilled = filled.filled || 0;
         const scenesText = JSON.stringify(scenesObj, null, 2) + '\n';
         fs.writeFileSync(paths.scenes, scenesText);
-        if (filled.filled) {
-          // Return repaired scenes so the editor stays in sync with disk.
-          loadProject(dir);
-          return sendJson(res, 200, { ok: true, scenes: scenesText, photoFirstFilled: filled.filled });
-        }
       }
-      // Validate after write.
+      // Validate after write (also auto-aligns scenes.json keys to script ## ids).
       loadProject(dir);
+      const scenesOnDisk = fs.readFileSync(paths.scenes, 'utf8');
+      const scenesChanged =
+        body.scenes == null ||
+        String(body.scenes).trim() !== scenesOnDisk.trim() ||
+        photoFirstFilled > 0;
+      if (scenesChanged) {
+        return sendJson(res, 200, {
+          ok: true,
+          scenes: scenesOnDisk,
+          photoFirstFilled: photoFirstFilled || undefined,
+        });
+      }
       return sendJson(res, 200, { ok: true });
     }
 
@@ -913,7 +1104,9 @@ async function handleApi(req, res, url) {
       // Only treat response close as cancel — req 'close' fires after the POST body
       // is fully read and would abort Make immediately.
       const onDisconnect = () => {
-        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+        // Abort without a reason object — ApexError as reason caused uncaught
+        // undici rejections that killed the UI process.
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
       };
       res.on('close', onDisconnect);
       res.writeHead(200, {
@@ -1092,7 +1285,7 @@ async function handleApi(req, res, url) {
       const { catalog } = await tagProjectAssets(dir, {
         log: (line) => logs.push(String(line)),
       });
-      const { scenes, assigned, source } = await assignAssetsWithLlm(dir, project.scenes, {
+      const { scenes, assigned, source, repairs } = await assignAssetsWithLlm(dir, project.scenes, {
         catalog,
         scriptIds,
         log: (line) => logs.push(String(line)),
@@ -1104,6 +1297,7 @@ async function handleApi(req, res, url) {
         ok: true,
         assigned,
         source: source || null,
+        repairs: repairs || [],
         scenes: scenesText,
         logs,
       });
@@ -1138,6 +1332,70 @@ async function handleApi(req, res, url) {
       const dir = projectDir(decodeURIComponent(assetFile[1]));
       const filename = decodeURIComponent(assetFile[2]);
       deleteAssetFile(dir, filename);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const musicList = url.pathname.match(/^\/api\/projects\/([^/]+)\/music$/);
+    if (musicList && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(musicList[1]));
+      const files = listMusicAssets(dir);
+      return sendJson(res, 200, {
+        ok: true,
+        music: files.map((filename) => ({
+          filename,
+          relative: `assets/${filename}`,
+        })),
+      });
+    }
+
+    if (musicList && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(musicList[1]));
+      const body = await readBody(req);
+      const filename = body.filename;
+      const b64 = body.data;
+      if (typeof b64 !== 'string' || !b64) {
+        throw new ApexError('upload needs filename + base64 data', {
+          code: 'bad_asset',
+          path: 'data',
+          rule: 'required',
+        });
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      const saved = writeMusicFile(dir, filename, buffer);
+      return sendJson(res, 200, { ok: true, ...saved });
+    }
+
+    const musicFile = url.pathname.match(/^\/api\/projects\/([^/]+)\/music\/([^/]+)$/);
+    if (musicFile && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(musicFile[1]));
+      const filename = decodeURIComponent(musicFile[2]);
+      const resolved = resolveMusicPath(dir, `assets/${path.basename(filename)}`);
+      if (!fs.existsSync(resolved.abs)) {
+        return sendJson(res, 404, { ok: false, error: 'music not found' });
+      }
+      const ext = path.extname(resolved.filename).toLowerCase();
+      const type =
+        ext === '.wav'
+          ? 'audio/wav'
+          : ext === '.m4a' || ext === '.aac'
+            ? 'audio/mp4'
+            : ext === '.ogg'
+              ? 'audio/ogg'
+              : 'audio/mpeg';
+      const stat = fs.statSync(resolved.abs);
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(resolved.abs).pipe(res);
+      return;
+    }
+
+    if (musicFile && req.method === 'DELETE') {
+      const dir = projectDir(decodeURIComponent(musicFile[1]));
+      const filename = decodeURIComponent(musicFile[2]);
+      deleteMusicFile(dir, filename);
       return sendJson(res, 200, { ok: true });
     }
 
@@ -1346,7 +1604,9 @@ async function handleApi(req, res, url) {
       const body = await readBody(req).catch(() => ({}));
       const ac = new AbortController();
       const onDisconnect = () => {
-        if (!res.writableEnded && !ac.signal.aborted) ac.abort(cancelledError());
+        // Abort without a reason object — ApexError as reason caused uncaught
+        // undici rejections that killed the UI process.
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
       };
       res.on('close', onDisconnect);
       res.writeHead(200, {
@@ -1465,6 +1725,25 @@ function serveStatic(req, res, url) {
  */
 export function startUi({ port = 3847, host = '127.0.0.1' } = {}) {
   fs.mkdirSync(videosRoot(), { recursive: true });
+
+  // Client disconnect → AbortController.abort() can leave undici fetch rejections
+  // unhandled and kill the UI process. Swallow only abort/cancel noise.
+  if (!globalThis.__apexplainUiAbortGuard) {
+    globalThis.__apexplainUiAbortGuard = true;
+    process.on('unhandledRejection', (reason) => {
+      const name = reason?.name || reason?.constructor?.name || '';
+      const code = reason?.code || '';
+      if (
+        name === 'AbortError' ||
+        code === 'ABORT_ERR' ||
+        code === 'cancelled' ||
+        /aborted|AbortError/i.test(String(reason?.message || reason || ''))
+      ) {
+        return;
+      }
+      console.error('[ui] unhandledRejection:', reason);
+    });
+  }
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${host}:${port}`);

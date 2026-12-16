@@ -112,6 +112,20 @@ describe('parse LLM explainer JSON', () => {
     assert.throws(() => parseLlmExplainer('{"scenes":{}}'), /missing string "script"/);
   });
 
+  it('auto-repairs script prose before first scene heading', () => {
+    const payload = {
+      script: `Here is the narrated script for you:\n\n# Cats\n\n## open\n[#hook] Hello.\n\n## close\n[#close] Bye.\n`,
+      scenes: {
+        open: { layout: 'title', title: 'Cats', subtitle: 'Hello' },
+        close: { layout: 'title', title: 'Bye', subtitle: 'Thanks' },
+      },
+    };
+    const parsed = parseLlmExplainer(JSON.stringify(payload));
+    assert.match(parsed.script, /## open/);
+    assert.ok(parsed.scriptRepairs?.length);
+    assert.equal(parsed.scenes.open.layout, 'title');
+  });
+
   it('does not treat nested motion {fade,slidePx,stagger} as the explainer root', () => {
     // Truncated outer payload: only nested motion objects remain parseable.
     const truncated =

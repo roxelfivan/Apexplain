@@ -38,7 +38,7 @@ Settings → **Voice clone** (requires Drama as the narration engine for that la
 |---------|---------|
 | **Default narrator** | `none` (model default), **MTR Cantonese**, **林雪**, or any imported library id |
 | **Library** | Import short WAV/MP3/M4A + **exact transcript** + name (≤12 custom voices). Preview / rename / delete. Cached under `~/.cache/apexplain/voices/<id>/` (mono 44.1 kHz). Prefer ~2–30 s clips. |
-| **Built-in Fish clones** | **MTR Cantonese** (`cd860b06748049c190fd0a6d2d92aeb6`) and **林雪** (`a9237c8735574944a617e372b0edd61e`) — each sample fetched once into `~/.cache/apexplain/voices/<id>/`. |
+| **Built-in Fish clones** | **MTR Cantonese**, **林雪**, **香港少女** (`hk-shaonv`), **嘉岚3.0** (`jia-lan`), **千早爱音** (`chihaya-anon`) — each sample fetched once into `~/.cache/apexplain/voices/<id>/`. |
 
 `tts.json` keeps `drama.voice` (active id) and `drama.voices` (user imports: `{ label, refAudio, refText }`).
 
@@ -68,14 +68,14 @@ Use the toolbar **Export WAV** button or `apexplain export <dir> --wav` (optiona
 
 The **Chunks** tab lists TTS takes after Make (listen / recreate / replace). Recreate can override Drama language, emotion, and voice clone; Replace may edit spoken text and sync `script.md` (keeps `speakerId`). Make **reuses** on-disk voice by default; the Make modal offers recreate-all (`--force`). **Stop** cancels an in-flight Make.
 
-### Built-in Cantonese clones (MTR / 林雪)
+### Built-in Fish clones (MTR / 林雪 / 香港少女 / 嘉岚 / 千早爱音)
 
 1. Install Drama weights + mlx-audio (`npm run setup:drama`, Python 3.12).
 2. Settings → **Narration** → **zh-HK — engine** → `drama` (or use Drama for en / zh-CN).
-3. Settings → **Voice clone** → default narrator **MTR Cantonese** or **林雪** → Save.
+3. Settings → **Voice clone** → default narrator **MTR Cantonese**, **林雪**, **香港少女**, **嘉岚3.0**, or **千早爱音** → Save.
 4. Make a project. Apexplain passes local `ref_audio` + `ref_text` to mlx-audio (in-process or via `npm run drama:serve` if that URL is healthy).
 
-The first run may fetch the public Fish library sample once into `~/.cache/apexplain/voices/mtr-cantonese/` or `…/lam-suet/`; afterward cloning is offline. Import custom clips in **Voice clone**, or override with `APEXPLAIN_DRAMA_REF_AUDIO` / `APEXPLAIN_DRAMA_REF_TEXT` for the active resolve.
+The first run may fetch the public Fish library sample once into `~/.cache/apexplain/voices/<id>/` (e.g. `mtr-cantonese`, `lam-suet`, `hk-shaonv`, `jia-lan`, `chihaya-anon`); afterward cloning is offline. Import custom clips in **Voice clone**, or override with `APEXPLAIN_DRAMA_REF_AUDIO` / `APEXPLAIN_DRAMA_REF_TEXT` for the active resolve.
 
 ## TTS engines (on demand)
 

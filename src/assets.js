@@ -9,7 +9,9 @@ import { projectPaths } from './paths.js';
 import { isEmojiImageRef, resolveTwemojiRef } from './twemoji.js';
 
 export const ASSET_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.svg']);
+export const ASSET_MUSIC_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg']);
 export const ASSET_MAX_BYTES = 10 * 1024 * 1024;
+export const ASSET_MUSIC_MAX_BYTES = 40 * 1024 * 1024;
 
 /** Relative path form: assets/<filename> */
 const REL_RE = /^assets\/([^/]+)$/;
@@ -92,7 +94,7 @@ export function resolveAssetPath(projectRoot, relative) {
   return { abs, filename, relative: `assets/${filename}` };
 }
 
-export function listAssets(projectRoot) {
+function listAssetFiles(projectRoot, exts) {
   const { assets } = projectPaths(projectRoot);
   if (!fs.existsSync(assets)) return [];
   return fs
@@ -100,7 +102,7 @@ export function listAssets(projectRoot) {
     .filter((name) => {
       if (name.startsWith('.')) return false;
       const ext = path.extname(name).toLowerCase();
-      if (!ASSET_IMAGE_EXTS.has(ext)) return false;
+      if (!exts.has(ext)) return false;
       try {
         return fs.statSync(path.join(assets, name)).isFile();
       } catch {
@@ -108,6 +110,77 @@ export function listAssets(projectRoot) {
       }
     })
     .sort();
+}
+
+/** Image files only (photos for scenes). */
+export function listAssets(projectRoot) {
+  return listAssetFiles(projectRoot, ASSET_IMAGE_EXTS);
+}
+
+/** Audio files under assets/ for background music. */
+export function listMusicAssets(projectRoot) {
+  return listAssetFiles(projectRoot, ASSET_MUSIC_EXTS);
+}
+
+/**
+ * Resolve music path under assets/ (audio extensions only).
+ * @returns {{ abs: string, filename: string, relative: string }}
+ */
+export function resolveMusicPath(projectRoot, relative) {
+  if (relative == null || typeof relative !== 'string' || !relative.trim()) {
+    throw new ApexError(`music path must be a non-empty string`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'nonempty',
+      hint: 'Use "assets/bed.mp3".',
+    });
+  }
+  const rel = relative.trim().replace(/\\/g, '/');
+  const m = REL_RE.exec(rel);
+  if (!m) {
+    throw new ApexError(`music must look like "assets/filename.ext"`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'asset_path',
+      hint: `Use assets/name.ext — ${[...ASSET_MUSIC_EXTS].join(', ')}.`,
+    });
+  }
+  const filename = m[1];
+  if (filename === '.' || filename === '..' || filename.includes('\0')) {
+    throw new ApexError(`invalid music filename`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'asset_path',
+    });
+  }
+  const ext = path.extname(filename).toLowerCase();
+  if (!ASSET_MUSIC_EXTS.has(ext)) {
+    throw new ApexError(`unsupported music type "${ext || '(none)'}"`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'asset_type',
+      hint: `Use one of: ${[...ASSET_MUSIC_EXTS].join(', ')}.`,
+    });
+  }
+  const { root, assets } = projectPaths(projectRoot);
+  const abs = path.resolve(assets, filename);
+  const assetsRoot = path.resolve(assets) + path.sep;
+  if (!abs.startsWith(assetsRoot) && abs !== path.resolve(assets)) {
+    throw new ApexError(`music path escapes assets/`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'asset_path',
+    });
+  }
+  const projectAbs = path.resolve(root) + path.sep;
+  if (!abs.startsWith(projectAbs)) {
+    throw new ApexError(`music path escapes project`, {
+      code: 'bad_asset',
+      path: 'music',
+      rule: 'asset_path',
+    });
+  }
+  return { abs, filename, relative: `assets/${filename}` };
 }
 
 /**
@@ -172,11 +245,169 @@ export function collectImageRefs(scenes) {
   return refs;
 }
 
+/** True when relative resolves to an on-disk project photo (not emoji). */
+export function projectAssetExists(projectRoot, relative) {
+  try {
+    const r = resolveAssetPath(projectRoot, relative);
+    if (r.kind === 'emoji') return true;
+    return fs.existsSync(r.abs) && fs.statSync(r.abs).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Map a missing/wrong-extension ref onto a real assets/ file by stem.
+ * e.g. assets/images.png → assets/images.jpg when only .jpg exists.
+ * @returns {string|null} corrected `assets/<file>` or null if no match
+ */
+export function remapToExistingAsset(projectRoot, relative) {
+  const raw = String(relative || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+  if (!raw || isEmojiImageRef(raw)) return null;
+  if (projectAssetExists(projectRoot, raw.startsWith('assets/') ? raw : `assets/${path.basename(raw)}`)) {
+    try {
+      return resolveAssetPath(
+        projectRoot,
+        raw.startsWith('assets/') ? raw : `assets/${path.basename(raw)}`,
+      ).relative;
+    } catch {
+      /* fall through */
+    }
+  }
+  const want = path.basename(raw);
+  const stem = path.basename(want, path.extname(want)).toLowerCase();
+  if (!stem) return null;
+  const files = listAssets(projectRoot);
+  const exact = files.find((f) => f.toLowerCase() === want.toLowerCase());
+  if (exact) return `assets/${exact}`;
+  const byStem = files.filter(
+    (f) => path.basename(f, path.extname(f)).toLowerCase() === stem,
+  );
+  if (!byStem.length) return null;
+  // Prefer the uploaded extension order from listAssets (sorted); jpg before png alphabetically...
+  // Prefer matching common photo types when LLM invented .png for a .jpg stem.
+  const prefer = ['.jpg', '.jpeg', '.webp', '.png', '.svg'];
+  byStem.sort(
+    (a, b) =>
+      prefer.indexOf(path.extname(a).toLowerCase()) - prefer.indexOf(path.extname(b).toLowerCase()) ||
+      a.localeCompare(b),
+  );
+  return `assets/${byStem[0]}`;
+}
+
+function rewriteHtmlAssetFilename(html, fromFile, toFile) {
+  if (!html || !fromFile || !toFile || fromFile === toFile) return html;
+  const esc = String(fromFile).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return String(html).replace(
+    new RegExp(`((?:\\./)?assets/)${esc}`, 'gi'),
+    `$1${toFile}`,
+  );
+}
+
+/**
+ * Fix LLM-invented asset paths (wrong extension / casing) against files on disk.
+ * @param {{ clearMissing?: boolean }} [opts] When true (default for assign), drop
+ *   unmapped refs so empty slots can refill. Make/check uses clearMissing:false.
+ * @returns {{ scenes: object, repairs: string[] }}
+ */
+export function repairAssetRefs(projectRoot, scenes, { clearMissing = true } = {}) {
+  const next = structuredClone(scenes || {});
+  const repairs = [];
+  if (!projectRoot || !next || typeof next !== 'object') {
+    return { scenes: next, repairs };
+  }
+
+  const fixRel = (rel, where) => {
+    if (rel == null || rel === '') return rel;
+    const s = String(rel).trim();
+    if (!s || isEmojiImageRef(s)) return s;
+    if (projectAssetExists(projectRoot, s)) {
+      try {
+        return resolveAssetPath(projectRoot, s).relative;
+      } catch {
+        return s;
+      }
+    }
+    const mapped = remapToExistingAsset(projectRoot, s);
+    if (mapped) {
+      repairs.push(`${where}: ${s} → ${mapped}`);
+      return mapped;
+    }
+    if (clearMissing) {
+      repairs.push(`${where}: cleared missing ${s}`);
+      return undefined;
+    }
+    return s;
+  };
+
+  for (const [id, scene] of Object.entries(next)) {
+    if (!scene || typeof scene !== 'object') continue;
+    if (scene.image != null) {
+      const fixed = fixRel(scene.image, `${id}/image`);
+      if (fixed === undefined) delete scene.image;
+      else scene.image = fixed;
+    }
+    if (Array.isArray(scene.items)) {
+      scene.items.forEach((it, i) => {
+        if (!it || it.image == null) return;
+        const fixed = fixRel(it.image, `${id}/items/${i}/image`);
+        if (fixed === undefined) delete it.image;
+        else it.image = fixed;
+      });
+    }
+    for (const side of ['left', 'right']) {
+      if (!scene[side] || scene[side].image == null) continue;
+      const fixed = fixRel(scene[side].image, `${id}/${side}/image`);
+      if (fixed === undefined) delete scene[side].image;
+      else scene[side].image = fixed;
+    }
+    if (typeof scene.html === 'string' && scene.html.trim()) {
+      let html = scene.html;
+      for (const rel of harvestAssetSrcsFromHtml(html)) {
+        if (projectAssetExists(projectRoot, rel)) continue;
+        const mapped = remapToExistingAsset(projectRoot, rel);
+        const fromFile = path.basename(rel);
+        if (mapped) {
+          const toFile = path.basename(mapped);
+          html = rewriteHtmlAssetFilename(html, fromFile, toFile);
+          repairs.push(`${id}/html: ${rel} → ${mapped}`);
+        } else if (clearMissing) {
+          // Drop broken img tags that point at missing files.
+          const esc = fromFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          html = html.replace(
+            new RegExp(`<img\\b[^>]*\\bsrc\\s*=\\s*(['"])(?:\\./)?assets/${esc}\\1[^>]*>`, 'gi'),
+            '',
+          );
+          repairs.push(`${id}/html: removed missing ${rel}`);
+        }
+      }
+      scene.html = html;
+      // Keep free-form html in sync when we fixed the JSON image field.
+      if (scene.image && String(scene.html || '').trim()) {
+        const file = path.basename(String(scene.image));
+        if (!harvestAssetSrcsFromHtml(scene.html).some((r) => path.basename(r) === file)) {
+          scene.html = injectSceneImage(scene.html, scene.image);
+        }
+      }
+    }
+  }
+  return { scenes: next, repairs };
+}
+
 /**
  * Ensure every referenced asset file exists on disk.
+ * Auto-repairs wrong extensions (images.png → images.jpg) when a stem match exists.
+ * @returns {{ ok: true, count: number, scenes: object, repairs: string[] }}
  */
 export function checkProjectAssets(projectRoot, scenes) {
-  const refs = collectImageRefs(scenes);
+  // Remap wrong extensions; do not silently drop truly missing files.
+  const { scenes: fixed, repairs } = repairAssetRefs(projectRoot, scenes, {
+    clearMissing: false,
+  });
+  const refs = collectImageRefs(fixed);
   for (const ref of refs) {
     let resolved;
     try {
@@ -192,6 +423,7 @@ export function checkProjectAssets(projectRoot, scenes) {
       }
       throw e;
     }
+    if (resolved.kind === 'emoji') continue;
     if (!fs.existsSync(resolved.abs) || !fs.statSync(resolved.abs).isFile()) {
       throw new ApexError(`missing asset file "${resolved.relative}"`, {
         code: 'bad_asset',
@@ -201,7 +433,7 @@ export function checkProjectAssets(projectRoot, scenes) {
       });
     }
   }
-  return { ok: true, count: refs.length };
+  return { ok: true, count: refs.length, scenes: fixed, repairs };
 }
 
 export function sceneImageSlots(scene, sceneId) {
@@ -292,14 +524,27 @@ export function parseSlotKey(key, sceneId) {
  * Local heuristic: match basename to scene id, then fill empty slots in order.
  * Mutates a deep clone of scenes; returns { scenes, assigned }.
  */
+/** Slot is empty, or points at a missing/wrong-ext project file. */
+export function slotNeedsProjectImage(projectRoot, scene, slot) {
+  const img = getSlotImage(scene, slot);
+  if (img == null || img === '') return true;
+  if (isEmojiImageRef(String(img))) return false;
+  return !projectAssetExists(projectRoot, img);
+}
+
 export function assignUnusedAssets(projectRoot, scenes, scriptSceneIds = null) {
+  const repaired = repairAssetRefs(projectRoot, scenes);
   const files = listAssets(projectRoot);
-  const next = structuredClone(scenes);
+  const next = repaired.scenes;
   const used = new Set(
     collectImageRefs(next)
       .map((r) => {
         try {
-          return resolveAssetPath(projectRoot, r.relative).filename;
+          const resolved = resolveAssetPath(projectRoot, r.relative);
+          if (resolved.kind === 'emoji') return null;
+          // Only count files that actually exist — invented .png must not block .jpg.
+          if (!projectAssetExists(projectRoot, resolved.relative)) return null;
+          return resolved.filename;
         } catch {
           return null;
         }
@@ -317,7 +562,7 @@ export function assignUnusedAssets(projectRoot, scenes, scriptSceneIds = null) {
     if (!next[stem]) continue;
     const scene = next[stem];
     const slots = sceneImageSlots(scene, stem);
-    const empty = slots.find((s) => !getSlotImage(scene, s));
+    const empty = slots.find((s) => slotNeedsProjectImage(projectRoot, scene, s));
     if (!empty) continue;
     const relative = `assets/${file}`;
     setSlotImage(scene, empty, relative);
@@ -330,14 +575,19 @@ export function assignUnusedAssets(projectRoot, scenes, scriptSceneIds = null) {
   for (const id of ids) {
     if (!next[id]) continue;
     for (const slot of sceneImageSlots(next[id], id)) {
-      if (!getSlotImage(next[id], slot)) emptySlots.push(slot);
+      if (slotNeedsProjectImage(projectRoot, next[id], slot)) emptySlots.push(slot);
     }
   }
 
   let si = 0;
   for (const file of files) {
     if (used.has(file)) continue;
-    while (si < emptySlots.length && getSlotImage(next[emptySlots[si].sceneId], emptySlots[si])) si++;
+    while (
+      si < emptySlots.length &&
+      !slotNeedsProjectImage(projectRoot, next[emptySlots[si].sceneId], emptySlots[si])
+    ) {
+      si++;
+    }
     if (si >= emptySlots.length) break;
     const slot = emptySlots[si++];
     const relative = `assets/${file}`;
@@ -346,10 +596,10 @@ export function assignUnusedAssets(projectRoot, scenes, scriptSceneIds = null) {
     assigned.push({ file, sceneId: slot.sceneId, slot, relative });
   }
 
-  return { scenes: next, assigned };
+  return { scenes: next, assigned, repairs: repaired.repairs };
 }
 
-export function sanitizeUploadFilename(name) {
+function sanitizeFilenameWithExts(name, exts, kindLabel) {
   const base = path.basename(String(name || '')).replace(/[^\w.\-]+/g, '_');
   if (!base || base === '.' || base === '..') {
     throw new ApexError('invalid upload filename', {
@@ -359,19 +609,27 @@ export function sanitizeUploadFilename(name) {
     });
   }
   const ext = path.extname(base).toLowerCase();
-  if (!ASSET_IMAGE_EXTS.has(ext)) {
-    throw new ApexError(`unsupported image type "${ext || '(none)'}"`, {
+  if (!exts.has(ext)) {
+    throw new ApexError(`unsupported ${kindLabel} type "${ext || '(none)'}"`, {
       code: 'bad_asset',
       path: 'filename',
       rule: 'asset_type',
-      hint: `Use one of: ${[...ASSET_IMAGE_EXTS].join(', ')}.`,
+      hint: `Use one of: ${[...exts].join(', ')}.`,
     });
   }
   return base;
 }
 
-export function writeAssetFile(projectRoot, filename, buffer) {
-  const safe = sanitizeUploadFilename(filename);
+export function sanitizeUploadFilename(name) {
+  return sanitizeFilenameWithExts(name, ASSET_IMAGE_EXTS, 'image');
+}
+
+export function sanitizeMusicUploadFilename(name) {
+  return sanitizeFilenameWithExts(name, ASSET_MUSIC_EXTS, 'music');
+}
+
+function writeAssetBuffer(projectRoot, filename, buffer, { sanitize, maxBytes }) {
+  const safe = sanitize(filename);
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw new ApexError('empty upload body', {
       code: 'bad_asset',
@@ -379,8 +637,8 @@ export function writeAssetFile(projectRoot, filename, buffer) {
       rule: 'nonempty',
     });
   }
-  if (buffer.length > ASSET_MAX_BYTES) {
-    throw new ApexError(`file too large (max ${ASSET_MAX_BYTES} bytes)`, {
+  if (buffer.length > maxBytes) {
+    throw new ApexError(`file too large (max ${maxBytes} bytes)`, {
       code: 'bad_asset',
       path: 'data',
       rule: 'asset_size',
@@ -392,8 +650,28 @@ export function writeAssetFile(projectRoot, filename, buffer) {
   return { filename: safe, relative: `assets/${safe}`, bytes: buffer.length };
 }
 
+export function writeAssetFile(projectRoot, filename, buffer) {
+  return writeAssetBuffer(projectRoot, filename, buffer, {
+    sanitize: sanitizeUploadFilename,
+    maxBytes: ASSET_MAX_BYTES,
+  });
+}
+
+export function writeMusicFile(projectRoot, filename, buffer) {
+  return writeAssetBuffer(projectRoot, filename, buffer, {
+    sanitize: sanitizeMusicUploadFilename,
+    maxBytes: ASSET_MUSIC_MAX_BYTES,
+  });
+}
+
 export function deleteAssetFile(projectRoot, filename) {
   const resolved = resolveAssetPath(projectRoot, `assets/${path.basename(filename)}`);
+  if (fs.existsSync(resolved.abs)) fs.unlinkSync(resolved.abs);
+  return { ok: true, filename: resolved.filename };
+}
+
+export function deleteMusicFile(projectRoot, filename) {
+  const resolved = resolveMusicPath(projectRoot, `assets/${path.basename(filename)}`);
   if (fs.existsSync(resolved.abs)) fs.unlinkSync(resolved.abs);
   return { ok: true, filename: resolved.filename };
 }

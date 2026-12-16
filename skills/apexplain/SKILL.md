@@ -31,17 +31,17 @@ In a checkout: `node bin/apexplain.js …`.
 - **zh-CN:** Mandarin Simplified on-screen; **Drama** only (`voice`: `drama`)
 - **Drama 3 MLX** ([mlx-community/fish-audio-drama-3-4bit](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit), ~22 GB): `npm run setup:drama` + `pip install -U "mlx-audio>=0.6.2"` (Python 3.12, Apple Silicon, ~30 GB RAM peak). Make runs MLX in-process; optional `npm run drama:serve` for HTTP.
   - Settings tabs: Autogenerate | Narration | **Voice clone** | Models — see `docs/settings.md`
-  - **Voice clone library:** default narrator (`none` / **MTR Cantonese** / **林雪** / imported ids); import WAV+transcript under `~/.cache/apexplain/voices/<id>/` (≤12 customs)
+  - **Voice clone library:** default narrator (`none` / **MTR Cantonese** / **林雪** / **香港少女** / **嘉岚3.0** / **千早爱音** / imported ids); import WAV+transcript under `~/.cache/apexplain/voices/<id>/` (≤12 customs)
   - **Multi-speaker (Kokoro + Drama):** map ids in `video.json` `speakers` (**Speakers** tab); `## scene {speaker=id}` or line `@id: …` (not Fish `<|speaker:N|>` tags). Autogenerate **always** casts **all** Speakers-tab ids into `script.md` with roughly even turns when any Speakers are listed — not a host/guest-only subset. Vocello stays single-voice (Drama/Kokoro use these assignments; Vocello ignores ids for TTS). Chunks Recreate can override voice/speaker.
   - Weights on-demand: install Kokoro, Vocello, Drama, or any combination
 
 ## Files
 
-- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below)
-- `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
+- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below), optional **`music`** `{ "file":"assets/bed.mp3", "volume":0.6, "loop":true, "duck":0.35 }` (UI **Music** tab; loops under VO). Creative pop/whoosh SFX are off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable)
+- `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. Optional `## instruction` block (before `## open`) holds casting/director notes for the Autogenerate AI only — not a scene and never copied into `script.md` / `scenes.json`. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them). Used by **Make video**.
 - `exact-speech.md` — optional; same format as `script.md`. Autogenerate fills from storyboard exact wording + emotions/pauses. **Export WAV** can adopt this instead of `script.md`.
-- `scenes.json` — **visual beat content** keyed by scene id. Creative HyperFrames authors free-form `"html"` + declarative `"tweens"` (Make compiles to clips + GSAP). SoftIn `"layout"` remains for `"visual":"slides"` only
+- `scenes.json` — **visual beat content** keyed by scene id. Creative HyperFrames authors free-form `"html"` + declarative `"tweens"` (Make compiles to clips + GSAP). SoftIn `"layout"` remains for `"visual":"slides"` only. UI **Review Free-form HTML** previews every screen; per-scene comments rewrite formatting/size into `scenes.json` (Make uses the updated HTML).
 
 ## Chrome (optional)
 

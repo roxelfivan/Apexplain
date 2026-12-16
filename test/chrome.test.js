@@ -58,6 +58,16 @@ describe('phase 3 chrome', () => {
     assert.equal(c.items[0].label, 'Why it happens');
   });
 
+  it('skips ## instruction when deriving chapters', () => {
+    const storyboard =
+      '# Demo\n\n## instruction\nhost is 旁白\n\n## open\nHi.\n\n## cafe\nBye.\n';
+    const board = storyboardChapters(storyboard);
+    assert.deepEqual(
+      board.map((b) => b.label),
+      ['open', 'cafe'],
+    );
+  });
+
   it('reports the chapter for a time position', () => {
     const c = resolveChapters({
       video: { progress: true, chapters: ['Intro', 'Why', 'Fix'] },

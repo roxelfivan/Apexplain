@@ -4,15 +4,18 @@
 import { hasClipart, resolveClipartName } from '../clipart.js';
 import { ApexError } from '../errors.js';
 import { coerceIconName, hasIcon } from '../icons.js';
-import { parseScript } from '../script.js';
+import { parseScript, repairScriptMarkdown } from '../script.js';
 import {
   coerceImageRef,
   crossCheck,
+  ensureScenesMatchScript,
   normalizeSceneBeatFields,
   resolveSceneBeat,
   resolveSceneLayout,
   validateScenes,
 } from '../scenes.js';
+
+export { alignScenesToScriptIds, ensureScenesMatchScript } from '../scenes.js';
 
 /** MiniMax (and similar) may wrap chain-of-thought in these tags. */
 const REASONING_BLOCK_RE =
@@ -447,17 +450,50 @@ export function parseLlmExplainer(text) {
   if (exactSpeech.trim()) {
     exactSpeech = exactSpeech.endsWith('\n') ? exactSpeech : exactSpeech + '\n';
   }
-  const parsed = parseScript(script);
-  // Drop scenes keys that are not ## scenes in script (extra "motion" etc.).
-  const scriptIds = new Set((parsed.scenes || []).map((s) => s.id));
-  if (scenes && typeof scenes === 'object' && !Array.isArray(scenes) && scriptIds.size) {
-    const pruned = {};
-    for (const [id, sc] of Object.entries(scenes)) {
-      if (scriptIds.has(id)) pruned[id] = sc;
+
+  const sceneIds = Object.keys(scenes || {});
+  const repaired = repairScriptMarkdown(script, { sceneIds });
+  script = repaired.script;
+  if (exactSpeech.trim()) {
+    exactSpeech = repairScriptMarkdown(exactSpeech, { sceneIds }).script;
+  }
+
+  let parsed;
+  try {
+    parsed = parseScript(script);
+  } catch (err) {
+    // Last deterministic pass: drop everything before the first ## scene line.
+    if (err?.code === 'bad_script' && /order|heading|scenes/i.test(String(err.rule || err.message))) {
+      const lines = script.split('\n');
+      const idx = lines.findIndex((l) => /^##\s+[A-Za-z0-9][A-Za-z0-9_-]*\b/.test(l.trim()));
+      if (idx > 0) {
+        const title = lines.find((l) => /^#\s+\S/.test(l.trim()) && !l.trim().startsWith('##'));
+        const sliced = (title ? [title, ''] : []).concat(lines.slice(idx)).join('\n');
+        const again = repairScriptMarkdown(sliced, { sceneIds });
+        script = again.script;
+        parsed = parseScript(script);
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
     }
-    scenes = pruned;
+  }
+
+  // Align scenes.json keys to ## ids (by exact match, else by order).
+  const matched = ensureScenesMatchScript(parsed, scenes);
+  scenes = matched.scenes;
+  if (matched.repaired) {
+    repaired.repairs = [...(repaired.repairs || []), ...matched.repairs];
   }
   const validated = validateScenes(scenes);
   const notes = crossCheck(parsed, validated);
-  return { script, scenes: validated, notes, parsed, exactSpeech };
+  return {
+    script,
+    scenes: validated,
+    notes,
+    parsed,
+    exactSpeech,
+    scriptRepairs: repaired.repairs || [],
+  };
 }

@@ -16,6 +16,9 @@ const require = createRequire(import.meta.url);
 export const DRAMA_VOICE_NONE = 'none';
 export const DRAMA_VOICE_MTR = 'mtr-cantonese';
 export const DRAMA_VOICE_LAM_SUET = 'lam-suet';
+export const DRAMA_VOICE_HK_SHAONV = 'hk-shaonv';
+export const DRAMA_VOICE_JIA_LAN = 'jia-lan';
+export const DRAMA_VOICE_CHIHAYA_ANON = 'chihaya-anon';
 export const MAX_USER_DRAMA_VOICES = 12;
 export const MAX_REF_AUDIO_BYTES = 25 * 1024 * 1024;
 /** Soft guidance / hard cap for reference duration (seconds). */
@@ -51,14 +54,36 @@ export const DRAMA_VOICE_PRESETS = {
       '喂喂，搞咩啊，你又迟到啦。等咗你成个钟头啦，仲唔快啲嚟。你睇下而家几点啊，下次早啲出门得唔得啊。',
     builtin: true,
   },
+  [DRAMA_VOICE_HK_SHAONV]: {
+    id: DRAMA_VOICE_HK_SHAONV,
+    label: '香港少女',
+    referenceId: '603fcce79ddf487194d9421d059aba0b',
+    fishUrl: 'https://fish.audio/m/603fcce79ddf487194d9421d059aba0b/',
+    refText:
+      'Hello～大家好！我叫Kimi啊，係一个香港女仔嗯...今年就20歲啦，咁...平時就鍾意落老蘭飲酒啦，其實～，我都...成日同啲唔同嘅男仔去爆房嘅。啲friend都話我係一個性格開朗...，但係有少少姣嘅女仔，不過我唔係特登嘅，可能...係發自本能咯。我好鍾意人地，屌我嘅嗨，可能有少少性癮，講講下又有啲濕添！',
+    builtin: true,
+  },
+  [DRAMA_VOICE_JIA_LAN]: {
+    id: DRAMA_VOICE_JIA_LAN,
+    label: '嘉岚3.0',
+    referenceId: 'fbe02f8306fc4d3d915e9871722a39d5',
+    fishUrl: 'https://fish.audio/m/fbe02f8306fc4d3d915e9871722a39d5/',
+    refText:
+      '我跟你们说啊，我之前玩那个手机游戏，你知道吗？就是那种很吓人的那种。然后我就，我我我特别害怕，但是又特别想玩，你们懂吗？就是那种又害怕又想尝试的感觉。然后我就一直在纠结要不要下载。',
+    builtin: true,
+  },
+  [DRAMA_VOICE_CHIHAYA_ANON]: {
+    id: DRAMA_VOICE_CHIHAYA_ANON,
+    label: '千早爱音',
+    referenceId: 'c5c17c9709384ba9a4b294662a2af0b1',
+    fishUrl: 'https://fish.audio/m/c5c17c9709384ba9a4b294662a2af0b1/',
+    refText:
+      'みなさん、こんにちは！今日のライブに来てくださって、本当にありがとうございます！皆さんの応援のおかげで、私たちの夢がまた一歩前に進みました。これからも精一杯頑張りますので、応援よろしくお願いします！',
+    builtin: true,
+  },
 };
 
-const RESERVED_VOICE_IDS = new Set([
-  DRAMA_VOICE_NONE,
-  DRAMA_VOICE_MTR,
-  DRAMA_VOICE_LAM_SUET,
-  'custom',
-]);
+const RESERVED_VOICE_IDS = new Set([...Object.keys(DRAMA_VOICE_PRESETS), 'custom']);
 
 /** Built-in Fish clone presets (excludes default/no-clone). */
 export function fishDramaVoicePresetIds() {

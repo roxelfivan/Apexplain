@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from './errors.js';
 import { resolveMotion, validateMotion } from './motion.js';
+import { validateMusic } from './music.js';
 import { projectPaths } from './paths.js';
 import { parseScript } from './script.js';
-import { crossCheck, validateScenes } from './scenes.js';
+import { crossCheck, ensureScenesMatchScript, validateScenes } from './scenes.js';
 import { defaultVoiceForLang, KOKORO_VOICES } from './tts/config.js';
 
 const SIZES = new Set(['16:9', '9:16']);
@@ -190,6 +191,7 @@ function validateVideo(video) {
     }
     if (!Object.keys(speakers).length) speakers = null;
   }
+  const music = validateMusic(video.music);
   return {
     title: typeof video.title === 'string' ? video.title : null,
     lang,
@@ -214,6 +216,8 @@ function validateVideo(video) {
     chapters,
     /** Optional multi-speaker casting: id → { label, kokoro, drama }. */
     speakers,
+    /** Optional looping background music mixed under VO. */
+    music,
     /** Resolved motion defaults (video.json/motion merged onto built-ins). */
     motion: resolveMotion(video.motion),
     raw: video,
@@ -243,7 +247,14 @@ export function loadProject(dir) {
     });
   }
   const script = parseScript(fs.readFileSync(paths.script, 'utf8'));
-  const scenes = validateScenes(readJson(paths.scenes, 'scenes.json'));
+  let scenesRaw = readJson(paths.scenes, 'scenes.json');
+  // Auto-repair id drift (e.g. storyboard ## open vs starter intro/main/outro).
+  const matched = ensureScenesMatchScript(script, scenesRaw);
+  if (matched.repaired) {
+    scenesRaw = matched.scenes;
+    fs.writeFileSync(paths.scenes, JSON.stringify(scenesRaw, null, 2) + '\n');
+  }
+  const scenes = validateScenes(scenesRaw);
   const notes = crossCheck(script, scenes);
   // Optional storyboard — used for Phase 3 chapter labels.
   const storyboard = fs.existsSync(paths.storyboard)

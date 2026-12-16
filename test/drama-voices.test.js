@@ -55,10 +55,16 @@ describe('drama voice library', () => {
     assert.throws(() => slugifyDramaVoiceId('lam-suet'));
   });
 
-  it('lists built-in MTR and 林雪 presets', () => {
+  it('lists built-in Fish clone presets', () => {
     const listed = listDramaVoices({});
     assert.ok(listed.some((v) => v.id === 'mtr-cantonese' && v.builtin));
     assert.ok(listed.some((v) => v.id === 'lam-suet' && v.builtin && v.label === '林雪'));
+    assert.ok(listed.some((v) => v.id === 'hk-shaonv' && v.builtin && v.label === '香港少女'));
+    assert.ok(listed.some((v) => v.id === 'jia-lan' && v.builtin && v.label === '嘉岚3.0'));
+    assert.ok(listed.some((v) => v.id === 'chihaya-anon' && v.builtin && v.label === '千早爱音'));
+    assert.throws(() => slugifyDramaVoiceId('hk-shaonv'));
+    assert.throws(() => slugifyDramaVoiceId('jia-lan'));
+    assert.throws(() => slugifyDramaVoiceId('chihaya-anon'));
   });
 
   it('imports, lists, renames, resolves, and deletes a custom voice', () => {

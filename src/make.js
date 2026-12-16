@@ -10,7 +10,12 @@ import {
 import { checkProjectAssets } from './assets.js';
 import { checkProjectLayouts } from './engine.js';
 import { renderVideo } from './render.js';
-import { checkProjectSpeakers, synthesize, verifyVoiceDuration } from './voice.js';
+import {
+  checkProjectSpeakers,
+  ensureProjectDramaSpeakers,
+  synthesize,
+  verifyVoiceDuration,
+} from './voice.js';
 
 function writeTimeline(paths, timeline) {
   fs.mkdirSync(paths.build, { recursive: true });
@@ -28,8 +33,13 @@ function logLine(msg) {
  */
 export function makeDryRun(dir, { estimateOnly = false, log = logLine } = {}) {
   const project = loadProject(dir);
-  const { paths, video, script, scenes, notes } = project;
-  checkProjectAssets(paths.root, scenes);
+  const { paths, video, script, notes } = project;
+  const assetCheck = checkProjectAssets(paths.root, project.scenes);
+  const scenes = assetCheck.scenes || project.scenes;
+  if (assetCheck.repairs?.length) {
+    fs.writeFileSync(paths.scenes, JSON.stringify(scenes, null, 2) + '\n');
+    for (const r of assetCheck.repairs) log(`asset repair: ${r}`);
+  }
   const speakerCheck = checkProjectSpeakers(project);
   const timeline = buildEstimatedTimeline({ script, video, scenes });
   const timelineFile = writeTimeline(paths, timeline);
@@ -127,6 +137,7 @@ export async function makeVoiceOnly(
 ) {
   throwIfAborted(signal);
   const project = projectOverride || loadProject(dir);
+  await ensureProjectDramaSpeakers(project, { log });
   const speakerCheck = checkProjectSpeakers(project);
   for (const note of speakerCheck.notes) log(`note: ${note}`);
   const voices = await synthesize(project, { force, log, signal, voiceSubdir });
@@ -180,7 +191,15 @@ export async function makeFull(dir, { force = false, draft = false, log = logLin
   throwIfAborted(signal);
   const project = loadProject(dir);
   log(`make ${displayPath(project.paths.root)}`);
-  checkProjectAssets(project.paths.root, project.scenes);
+  const assetCheck = checkProjectAssets(project.paths.root, project.scenes);
+  if (assetCheck.repairs?.length) {
+    project.scenes = assetCheck.scenes;
+    fs.writeFileSync(project.paths.scenes, JSON.stringify(project.scenes, null, 2) + '\n');
+    for (const r of assetCheck.repairs) log(`asset repair: ${r}`);
+  } else if (assetCheck.scenes) {
+    project.scenes = assetCheck.scenes;
+  }
+  await ensureProjectDramaSpeakers(project, { log });
   const speakerCheck = checkProjectSpeakers(project);
   for (const note of speakerCheck.notes) log(`note: ${note}`);
 

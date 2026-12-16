@@ -53,14 +53,35 @@ describe('creative free-form class contract', () => {
     assert.equal(portrait.u, 10.8);
     assert.ok(landscape.headline >= landscape.floor);
     assert.ok(landscape.body >= landscape.floor);
-    assert.ok(landscape.headline >= Math.round(landscape.short * 0.05));
-    assert.ok(landscape.headline <= Math.round(landscape.short * 0.09));
+    assert.ok(landscape.headline >= Math.round(landscape.short * 0.06));
+    assert.ok(landscape.headline <= Math.round(landscape.short * 0.12));
+    assert.ok(landscape.body >= Math.round(landscape.short * 0.035));
+    assert.ok(landscape.sub >= Math.round(landscape.short * 0.035));
     assert.notEqual(landscape.cardW, portrait.cardW);
-    const css16 = creativeCompositionCss({ width: 1920, height: 1080 });
-    const css9 = creativeCompositionCss({ width: 1080, height: 1920 });
-    assert.match(css16, new RegExp(`\\.card \\{ width: ${landscape.cardW}px`));
-    assert.match(css9, new RegExp(`\\.card \\{ width: ${portrait.cardW}px`));
+    assert.ok(landscape.asset >= 140);
+    assert.ok(landscape.assetHero >= 400);
+    assert.ok(landscape.stepColMax >= Math.round(1920 * 0.85));
+    const css16 = creativeCompositionCss({ width: 1920, height: 1080, safeMargin: 76 });
+    const css9 = creativeCompositionCss({ width: 1080, height: 1920, safeMargin: 76 });
+    assert.match(css16, new RegExp(`max-width: ${landscape.cardW}px`));
+    assert.match(css9, new RegExp(`max-width: ${portrait.cardW}px`));
+    assert.match(css16, /\.scene \{[\s\S]*padding: 76px/);
+    assert.match(css16, /\.scene \{[\s\S]*overflow: hidden/);
+    assert.match(css16, /\.scene-inner \{[\s\S]*width: 100%/);
+    assert.match(css16, /\.scene-inner \{[\s\S]*justify-content: center/);
+    assert.match(css16, /\.scene-inner \{[\s\S]*overflow: hidden/);
+    assert.match(css16, /\.panel h2/);
+    assert.match(css16, /\[data-density="packed"\]/);
+    assert.match(css16, /justify-content: space-between/);
+    assert.match(css16, /\.hero-asset/);
     assert.match(css16, /--type-headline:/);
+  });
+
+  it('upgrades plain asset-img to hero-asset when scene image is a photo', () => {
+    const html =
+      '<div class="kicker">Photo</div><img class="asset-img" src="./assets/room.jpg" alt="" /><h1 class="headline">Wide</h1>';
+    const body = wrapFreeformBody(html, { sceneId: 'photo', image: 'assets/room.jpg' });
+    assert.match(body, /class="[^"]*\bhero-asset\b/);
   });
 
   it('maps video.theme studio vs dark into distinct creative CSS vars', () => {

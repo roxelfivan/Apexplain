@@ -53,6 +53,9 @@ describe('tts settings', () => {
     assert.equal(publicTtsSettings(cfg).kokoroVoices.length, 28);
     assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'mtr-cantonese'));
     assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'lam-suet'));
+    assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'hk-shaonv'));
+    assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'jia-lan'));
+    assert.ok(publicTtsSettings(cfg).dramaVoices.some((v) => v.id === 'chihaya-anon'));
     assert.equal(resolveTtsEngine('zh-CN', cfg), 'drama');
   });
 

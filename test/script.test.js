@@ -1,8 +1,253 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApexError } from '../src/errors.js';
-import { parseScript, tokenizeNarration, speechChunks } from '../src/script.js';
+import { outlineFromStoryboard, prepareAutogenerateStoryboard } from '../src/generate.js';
+import { alignScenesToScriptIds, parseLlmExplainer } from '../src/llm/parse.js';
+import {
+  parseScript,
+  repairScriptMarkdown,
+  tokenizeNarration,
+  speechChunks,
+} from '../src/script.js';
 import { stripDramaMarkup } from '../src/tts/drama-markup.js';
+
+describe('repairScriptMarkdown', () => {
+  it('strips meta chatter and slugifies soft headings', () => {
+    const raw = `Here is the explainer:
+
+## Open Hook
+Hello there.
+
+## How It Works
+Step one.
+
+## Close
+Bye.
+`;
+    const { script, repairs } = repairScriptMarkdown(raw, {
+      sceneIds: ['open', 'how', 'close'],
+    });
+    assert.ok(repairs.some((r) => /meta preamble|slugified/i.test(r)));
+    const parsed = parseScript(script);
+    assert.equal(parsed.scenes.length, 3);
+    assert.ok(parsed.scenes.every((s) => s.spoken.trim()));
+  });
+
+  it('strips ## instruction so it never becomes a script scene', () => {
+    const raw = `# Demo
+
+## instruction
+host is 旁白
+speaker1 is 女生
+
+## open
+Hello.
+
+## cafe
+Hi.
+`;
+    const { script, instruction } = repairScriptMarkdown(raw);
+    assert.match(instruction, /host is 旁白/);
+    assert.ok(!/## instruction/.test(script));
+    const parsed = parseScript(script);
+    assert.deepEqual(
+      parsed.scenes.map((s) => s.id),
+      ['open', 'cafe'],
+    );
+  });
+
+  it('merges real narration before first ## into that first scene', () => {
+    const raw = `# Demo
+
+大學是三年好還是四年好？敢情是四年制好。
+
+## Scene-2
+Come on, James.
+
+## Scene-3
+Bye.
+`;
+    const { script, repairs } = repairScriptMarkdown(raw, {
+      sceneIds: ['scene-2', 'scene-3'],
+    });
+    assert.ok(repairs.some((r) => /merged leading narration/i.test(r)));
+    const parsed = parseScript(script);
+    assert.equal(parsed.title, 'Demo');
+    assert.equal(parsed.scenes.length, 2);
+    assert.equal(parsed.scenes[0].id, 'scene-2');
+    assert.match(parsed.scenes[0].spoken, /大學/);
+    assert.match(parsed.scenes[0].spoken, /Come on/);
+    assert.equal(parsed.scenes[1].id, 'scene-3');
+  });
+
+  it('does not steal scenes.json ids when preamble sits above ## open', () => {
+    const raw = `Here is the script:
+
+## open
+Hello open.
+
+## cafe
+Hello cafe.
+
+## breakup
+Bye.
+`;
+    const { script, repairs } = repairScriptMarkdown(raw, {
+      sceneIds: ['open', 'cafe', 'breakup'],
+    });
+    const parsed = parseScript(script);
+    assert.deepEqual(
+      parsed.scenes.map((s) => s.id),
+      ['open', 'cafe', 'breakup'],
+    );
+    assert.ok(!parsed.scenes.some((s) => /-2$/.test(s.id)));
+    assert.ok(repairs.some((r) => /meta preamble|merged/i.test(r)));
+  });
+
+  it('wraps body into scenes.json keys when ## is missing', () => {
+    const raw = `# Topic
+
+First beat speech.
+
+Second beat speech.
+`;
+    const { script, repairs } = repairScriptMarkdown(raw, {
+      sceneIds: ['open', 'close'],
+    });
+    assert.ok(repairs.some((r) => /partitioned|wrapped/i.test(r)));
+    const parsed = parseScript(script);
+    assert.deepEqual(
+      parsed.scenes.map((s) => s.id),
+      ['open', 'close'],
+    );
+  });
+});
+
+describe('prepareAutogenerateStoryboard preflight', () => {
+  it('normalizes Scene-N headings and activates uncommented boards', () => {
+    const raw = `# Demo
+
+大學開場旁白。
+
+## Scene-2
+Cafe talk.
+
+## Scene-3
+Breakup.
+`;
+    const { storyboard, active, repairs } = prepareAutogenerateStoryboard(raw);
+    assert.equal(active, true);
+    assert.ok(repairs.length || /## scene-2/.test(storyboard));
+    assert.match(storyboard, /## scene-2/);
+    assert.match(storyboard, /## scene-3/);
+    // Leading prose merged into first scene — still one ## scene-2 block with 大學
+    assert.match(storyboard, /大學/);
+  });
+
+  it('digests ## instruction and keeps open as first scene', () => {
+    const raw = `# Come on, James
+
+## instruction
+host is 旁白
+speaker1 is 女生
+speaker2 is 男生主角
+
+## open
+開場。
+
+## cafe
+Cafe。
+
+## breakup
+Bye。
+`;
+    const { storyboard, instruction, active } = prepareAutogenerateStoryboard(raw);
+    assert.equal(active, true);
+    assert.match(instruction, /host is 旁白/);
+    assert.match(storyboard, /## instruction/);
+    const outline = outlineFromStoryboard(storyboard, { intent: 'topic', subject: 'james', lang: 'zh-HK' });
+    assert.deepEqual(
+      outline.map((b) => b.id),
+      ['open', 'cafe', 'breakup'],
+    );
+    assert.equal(outline[0].role, 'open');
+  });
+
+  it('promotes leading casting notes to ## instruction', () => {
+    const raw = `# Demo
+
+host is 旁白
+speaker1 is 女生
+
+## open
+Hello.
+`;
+    const { storyboard, instruction } = prepareAutogenerateStoryboard(raw);
+    assert.match(instruction, /host is 旁白/);
+    assert.match(storyboard, /## instruction/);
+    assert.match(storyboard, /## open/);
+    // Casting notes must not become open narration
+    const openBody = storyboard.split(/## open/)[1] || '';
+    assert.ok(!/host is 旁白/.test(openBody));
+  });
+});
+
+describe('alignScenesToScriptIds', () => {
+  it('remaps scenes.json keys by order when ids diverge', () => {
+    const aligned = alignScenesToScriptIds(
+      { open: { a: 1 }, cafe: { b: 2 }, breakup: { c: 3 } },
+      ['open-2', 'cafe-2', 'breakup-2'],
+    );
+    assert.deepEqual(Object.keys(aligned), ['open-2', 'cafe-2', 'breakup-2']);
+    assert.equal(aligned['open-2'].a, 1);
+  });
+
+  it('remaps starter intro/main/outro onto storyboard open/cafe/breakup', () => {
+    const aligned = alignScenesToScriptIds(
+      { intro: { a: 1 }, main: { b: 2 }, outro: { c: 3 } },
+      ['open', 'cafe', 'breakup'],
+    );
+    assert.deepEqual(Object.keys(aligned), ['open', 'cafe', 'breakup']);
+    assert.equal(aligned.open.a, 1);
+    assert.equal(aligned.breakup.c, 3);
+  });
+
+  it('parseLlmExplainer survives open-2 style id drift', () => {
+    const script = `Here is the script:\n\n## open\nHello.\n\n## cafe\nHi.\n\n## breakup\nBye.\n`;
+    const scenes = {
+      open: {
+        html: '<h1 class="headline">O</h1>',
+        tweens: [{ sel: '.headline', sentence: 0, dur: 0.3, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+      },
+      cafe: {
+        html: '<h1 class="headline">C</h1>',
+        tweens: [{ sel: '.headline', sentence: 0, dur: 0.3, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+      },
+      breakup: {
+        html: '<h1 class="headline">B</h1>',
+        tweens: [{ sel: '.headline', sentence: 0, dur: 0.3, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+      },
+    };
+    const parsed = parseLlmExplainer(JSON.stringify({ script, scenes }));
+    assert.deepEqual(Object.keys(parsed.scenes).sort(), ['breakup', 'cafe', 'open']);
+  });
+
+  it('parseLlmExplainer remaps intro/main/outro SoftIn onto ## open/cafe/breakup', () => {
+    const script = `## open\n大學開場。\n\n## cafe\nCafe。\n\n## breakup\nBye。\n`;
+    const scenes = {
+      intro: { layout: 'title', title: 'A', subtitle: 'x' },
+      main: {
+        layout: 'steps',
+        cue: 'sentence',
+        items: [{ icon: 'lightbulb', text: '一' }],
+      },
+      outro: { layout: 'title', title: 'B', subtitle: 'y' },
+    };
+    const parsed = parseLlmExplainer(JSON.stringify({ script, scenes }));
+    assert.deepEqual(Object.keys(parsed.scenes), ['open', 'cafe', 'breakup']);
+    assert.equal(parsed.scenes.open.title, 'A');
+  });
+});
 
 describe('parseScript', () => {
   it('parses title, scenes, markers, pauses, and overrides', () => {

@@ -77,7 +77,7 @@ export const DEFAULT_TTS = {
   drama: {
     baseUrl: DEFAULT_DRAMA_BASE_URL,
     language: 'auto',
-    /** none | mtr-cantonese | lam-suet | user library slug */
+    /** none | mtr-cantonese | lam-suet | hk-shaonv | jia-lan | chihaya-anon | user library slug */
     voice: 'none',
     referenceId: '',
     refAudio: '',

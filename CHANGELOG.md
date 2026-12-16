@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.2.7 — 2026-12-17
+
+### Added
+- **Music** tab — upload bed audio under `assets/`, set `video.json` `music` (`volume` / `loop` / `duck`), Mix ducks under VO on Make.
+- **Review Free-form HTML** — compile/preview every free-form screen; per-scene comments rewrite layout/formatting into `scenes.json` (copy-preserving).
+- Built-in Drama Fish clones: **香港少女**, **嘉岚3.0**, **千早爱音** (plus existing MTR / 林雪).
+- Storyboard `## instruction` block (director/casting notes for Autogenerate only — never scenes).
+- Make asset repair for broken/missing free-form photo refs; script markdown repair helpers.
+
+### Changed
+- Creative pop/whoosh SFX off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable).
+- Version bump to 0.2.7.
+
 ## 0.2.6 — 2026-12-16
 
 ### Added

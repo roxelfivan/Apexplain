@@ -21,12 +21,133 @@ import {
 } from './freeform.js';
 import { collectProjectReadingHoldWarnings } from './reading-hold.js';
 import { compositionCss } from './theme-css.js';
-import { creativeCompositionCss } from './creative-css.js';
+import { creativeCompositionCss, resolveCreativeScale } from './creative-css.js';
 import { loadHyperuiUtilitiesCss } from '../hyperui.js';
 import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
 
 export { resolveVisualMode } from './visual.js';
+
+// #region agent log
+/** Debug: estimate free-form content height vs safe area (session fd11f8). */
+function debugEstimateFreeformFit(sceneId, html, { width, height, safe }) {
+  const s = resolveCreativeScale(width, height);
+  const h = String(html || '');
+  const counts = {
+    flowNodes: (h.match(/flow-node/g) || []).length,
+    flowRows: (h.match(/flow-row/g) || []).length,
+    cards: (h.match(/class=["']card["']/g) || []).length,
+    panels: (h.match(/class=["']panel["']/g) || []).length,
+    headlines: (h.match(/class=["'][^"']*headline/g) || []).length,
+    kickers: (h.match(/class=["'][^"']*kicker/g) || []).length,
+    callouts: (h.match(/callout|alert/g) || []).length,
+    subs: (h.match(/class=["'][^"']*\bsub\b/g) || []).length,
+    imgs: (h.match(/<img\b/gi) || []).length,
+    heroes: (h.match(/hero-asset/g) || []).length,
+  };
+  const longestNodeText = Math.max(
+    0,
+    ...[...h.matchAll(/<div class="flow-node"[^>]*>([\s\S]*?)<\/div>/g)].map((m) =>
+      String(m[1] || '')
+        .replace(/<[^>]+>/g, '')
+        .trim().length,
+    ),
+    ...[...h.matchAll(/<(?:p|h3)[^>]*>([\s\S]*?)<\/(?:p|h3)>/g)].map((m) =>
+      String(m[1] || '')
+        .replace(/<[^>]+>/g, '')
+        .trim().length,
+    ),
+  );
+  // Rough vertical budget: type + gaps + hero + one row of boxes per flow-row/card-row.
+  const headerH =
+    counts.kickers * (s.kicker * 1.4 + s.gap) +
+    counts.headlines * (s.headline * 1.2 + s.gap) +
+    counts.subs * (s.sub * 1.4 + s.gap) +
+    counts.callouts * (s.callout * 1.5 + s.padY * 2 + s.gap);
+  const heroH = counts.heroes * (s.assetHeroMaxH + s.gap) + Math.max(0, counts.imgs - counts.heroes) * (s.asset + s.gap);
+  const rowCount = Math.max(counts.flowRows, counts.cards || counts.panels ? 1 : 0, 0);
+  const boxLineH = s.body * 1.35;
+  const boxH = s.padY * 2 + boxLineH * 2 + s.badge * 1.4 + s.u * 1.4;
+  const rowsH = Math.max(counts.flowRows, 1) * (boxH + s.gapLg) + (counts.cards || counts.panels ? boxH + s.gap : 0);
+  // Prefer measured row count from flow-rows; if card-row of imgs above flow, add that.
+  const imgRowH = counts.imgs >= 2 && counts.flowRows ? s.assetHeroMaxH * 0.55 + s.gap : 0;
+  const estimated = Math.round(headerH + heroH + imgRowH + rowsH);
+  const safeH = safe?.h ?? height - (safe?.margin ?? 0) * 2;
+  const overflowPx = estimated - safeH;
+  const nodeWidthBudget =
+    counts.flowNodes > 0
+      ? Math.floor((safe?.w ?? width) / Math.max(3, Math.ceil(counts.flowNodes / Math.max(1, counts.flowRows))))
+      : safe?.w ?? width;
+  const charsFitAtBody = Math.max(1, Math.floor(nodeWidthBudget / (s.body * 0.95)));
+  const panelLike =
+    counts.panels + counts.cards + counts.flowNodes + (h.match(/step-item/g) || []).length;
+  const density =
+    overflowPx > safeH * 0.55 || panelLike >= 6 || counts.heroes >= 3
+      ? 'packed'
+      : overflowPx > 0 || panelLike >= 4 || counts.heroes >= 2
+        ? 'compact'
+        : 'normal';
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
+    body: JSON.stringify({
+      sessionId: 'fd11f8',
+      runId: 'post-fix',
+      hypothesisId: 'A',
+      location: 'compile.js:debugEstimateFreeformFit',
+      message: 'freeform fit estimate',
+      data: {
+        sceneId,
+        density,
+        frame: { width, height, safeH, safeW: safe?.w, margin: safe?.margin },
+        scale: {
+          body: s.body,
+          headline: s.headline,
+          padY: s.padY,
+          padX: s.padX,
+          assetHeroMaxH: s.assetHeroMaxH,
+          gap: s.gap,
+          gapLg: s.gapLg,
+        },
+        counts: { ...counts, panelLike },
+        longestNodeText,
+        charsFitAtBody,
+        textMayOverflowBox: longestNodeText > charsFitAtBody,
+        estimatedContentH: estimated,
+        overflowPx,
+        overflowsSafe: overflowPx > 0,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // Fit zoom: shrink whole scene uniformly when stacked content exceeds safe height.
+  const fitZoom =
+    estimated > 0 && overflowPx > 0
+      ? Math.max(0.55, Math.min(1, (safeH * 0.96) / estimated))
+      : 1;
+  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
+    body: JSON.stringify({
+      sessionId: 'fd11f8',
+      runId: 'post-fix',
+      hypothesisId: 'F',
+      location: 'compile.js:fitZoom',
+      message: 'scene fitZoom',
+      data: { sceneId, density, estimated, safeH, overflowPx, fitZoom },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  return {
+    estimated,
+    overflowPx,
+    counts,
+    density,
+    fitZoom,
+    textMayOverflowBox: longestNodeText > charsFitAtBody,
+  };
+}
+// #endregion
 
 function copyIfExists(src, dest) {
   if (!src || !fs.existsSync(src)) return false;
@@ -161,18 +282,29 @@ function compileCreative(project, timeline, { log }) {
     const sceneDomId = `scene-${slugDomId(sc.id)}`;
     let body;
     const motion = resolveMotion(project.video?.motion, layout.motion);
+    let density = 'normal';
+    let fitZoom = 1;
     if (isFreeformScene(layout)) {
       freeformCount += 1;
       body = wrapFreeformBody(layout.html, { sceneId: sc.id, image: layout.image });
+      // #region agent log
+      const fit = debugEstimateFreeformFit(sc.id, body, { width, height, safe });
+      density = fit.density || 'normal';
+      fitZoom = Number.isFinite(fit.fitZoom) ? fit.fitZoom : 1;
+      // #endregion
       animPlan.push(...planFreeformAnims(sc, layout, sceneDomId, { motion }));
     } else {
       templateCount += 1;
       ({ html: body } = renderCreativeScene(layout, { sceneId: sc.id, theme }));
       animPlan.push(...planCreativeSceneAnims(sc, layout, sceneDomId, { motion }));
     }
+    const zoomAttr =
+      fitZoom < 0.999
+        ? ` style="zoom:${Number(fitZoom.toFixed(3))}"`
+        : '';
     sceneHtml.push(
-      `<section class="clip scene" id="${escAttr(sceneDomId)}" data-scene-id="${escAttr(sc.id)}" data-start="${sc.start}" data-duration="${sc.dur}" data-track-index="0" data-track-kind="graphics">
-  <div class="scene-inner">${body}</div>
+      `<section class="clip scene" id="${escAttr(sceneDomId)}" data-scene-id="${escAttr(sc.id)}" data-density="${escAttr(density)}" data-fit-zoom="${escAttr(String(Number(fitZoom.toFixed(3))))}" data-start="${sc.start}" data-duration="${sc.dur}" data-track-index="0" data-track-kind="graphics">
+  <div class="scene-inner"${zoomAttr}>${body}</div>
 </section>`,
     );
 
@@ -224,7 +356,47 @@ function compileCreative(project, timeline, { log }) {
     : '';
 
   const hyperuiCss = loadHyperuiUtilitiesCss();
-  const creativeCss = creativeCompositionCss({ width, height, lang, theme });
+  const creativeCss = creativeCompositionCss({
+    width,
+    height,
+    lang,
+    theme,
+    safeMargin: safe.margin,
+  });
+  // #region agent log
+  {
+    const s = resolveCreativeScale(width, height);
+    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
+      body: JSON.stringify({
+        sessionId: 'fd11f8',
+        runId: 'post-fix',
+        hypothesisId: 'C',
+        location: 'compile.js:creativeCss',
+        message: 'creative scale + safe margin at compile',
+        data: {
+          width,
+          height,
+          safeMargin: safe.margin,
+          safeH: safe.h,
+          safeW: safe.w,
+          body: s.body,
+          headline: s.headline,
+          assetHeroMaxH: s.assetHeroMaxH,
+          stripHeroMaxH: s.stripHeroMaxH,
+          padY: s.padY,
+          padX: s.padX,
+          hasPanelH2: /\.panel h2/.test(creativeCss),
+          hasDensityPacked: /\[data-density="packed"\]/.test(creativeCss),
+          sceneInnerOverflowHidden: /\.scene-inner \{[\s\S]*overflow: hidden/.test(creativeCss),
+          sceneInnerJustify: (creativeCss.match(/\.scene-inner \{[^}]*justify-content:\s*([^;]+)/) || [])[1] || null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
   const css =
     creativeCss +
     (hyperuiCss
@@ -278,7 +450,14 @@ document.querySelectorAll('.scene.clip').forEach((el) => {
   const dur = Number(el.dataset.duration) || 0;
   const inner = el.querySelector('.scene-inner');
   if (!inner) return;
-  // HyperFrames: never autoAlpha the .clip; prefer fromTo for seek-safe endpoints.
+  // CSS defaults .scene to visibility:hidden (HF capture toggles clips). Drive .scene
+  // autoAlpha here too so UI html-preview (no HF player) can actually show screens.
+  tl.set(el, { autoAlpha: 0 }, 0);
+  tl.set(el, { autoAlpha: 1 }, start);
+  if (start + dur < DURATION - 1e-6) {
+    tl.set(el, { autoAlpha: 0 }, start + dur);
+  }
+  // HyperFrames: prefer fromTo on .scene-inner for seek-safe endpoints.
   tl.fromTo(inner, { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: 0.01, ease: 'none' }, start);
   if (start + dur < DURATION - 1e-6) {
     tl.fromTo(
@@ -298,6 +477,7 @@ document.querySelectorAll('.scene.clip').forEach((el) => {
   if (start > 0.05) return;
   const hero = first.querySelector('[data-anim="hero"]');
   const inner = first.querySelector('.scene-inner');
+  gsap.set(first, { autoAlpha: 1 });
   if (inner) gsap.set(inner, { autoAlpha: 1, y: 0 });
   if (hero) gsap.set(hero, { autoAlpha: 1, y: 0 });
 })();
@@ -437,7 +617,27 @@ if (pill && CAPTIONS.length) {
 window.__timelines = window.__timelines || {};
 window.__timelines.apexplain = tl;
 tl.seek(0);
-`;
+
+// UI html-preview: parent can seek via postMessage.
+// { type:'apexplain-seek', t } | { type:'apexplain-scene', start, dur } (settled = near scene end)
+window.addEventListener('message', (ev) => {
+  const data = ev && ev.data;
+  if (!data || typeof data !== 'object') return;
+  const timeline = window.__timelines && window.__timelines.apexplain;
+  if (!timeline) return;
+  if (data.type === 'apexplain-seek' && Number.isFinite(Number(data.t))) {
+    timeline.seek(Math.max(0, Number(data.t)));
+    return;
+  }
+  if (data.type === 'apexplain-scene' && Number.isFinite(Number(data.start))) {
+    const start = Math.max(0, Number(data.start));
+    const dur = Number.isFinite(Number(data.dur)) ? Math.max(0.2, Number(data.dur)) : 1;
+    // Land just before the exit fade so every entrance tween has completed (all elements visible).
+    const settle = start + Math.max(0.35, dur - 0.45);
+    timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
+  }
+});
+`
 
   const html = `<!DOCTYPE html>
 <html lang="${escAttr(lang)}" data-resolution="${width >= height ? 'landscape' : 'portrait'}">
@@ -663,6 +863,24 @@ if (pill && CAPTIONS.length) {
 
 window.__timelines = window.__timelines || {};
 window.__timelines.apexplain = tl;
+tl.seek(0);
+
+window.addEventListener('message', (ev) => {
+  const data = ev && ev.data;
+  if (!data || typeof data !== 'object') return;
+  const timeline = window.__timelines && window.__timelines.apexplain;
+  if (!timeline) return;
+  if (data.type === 'apexplain-seek' && Number.isFinite(Number(data.t))) {
+    timeline.seek(Math.max(0, Number(data.t)));
+    return;
+  }
+  if (data.type === 'apexplain-scene' && Number.isFinite(Number(data.start))) {
+    const start = Math.max(0, Number(data.start));
+    const dur = Number.isFinite(Number(data.dur)) ? Math.max(0.2, Number(data.dur)) : 1;
+    const settle = start + Math.max(0.35, dur - 0.45);
+    timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
+  }
+});
 `;
 
   const html = `<!DOCTYPE html>
