@@ -27,8 +27,20 @@ const minimaxDispatcher = new Agent({
   keepAliveMaxTimeout: 60_000,
 });
 
+/** @type {(url: string|URL, init?: object) => Promise<Response>} */
+let minimaxFetchImpl = (url, init = {}) =>
+  undiciFetch(url, { ...init, dispatcher: minimaxDispatcher });
+
+/** Test hook — MiniMax uses undici, so stubbing `globalThis.fetch` alone is not enough. */
+export function setMinimaxFetchForTests(fn) {
+  minimaxFetchImpl =
+    typeof fn === 'function'
+      ? fn
+      : (url, init = {}) => undiciFetch(url, { ...init, dispatcher: minimaxDispatcher });
+}
+
 function minimaxFetch(url, init = {}) {
-  return undiciFetch(url, { ...init, dispatcher: minimaxDispatcher });
+  return minimaxFetchImpl(url, init);
 }
 
 export function isMinimaxVisionModel(model) {

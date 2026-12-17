@@ -53,7 +53,11 @@ describe('skill-guidance', () => {
     assert.match(p, /"tweens"/);
     assert.match(p, /DEFAULT visual system: apexplain pattern/);
     assert.match(p, /timeline/);
-    assert.match(p, /PRIORITY: apexplain pattern|pattern classes first/);
+    // HyperUI guidance: PRIORITY line when installed; "not installed" fallback otherwise.
+    assert.match(
+      p,
+      /PRIORITY: apexplain pattern|pattern classes first|HyperUI optional \(not installed\)/,
+    );
     assert.doesNotMatch(p, /## Professional layout/);
     assert.doesNotMatch(p, /Motion personality/);
     assert.doesNotMatch(p, /application\/inputs/);

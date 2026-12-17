@@ -16,6 +16,7 @@ import {
   completeMinimax,
   isMinimaxVisionModel,
   resolveMinimaxVisionModel,
+  setMinimaxFetchForTests,
 } from '../src/llm/minimax.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,9 +38,8 @@ describe('MiniMax vision model helpers', () => {
   });
 
   it('passes multimodal content arrays through to the request body', async () => {
-    const prevFetch = globalThis.fetch;
     let body;
-    globalThis.fetch = async (_url, init) => {
+    setMinimaxFetchForTests(async (_url, init) => {
       body = JSON.parse(init.body);
       return {
         ok: true,
@@ -50,7 +50,7 @@ describe('MiniMax vision model helpers', () => {
           });
         },
       };
-    };
+    });
     try {
       const messages = [
         {
@@ -65,14 +65,14 @@ describe('MiniMax vision model helpers', () => {
         apiKey: 'test-key',
         apiEndpoint: 'https://api.minimax.io/v1',
         model: 'MiniMax-M2.7',
-      }, { model: 'MiniMax-M3', maxTokens: 400, log: () => {} });
+      }, { model: 'MiniMax-M3', maxTokens: 400, log: () => {}, stream: false });
       assert.match(text, /description/);
       assert.equal(body.model, 'MiniMax-M3');
       assert.equal(body.messages[0].content[0].type, 'text');
       assert.equal(body.messages[0].content[1].type, 'image_url');
       assert.equal(body.messages[0].content[1].image_url.detail, 'low');
     } finally {
-      globalThis.fetch = prevFetch;
+      setMinimaxFetchForTests(null);
     }
   });
 });

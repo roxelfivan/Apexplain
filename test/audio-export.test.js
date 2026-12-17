@@ -107,9 +107,10 @@ describe('audio export (mock TTS)', () => {
     assert.ok(fs.existsSync(scriptVoice));
 
     const exactPath = path.join(exactDir, 'exact-speech.md');
+    // Starter video.json ships Speakers host/guest — cast markup must cover every id.
     fs.writeFileSync(
       exactPath,
-      `# Exact\n\n## intro\n[calm, clear] Exact wording only. [pause]\n\n## main\nSecond beat with feeling.\n\n## outro\nDone.\n`,
+      `# Exact\n\n## intro {speaker=host}\n[calm, clear] Exact wording only. [pause]\n\n## main\n@host: Second beat with feeling.\n@guest: A reply from the guest.\n\n## outro {speaker=host}\nDone.\n`,
     );
     assert.equal(exactSpeechIsActive(fs.readFileSync(exactPath, 'utf8')), true);
 

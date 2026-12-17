@@ -6,7 +6,6 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { makeDryRun } from '../src/make.js';
-import { ApexError } from '../src/errors.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
@@ -50,21 +49,17 @@ describe('make --dry-run phase 2', () => {
     assert.equal(body.error.rule, 'enum');
   });
 
-  it('fails when script scene is missing from scenes.json', () => {
+  it('auto-repairs a missing scenes.json entry to match script.md', () => {
     const dir = freshProject();
     const scenesPath = path.join(dir, 'scenes.json');
     const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
     delete scenes.outro;
     fs.writeFileSync(scenesPath, JSON.stringify(scenes, null, 2));
 
-    assert.throws(
-      () => makeDryRun(dir),
-      (err) => {
-        assert.ok(err instanceof ApexError);
-        assert.equal(err.rule, 'missing_scene');
-        assert.equal(err.path, 'scenes.json/outro');
-        return true;
-      },
-    );
+    const result = makeDryRun(dir);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.scenes, ['intro', 'main', 'outro']);
+    const repaired = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
+    assert.ok(repaired.outro, 'missing scene should be filled from neighbors/stubs');
   });
 });
