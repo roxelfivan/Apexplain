@@ -1,5 +1,7 @@
 # Changelog
 
+Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
 ## Unreleased
 
 ## 0.2.8 — 2026-12-17
