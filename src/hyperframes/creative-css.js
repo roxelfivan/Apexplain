@@ -189,11 +189,11 @@ html, body {
   width: 100%; height: 100%; max-width: 100%; max-height: 100%;
   min-height: 0; min-width: 0;
   text-align: center; position: relative;
-  display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+  /* flex-start: match New HTML viewer — avoid vertically centering short stacks. */
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
   gap: ${s.gap}px;
   overflow: hidden;
   box-sizing: border-box;
-  /* Optional compile-time zoom (Chrome capture) keeps dense scenes inside the safe stage. */
   transform-origin: center center;
 }
 /* Children size to content — do not flex-grow into empty stage height (caused tall hollow cards). */

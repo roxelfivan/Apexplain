@@ -87,11 +87,11 @@ function estimateFreeformFit(sceneId, html, { width, height, safe }) {
       : overflowPx > 0 || panelLike >= 4 || counts.heroes >= 2
         ? 'compact'
         : 'normal';
-  // Fit zoom: shrink whole scene uniformly when stacked content exceeds safe height.
-  const fitZoom =
-    estimated > 0 && overflowPx > 0
-      ? Math.max(0.55, Math.min(1, (safeH * 0.96) / estimated))
-      : 1;
+  // Do NOT apply CSS zoom on .scene-inner here. Nested zoom (fitZoom + preview
+  // documentElement.zoom) breaks selection overlays and shrinks full-slide layouts
+  // (New HTML / open-html-editor keep a single zoom layer). Density classes tighten
+  // gaps instead; overflow clips via .scene { overflow: hidden }.
+  const fitZoom = 1;
   return {
     estimated,
     overflowPx,

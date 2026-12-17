@@ -68,7 +68,7 @@ describe('creative free-form class contract', () => {
     assert.match(css16, /\.scene \{[\s\S]*padding: 76px/);
     assert.match(css16, /\.scene \{[\s\S]*overflow: hidden/);
     assert.match(css16, /\.scene-inner \{[\s\S]*width: 100%/);
-    assert.match(css16, /\.scene-inner \{[\s\S]*justify-content: center/);
+    assert.match(css16, /\.scene-inner \{[\s\S]*justify-content: flex-start/);
     assert.match(css16, /\.scene-inner \{[\s\S]*overflow: hidden/);
     assert.match(css16, /\.panel h2/);
     assert.match(css16, /\[data-density="packed"\]/);

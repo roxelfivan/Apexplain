@@ -2,7 +2,7 @@
 
 Agent-run explainer videos with a tiny skill and declarative scenes. Coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.2.8** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Music, Review Free-form HTML layout editing, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
+**v0.2.9** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Music, Review Free-form HTML layout editing, New HTML rearrange, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
 
 | Doc | Link |
 |-----|------|
@@ -81,6 +81,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 - **Autogenerate** — Settings LLM (Local Gemma, MiniMax, or OpenRouter) writes script + scenes (skill injected into the system prompt).
 - **Review Free-form HTML** — preview every free-form screen; **drag** to move, **+/-** to resize, **Apply layout** writes `left` / `top` / `font-size` / `width` into scene HTML; optional LLM comments also rewrite formatting (copy-preserving).
+- **New HTML** — separate rearrange agent → `new-html.html` (same words/images, new size/position); **Adopt New HTML** in the preview writes it into Free-form HTML (`scenes.json`).
 - **Make video** / **Stop** / dry-run; voice reuse by default (modal for recreate-all).
 - **Export WAV** — Exact Speech or `script.md` → `out/script.wav`.
 - **Live voice** — mic → on-device Cantonese transcript → Drama clone WAV/MP3 (no project required).

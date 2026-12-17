@@ -167,6 +167,14 @@
               >
                 Review Free-form HTML
               </button>
+              <button
+                id="newHtmlBtn"
+                type="button"
+                class="secondary"
+                title="Separate agent: rearrange size/position of all free-form slides into new-html.html (same words & images; scenes.json untouched)"
+              >
+                New HTML
+              </button>
               <button id="saveBtn" type="button">Save</button>
               <button id="dryBtn" type="button" class="secondary">Dry-run</button>
               <button id="makeBtn" type="button" class="primary">Make video</button>
@@ -183,7 +191,7 @@
                 type="button"
                 class="secondary"
                 disabled
-                title="Stop Make, Dry-run, Autogenerate, or Review Free-form HTML"
+                title="Stop Make, Dry-run, Autogenerate, Review Free-form HTML, or New HTML"
               >
                 Stop
               </button>
@@ -197,6 +205,9 @@
             <code>storyboard.md</code>).
             <strong>Review Free-form HTML</strong> opens an interactive preview — drag to move, +/- to
             resize, Apply layout (optional LLM comment).
+            <strong>New HTML</strong> runs a separate rearrange agent → <code>new-html.html</code> (all
+            slides, same words/images, new size/position; leaves <code>scenes.json</code> alone).
+            In the preview, <strong>Adopt New HTML</strong> writes that rearrange into Free-form HTML.
           </p>
 
           <div class="tabs" role="tablist" aria-label="Project files">
@@ -748,6 +759,21 @@
                 <span>Delete</span>
               </button>
               <button type="button" class="primary" id="htmlPreviewApplyLayout">Apply layout</button>
+              <button
+                type="button"
+                class="secondary"
+                id="htmlPreviewAdoptNewHtml"
+                title="Replace Free-form HTML (scenes.json) with new-html-scenes.json from New HTML, then refresh this preview"
+              >
+                Adopt New HTML
+              </button>
+              <span
+                id="htmlPreviewAdoptStatus"
+                class="muted html-preview-adopt-status"
+                role="status"
+                aria-live="polite"
+                >New HTML status…</span
+              >
             </div>
             <p id="htmlPreviewLayoutStatus" class="output-status html-preview-layout-status" role="status">
               Saved

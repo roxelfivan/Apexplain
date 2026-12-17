@@ -738,6 +738,25 @@ button:disabled {
   font-size: 0.85rem;
 }
 
+.html-preview-adopt-status {
+  font-size: 0.8rem;
+  flex: 1 1 12rem;
+}
+
+.html-preview-adopt-status.is-adopted {
+  color: var(--ok, #157a3e);
+  font-weight: 600;
+}
+
+.html-preview-adopt-status.is-ready {
+  color: var(--accent-ink, #1f6f8b);
+}
+
+.html-preview-adopt-status.is-missing,
+.html-preview-adopt-status.is-partial {
+  color: var(--warn, #b45309);
+}
+
 .html-preview-layout-bar.is-dirty #htmlPreviewLayoutStatus {
   color: var(--warn, #b45309);
 }

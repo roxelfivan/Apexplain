@@ -453,14 +453,25 @@ export function layoutEditRuntimeScript() {
     return colorToHex(inline) || colorToHex(window.getComputedStyle(el).color);
   }
 
-  /** Visible rect in iframe viewport coords (Openditor visRect, simplified). */
+  /**
+   * Parent preview applies documentElement.style.zoom to fit the stage
+   * (Openditor doc-mode: zoom on html, deck/stage zoom stays 1).
+   */
+  function pageZoom() {
+    var z = Number(document.documentElement && document.documentElement.style
+      ? document.documentElement.style.zoom
+      : 1);
+    return Number.isFinite(z) && z > 0 ? z : 1;
+  }
+
+  /** Openditor visRect — visible border box (getBoundingClientRect). */
   function visRect(el) {
     return el.getBoundingClientRect();
   }
 
   /**
-   * CSS-px scale of the scene stage (Openditor scaleOf).
-   * visualRect / offsetWidth — accounts for documentElement zoom + fitZoom.
+   * CSS-px scale of the scene stage (Openditor scaleOf / rectK base).
+   * visualRect / offsetWidth — 1 when GBR stays in layout px under html zoom.
    */
   function scaleOf(el) {
     var sec = activeInner() || document.body;
@@ -470,10 +481,38 @@ export function layoutEditRuntimeScript() {
     return Number.isFinite(s) && s > 0 ? s : 1;
   }
 
+  /**
+   * Openditor overlay.js stageFactor + toCanvas (without stage origin offset —
+   * our overlay is already sized to the iframe).
+   * html zoom + GBR already in screen units → factor 1.
+   * GBR still in layout CSS px (common here: scaleOf≈1, pageZoom<1) → × pageZoom.
+   */
+  function stageFactor() {
+    var pz = pageZoom();
+    var inner = scaleOf(activeInner() || document.body);
+    // Openditor: stageFactor = outerZoom / innerRectScale. With zoom on html,
+    // measured GBR may already include zoom (inner≈pz) → factor 1; else × pz.
+    if (inner < 0.98 && Math.abs(inner - pz) < 0.08) return 1;
+    return pz > 0 ? pz : 1;
+  }
+
+  /** Iframe-viewport px for the parent selection overlay (Openditor toCanvas). */
+  function overlayRect(el) {
+    var r = visRect(el);
+    var z = stageFactor();
+    return {
+      left: r.left * z,
+      top: r.top * z,
+      width: r.width * z,
+      height: r.height * z,
+      right: r.right * z,
+      bottom: r.bottom * z,
+    };
+  }
+
   function selectionRectPayload(el) {
     if (!el) return null;
-    var r = visRect(el);
-    return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+    return overlayRect(el);
   }
 
   function primaryEl() {
@@ -533,12 +572,11 @@ export function layoutEditRuntimeScript() {
     emitSelection();
   }
 
-  /** Openditor dupEl — clone primary selection, offset +24px. */
+  /** Openditor dupEl — clone primary selection, offset +24px (relative, not absolute). */
   function dupEl() {
     var el = primaryEl();
     if (!el || !el.parentElement) return;
-    var inner = activeInner();
-    if (inner) pinAbsolute(el, inner);
+    ensureMovable(el);
     var c = el.cloneNode(true);
     c.removeAttribute('data-apexplain-edit-selected');
     c.querySelectorAll('[data-apexplain-edit-selected]').forEach(function (n) {
@@ -554,7 +592,6 @@ export function layoutEditRuntimeScript() {
       if (!Number.isFinite(top)) top = parseFloat(cs.top) || 0;
       c.style.left = left + 24 + 'px';
       c.style.top = top + 24 + 'px';
-      c.setAttribute('data-apexplain-edit-pinned', '1');
     }, [el.parentElement]);
     setSel([c]);
   }
@@ -572,11 +609,8 @@ export function layoutEditRuntimeScript() {
   /** Openditor alignMany — align 2+ selected objects to a shared edge/center. */
   function alignMany(how) {
     if (EDIT.sel.length < 2) return;
-    var inner = activeInner();
     op('align', function () {
-      EDIT.sel.forEach(function (el) {
-        if (inner) pinAbsolute(el, inner);
-      });
+      EDIT.sel.forEach(function (el) { ensureMovable(el); });
       var rs = EDIT.sel.map(function (e) { return visRect(e); });
       var s = scaleOf(EDIT.sel[0]);
       var L = Math.min.apply(null, rs.map(function (r) { return r.left; }));
@@ -615,27 +649,49 @@ export function layoutEditRuntimeScript() {
       });
       var v = front ? Math.max(0, 0, ...zs) + 1 : Math.min(0, 0, ...zs) - 1;
       EDIT.sel.forEach(function (el) {
-        if (inner) pinAbsolute(el, inner);
-        var cs = window.getComputedStyle(el);
-        if (cs.position === 'static') el.style.position = 'relative';
+        ensureMovable(el);
         el.style.zIndex = String(v);
       });
     }, EDIT.sel.slice());
     emitSelection();
   }
 
-  /** Openditor moveBy — nudge absolute/relative left/top in CSS px. */
+  /**
+   * Openditor moveBy — keep elements in flow with position:relative + left/top.
+   * Do NOT convert to absolute on select (that caused flex peer reflow jumps).
+   * Do NOT clear GSAP here — clearing transforms on click jumps the box; clear on first drag/resize.
+   */
+  function ensureMovable(el) {
+    if (!el) return;
+    var cs = window.getComputedStyle(el);
+    if (cs.position === 'static') el.style.position = 'relative';
+  }
+
+  /** Clear GSAP transform then compensate with relative left/top so the visual box stays put. */
+  function prepareForTransformEdit(el) {
+    if (!el) return;
+    var before = visRect(el);
+    clearGsapTransform(el);
+    ensureMovable(el);
+    var after = visRect(el);
+    var s = scaleOf(el);
+    var dx = (before.left - after.left) / s;
+    var dy = (before.top - after.top) / s;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moveBy([el], dx, dy);
+  }
+
   function moveBy(list, dx, dy) {
     list.forEach(function (el) {
       var cs = window.getComputedStyle(el);
       if (cs.position === 'static') el.style.position = 'relative';
+      var pos = window.getComputedStyle(el).position;
       var left = parseFloat(el.style.left);
       if (!Number.isFinite(left)) left = parseFloat(cs.left) || 0;
       var top = parseFloat(el.style.top);
       if (!Number.isFinite(top)) top = parseFloat(cs.top) || 0;
       el.style.left = (left + dx).toFixed(1) + 'px';
       el.style.top = (top + dy).toFixed(1) + 'px';
-      if (cs.position !== 'relative') {
+      if (pos !== 'relative') {
         if (cs.right !== 'auto') el.style.right = 'auto';
         if (cs.bottom !== 'auto') el.style.bottom = 'auto';
       }
@@ -667,6 +723,17 @@ export function layoutEditRuntimeScript() {
   /** Openditor resizeTo — set width/height in CSS px, optional move. */
   function resizeTo(el, w, h, dx, dy) {
     unlockBoxSize(el);
+    var parent = el.parentElement;
+    if (isImageEl(el) && parent) {
+      var pd = window.getComputedStyle(parent).display || '';
+      if (pd.indexOf('flex') >= 0 || pd.indexOf('grid') >= 0) {
+        el.style.flex = '0 0 auto';
+        el.style.alignSelf = 'flex-start';
+        el.style.justifySelf = 'start';
+        el.style.minHeight = '0';
+        el.style.maxHeight = 'none';
+      }
+    }
     if (w != null) el.style.width = Math.max(8, w).toFixed(1) + 'px';
     if (h != null) el.style.height = Math.max(8, h).toFixed(1) + 'px';
     if (dx || dy) moveBy([el], dx || 0, dy || 0);
@@ -733,6 +800,8 @@ export function layoutEditRuntimeScript() {
       }
     });
     if (inner) {
+      // Openditor: single zoom layer on html — clear compile-time scene-inner zoom.
+      if (inner.style.zoom && inner.style.zoom !== '1') inner.style.zoom = '1';
       inner.style.pointerEvents = 'auto';
       inner.style.visibility = 'visible';
       inner.style.opacity = '1';
@@ -764,6 +833,7 @@ export function layoutEditRuntimeScript() {
     var pw = parent.offsetWidth;
     var ph = parent.offsetHeight;
     var kids = Array.prototype.slice.call(parent.children);
+    var parentRect = parent.getBoundingClientRect();
     var snaps = kids.map(function (k) {
       return { el: k, er: k.getBoundingClientRect() };
     });
@@ -781,12 +851,13 @@ export function layoutEditRuntimeScript() {
     if (pcs.overflow === 'hidden' || pcs.overflow === 'auto' || pcs.overflow === 'scroll') {
       parent.style.overflow = 'visible';
     }
+    // Use the pre-freeze parent rect for every sibling so earlier pins don't shift later ones.
     snaps.forEach(function (s) {
-      applyPinAbsolute(s.el, inner, s.er);
+      applyPinAbsolute(s.el, inner, s.er, { cb: parent, cbRect: parentRect });
     });
   }
 
-  function applyPinAbsolute(el, inner, er) {
+  function applyPinAbsolute(el, inner, er, opts) {
     if (!el || !inner) return;
     if (el.getAttribute('data-apexplain-edit-pinned') === '1' && el.style.position === 'absolute') {
       el.style.opacity = '1';
@@ -794,18 +865,28 @@ export function layoutEditRuntimeScript() {
       return;
     }
     if (!er) er = el.getBoundingClientRect();
+    opts = opts || {};
     // Capture CB before position:absolute changes offsetParent.
     var parent = el.parentElement;
-    var cbHint = null;
-    if (parent && parent.getAttribute('data-apexplain-edit-frozen') === '1') {
-      cbHint = parent;
-    } else if (parent && parent !== inner && window.getComputedStyle(parent).position !== 'static') {
-      cbHint = parent;
+    var cbHint = opts.cb || null;
+    if (!cbHint) {
+      if (parent && parent.getAttribute('data-apexplain-edit-frozen') === '1') {
+        cbHint = parent;
+      } else if (parent && parent !== inner && window.getComputedStyle(parent).position !== 'static') {
+        cbHint = parent;
+      }
     }
     clearGsapTransform(el);
     el.style.position = 'absolute';
     var cb = cbHint || el.offsetParent || inner;
     var scale = containingBlockScale(cb);
+    if (opts.cbRect) {
+      scale = {
+        zx: scale.zx,
+        zy: scale.zy,
+        rect: opts.cbRect,
+      };
+    }
     if (!scale.rect) return;
     // Absolute CB is the padding edge; getBoundingClientRect is the border box.
     var csCb = window.getComputedStyle(cb);
@@ -865,11 +946,8 @@ export function layoutEditRuntimeScript() {
           w = el.getBoundingClientRect().width / scale0.zx;
         }
         var nextW = Math.min(1600, Math.max(24, Math.round(w * (1 + 0.1 * direction))));
-        if (!el.style.position || el.style.position === 'static') {
-          var inner = activeInner();
-          if (inner) pinAbsolute(el, inner);
-        }
-        el.style.width = nextW + 'px';
+        ensureMovable(el);
+        resizeTo(el, nextW, null, 0, 0);
         el.style.height = 'auto';
         el.style.maxWidth = 'none';
       } else {
@@ -975,21 +1053,24 @@ export function layoutEditRuntimeScript() {
   /**
    * Openditor overlay.js resize start — sizes in CSS px = visRect / scaleOf.
    * Coordinates (x/y) are iframe-viewport px from the parent overlay.
+   * No absolute pin (OHE keeps flow; relative left/top only when moving).
    */
   function startResizeFromParent(corner, x, y) {
     var el = primaryEl();
     var inner = activeInner();
     if (!el || EDIT.sel.length !== 1 || !inner) return;
-    pinAbsolute(el, inner);
+    ensureMovable(el);
     unlockBoxSize(el);
     // Re-measure after unlocking max-height/max-width so n/s/e/w use true box size.
     var r = visRect(el);
     var s = scaleOf(el);
+    var pz = pageZoom();
+    // Parent overlay sends iframe-viewport (visual) x/y; convert to layout CSS px.
     EDIT.resize = {
       n: corner || 'se',
       el: el,
-      x: x,
-      y: y,
+      x: x / pz,
+      y: y / pz,
       w: r.width / s,
       h: r.height / s,
       s: s,
@@ -1009,10 +1090,21 @@ export function layoutEditRuntimeScript() {
     if (!rz.began) {
       rz.began = true;
       begin();
+      prepareForTransformEdit(rz.el);
       unlockBoxSize(rz.el);
+      var r0 = visRect(rz.el);
+      rz.w = r0.width / rz.s;
+      rz.h = r0.height / rz.s;
+      rz.l = r0.left;
+      rz.t = r0.top;
+      rz.x = x / pageZoom();
+      rz.y = y / pageZoom();
+      rz.lx = 0;
+      rz.ly = 0;
     }
-    var dx = (x - rz.x) / rz.k;
-    var dy = (y - rz.y) / rz.k;
+    var pz = pageZoom();
+    var dx = (x / pz - rz.x) / rz.k;
+    var dy = (y / pz - rz.y) / rz.k;
     var edge = rz.n || 'se';
     var w = rz.w;
     var h = rz.h;
@@ -1110,33 +1202,29 @@ export function layoutEditRuntimeScript() {
       if (EDIT.sel.indexOf(el) >= 0) {
         setSel(EDIT.sel.filter(function (x) { return x !== el; }));
       } else {
-        pinAbsolute(el, inner);
         setSel(EDIT.sel.concat([el]));
       }
       return;
     }
 
     // Click unselected → select only that. Click already-selected → keep multi for group drag.
+    // Openditor: select without absolute-pinning (relative left/top only on move).
     if (EDIT.sel.indexOf(el) < 0) setSelection(el);
-    EDIT.sel.forEach(function (n) { pinAbsolute(n, inner); });
+    EDIT.sel.forEach(function (n) { ensureMovable(n); });
+    emitSelection();
 
-    var cb = el.offsetParent || inner;
-    var scale = containingBlockScale(cb);
-    var origins = EDIT.sel.map(function (n) {
-      return {
-        el: n,
-        left: parseFloat(n.style.left) || 0,
-        top: parseFloat(n.style.top) || 0,
-      };
-    });
+    // Openditor drag: deltas in CSS px via scaleOf; clientX is visual → / pageZoom.
+    var s = scaleOf(el);
+    var pz = pageZoom();
     EDIT.drag = {
       mode: 'move',
       el: el,
-      els: origins,
+      els: EDIT.sel.slice(),
       startX: ev.clientX,
       startY: ev.clientY,
-      zx: scale.zx,
-      zy: scale.zy,
+      lastX: 0,
+      lastY: 0,
+      s: s * pz,
       moved: false,
     };
     try { el.setPointerCapture(ev.pointerId); } catch (e) {}
@@ -1145,17 +1233,25 @@ export function layoutEditRuntimeScript() {
   function onPointerMove(ev) {
     if (!EDIT.drag) return;
     var d = EDIT.drag;
-    var dx = (ev.clientX - d.startX) / d.zx;
-    var dy = (ev.clientY - d.startY) / d.zy;
-    if (!d.moved && Math.abs(dx) + Math.abs(dy) < 2) return;
+    // Openditor: cumulative delta / scale, then moveBy the increment since last frame.
+    if (!d.moved && Math.abs(ev.clientX - d.startX) + Math.abs(ev.clientY - d.startY) < 3) return;
+    var dx = (ev.clientX - d.startX) / d.s - d.lastX;
+    var dy = (ev.clientY - d.startY) / d.s - d.lastY;
     if (!d.moved) {
       d.moved = true;
       begin();
+      (d.els || []).forEach(prepareForTransformEdit);
+      // Re-base after GSAP clear + compensate so the first delta isn't double-applied.
+      d.startX = ev.clientX;
+      d.startY = ev.clientY;
+      d.lastX = 0;
+      d.lastY = 0;
+      dx = 0;
+      dy = 0;
     }
-    (d.els || []).forEach(function (item) {
-      item.el.style.left = Math.round(item.left + dx) + 'px';
-      item.el.style.top = Math.round(item.top + dy) + 'px';
-    });
+    if (dx || dy) moveBy(d.els || [], dx, dy);
+    d.lastX += dx;
+    d.lastY += dy;
     markDirty();
     emitSelection();
   }
@@ -1296,7 +1392,7 @@ export function layoutEditRuntimeScript() {
     'html.apexplain-layout-edit .scene-inner.is-editing, ' +
     'html.apexplain-layout-edit .scene-inner.is-editing * { pointer-events: auto !important; cursor: grab; }' +
     'html.apexplain-layout-edit [data-apexplain-edit-selected] { cursor: grabbing !important; }' +
-    'html.apexplain-layout-edit .scene-inner.is-editing { position: relative; overflow: visible; }';
+    'html.apexplain-layout-edit .scene-inner.is-editing { position: relative; overflow: visible; justify-content: flex-start; zoom: 1 !important; }';
   document.head.appendChild(style);
 
   document.documentElement.classList.add('apexplain-layout-edit');

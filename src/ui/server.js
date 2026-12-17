@@ -14,6 +14,11 @@ import {
   applyHtmlPreviewLayout,
   reviewFreeformHtml,
 } from '../review-html.js';
+import {
+  adoptNewHtmlIntoScenes,
+  generateNewHtml,
+  getNewHtmlAdoptStatus,
+} from '../new-html.js';
 import { ensurePhotoFirstImages } from '../llm/parse.js';
 import { initProject } from '../init.js';
 import { llmReady } from '../llm/complete.js';
@@ -835,6 +840,140 @@ async function handleApi(req, res, url) {
           send('status', { state: 'cancelled' });
           send('error', {
             message: 'Review Free-form HTML stopped.',
+            code: 'cancelled',
+            rule: 'abort',
+          });
+        } else {
+          send('status', { state: 'error' });
+          send('error', {
+            message: err.message,
+            path: err.path,
+            rule: err.rule,
+            hint: err.hint,
+            code: err.code,
+          });
+        }
+      } finally {
+        res.off('close', onDisconnect);
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // New HTML adopt status (missing / ready / adopted).
+    const newHtmlStatus = url.pathname.match(/^\/api\/projects\/([^/]+)\/new-html-status$/);
+    if (newHtmlStatus && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(newHtmlStatus[1]));
+      try {
+        return sendJson(res, 200, getNewHtmlAdoptStatus(dir));
+      } catch (err) {
+        return sendJson(res, err.code === 'bad_json' ? 400 : 500, {
+          error: err.message,
+          message: err.message,
+          path: err.path,
+          rule: err.rule,
+          hint: err.hint,
+          code: err.code,
+        });
+      }
+    }
+
+    // Adopt New HTML → live scenes.json (Free-form HTML).
+    const adoptNewHtml = url.pathname.match(/^\/api\/projects\/([^/]+)\/adopt-new-html$/);
+    if (adoptNewHtml && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(adoptNewHtml[1]));
+      try {
+        const logs = [];
+        const result = adoptNewHtmlIntoScenes(dir, {
+          log: (line) => logs.push(String(line)),
+        });
+        return sendJson(res, 200, { ...result, logs });
+      } catch (err) {
+        const status =
+          err.code === 'missing_file' ||
+          err.code === 'no_freeform' ||
+          err.code === 'bad_layout' ||
+          err.code === 'bad_json'
+            ? 400
+            : 500;
+        return sendJson(res, status, {
+          error: err.message,
+          message: err.message,
+          path: err.path,
+          rule: err.rule,
+          hint: err.hint,
+          code: err.code,
+        });
+      }
+    }
+
+    // Serve generated new-html.html (read-only artifact).
+    const newHtmlFile = url.pathname.match(/^\/api\/projects\/([^/]+)\/new-html(?:\.html)?$/);
+    if (newHtmlFile && req.method === 'GET') {
+      const dir = projectDir(decodeURIComponent(newHtmlFile[1]));
+      const file = path.join(dir, 'new-html.html');
+      if (!fs.existsSync(file)) {
+        return sendJson(res, 404, {
+          error: 'new-html.html not found',
+          hint: 'Run New HTML first.',
+          code: 'missing_file',
+        });
+      }
+      const body = fs.readFileSync(file);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Length': body.length,
+      });
+      res.end(body);
+      return;
+    }
+
+    // New HTML: separate rearrange agent → new-html.html (scenes.json untouched).
+    const newHtmlStream = url.pathname.match(/^\/api\/projects\/([^/]+)\/new-html-stream$/);
+    if (newHtmlStream && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(newHtmlStream[1]));
+      const ac = new AbortController();
+      const onDisconnect = () => {
+        if (!res.writableEnded && !ac.signal.aborted) ac.abort();
+      };
+      res.on('close', onDisconnect);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      if (res.socket) res.socket.setNoDelay(true);
+      const send = (event, data) => {
+        if (res.writableEnded) return;
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          onDisconnect();
+        }
+      };
+      const logLine = async (line) => {
+        if (ac.signal.aborted) throw cancelledError();
+        send('log', { line: String(line) });
+        await new Promise((r) => setImmediate(r));
+        if (ac.signal.aborted) throw cancelledError();
+      };
+      send('status', { state: 'started' });
+      try {
+        const result = await generateNewHtml(dir, {
+          log: logLine,
+          signal: ac.signal,
+        });
+        send('status', { state: 'done' });
+        send('done', result);
+      } catch (err) {
+        const cancelled =
+          err?.code === 'cancelled' || err?.name === 'AbortError' || ac.signal.aborted;
+        if (cancelled) {
+          send('status', { state: 'cancelled' });
+          send('error', {
+            message: 'New HTML stopped.',
             code: 'cancelled',
             rule: 'abort',
           });

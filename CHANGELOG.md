@@ -4,6 +4,15 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.2.9 — 2026-12-17
+
+### Added
+- **New HTML** — separate rearrange agent writes `new-html.html` / `new-html-scenes.json` (same words & images, new size/position; leaves `scenes.json` alone until **Adopt New HTML** in the Review preview).
+
+### Changed
+- Review Free-form HTML layout overlay accounts for document zoom / stage scale (Openditor-style selection hit targets).
+- Version bump to 0.2.9.
+
 ## 0.2.8 — 2026-12-17
 
 ### Added

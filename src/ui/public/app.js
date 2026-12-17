@@ -11,6 +11,7 @@ function setMakeRunning(running) {
   if ($('dryBtn')) $('dryBtn').disabled = running;
   if ($('generateBtn')) $('generateBtn').disabled = running;
   if ($('reviewHtmlBtn')) $('reviewHtmlBtn').disabled = running;
+  if ($('newHtmlBtn')) $('newHtmlBtn').disabled = running;
   if ($('stopMakeBtn')) $('stopMakeBtn').disabled = !running;
 }
 
@@ -1674,6 +1675,113 @@ function runReviewHtmlStream({ signal, polish = true } = {}) {
   });
 }
 
+function runNewHtmlStream({ signal } = {}) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(current)}/new-html-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        try {
+          const body = JSON.parse(text);
+          reject(Object.assign(new Error(body.error || body.message || text), { body }));
+        } catch {
+          reject(new Error(text || res.statusText));
+        }
+        return;
+      }
+      const reader = res.body.getReader();
+      const onAbort = () => {
+        reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(
+            Object.assign(new Error('New HTML stopped.'), {
+              name: 'AbortError',
+              body: { code: 'cancelled' },
+            }),
+          );
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload = null;
+      let errPayload = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const lines = part.split('\n');
+          let event = 'message';
+          let data = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (event === 'status') {
+            if (payload.state === 'started') setOutputStatus('new HTML…', 'busy');
+            else if (payload.state === 'done') setOutputStatus('new HTML ready', 'ok');
+            else if (payload.state === 'cancelled') setOutputStatus('stopped', '');
+            else if (payload.state === 'error') setOutputStatus('error', 'err');
+          } else if (event === 'log') {
+            const line = payload.line || '';
+            const cls =
+              line.startsWith('thinking:') || line.includes('model thinking') ? 'muted' : '';
+            log(line, cls);
+            setOutputStatus('new HTML…', 'busy');
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            errPayload = payload;
+          }
+        }
+      }
+      signal?.removeEventListener?.('abort', onAbort);
+      if (errPayload) {
+        const err = new Error(errPayload.message || 'new-html failed');
+        err.body = errPayload;
+        if (errPayload.code === 'cancelled') err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(
+          Object.assign(new Error('New HTML stopped.'), {
+            name: 'AbortError',
+            body: { code: 'cancelled' },
+          }),
+        );
+        return;
+      }
+      resolve(donePayload || { ok: true });
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        reject(Object.assign(e, { body: { ...(e.body || {}), code: 'cancelled' } }));
+        return;
+      }
+      reject(e);
+    }
+  });
+}
+
 function setHtmlPreviewLayoutDirty(dirty) {
   if (!htmlPreviewState) return;
   htmlPreviewState.dirty = !!dirty;
@@ -2216,6 +2324,134 @@ async function applyHtmlPreviewLayoutUi() {
   }
 }
 
+/** Refresh Adopt New HTML button + status line from disk comparison. */
+async function syncAdoptNewHtmlStatus() {
+  const adoptBtn = $('htmlPreviewAdoptNewHtml');
+  const adoptStatus = $('htmlPreviewAdoptStatus');
+  if (!current || (!adoptBtn && !adoptStatus)) return null;
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(current)}/new-html-status`);
+    const status = data?.status || 'missing';
+    const label = data?.label || 'New HTML status unknown';
+    if (adoptStatus) {
+      adoptStatus.textContent = label;
+      adoptStatus.className = `muted html-preview-adopt-status is-${status}`;
+    }
+    if (adoptBtn) {
+      if (status === 'adopted') {
+        adoptBtn.textContent = 'New HTML adopted';
+        adoptBtn.title = 'Free-form HTML already matches new-html-scenes.json. Run New HTML again to create a fresh rearrange.';
+        adoptBtn.disabled = false;
+      } else if (status === 'ready' || status === 'partial') {
+        adoptBtn.textContent = status === 'partial' ? 'Finish adopt New HTML' : 'Adopt New HTML';
+        adoptBtn.title =
+          'Replace Free-form HTML (scenes.json) with new-html-scenes.json, then refresh this preview';
+        adoptBtn.disabled = false;
+      } else {
+        adoptBtn.textContent = 'Adopt New HTML';
+        adoptBtn.title = 'Run New HTML first to create new-html-scenes.json';
+        adoptBtn.disabled = true;
+      }
+    }
+    if (htmlPreviewState) htmlPreviewState.adoptStatus = status;
+    return data;
+  } catch {
+    if (adoptStatus) {
+      adoptStatus.textContent = 'Could not read New HTML status';
+      adoptStatus.className = 'muted html-preview-adopt-status is-missing';
+    }
+    return null;
+  }
+}
+
+/** Replace Free-form HTML (scenes.json) with new-html-scenes.json and refresh preview. */
+async function adoptNewHtmlUi() {
+  if (!current || !htmlPreviewState) return;
+  const prior = await syncAdoptNewHtmlStatus();
+  if (prior?.status === 'missing') {
+    log('No New HTML yet — run New HTML first.', 'err');
+    return;
+  }
+  if (prior?.status === 'adopted') {
+    const status = $('htmlPreviewLayoutStatus');
+    if (status) status.textContent = prior.label || 'New HTML already adopted';
+    setOutputStatus('already adopted', 'ok');
+    log(prior.label || 'New HTML already adopted into Free-form HTML.', 'ok');
+    revealOutput();
+    return;
+  }
+  if (htmlPreviewState.dirty) {
+    const ok = window.confirm(
+      'Discard unsaved drag/size edits on this screen and adopt New HTML into Free-form HTML?',
+    );
+    if (!ok) return;
+  } else {
+    const ok = window.confirm(
+      'Replace Free-form HTML (scenes.json) with New HTML rearrangements? You can still edit after.',
+    );
+    if (!ok) return;
+  }
+  const adoptBtn = $('htmlPreviewAdoptNewHtml');
+  const applyBtn = $('htmlPreviewApplyLayout');
+  if (adoptBtn) adoptBtn.disabled = true;
+  if (applyBtn) applyBtn.disabled = true;
+  setHtmlPreviewBusy(true);
+  const status = $('htmlPreviewLayoutStatus');
+  if (status) status.textContent = 'Adopting New HTML…';
+  revealOutput();
+  setOutputStatus('adopting New HTML…', 'busy');
+  log('Adopt New HTML → Free-form HTML (scenes.json)…');
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(current)}/adopt-new-html`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(data.error || data.message || res.statusText), { body: data });
+    }
+    for (const line of data.logs || []) log(line);
+    if (typeof data.scenes === 'string' && data.scenes.trim()) {
+      $('scenesEditor').value = data.scenes;
+    }
+    setTab('scenes');
+    htmlPreviewState.url = data.previewUrl || htmlPreviewState.url;
+    htmlPreviewState.scenes = Array.isArray(data.timelineScenes)
+      ? data.timelineScenes
+      : htmlPreviewState.scenes;
+    htmlPreviewState.width = data.width || htmlPreviewState.width;
+    htmlPreviewState.height = data.height || htmlPreviewState.height;
+    setHtmlPreviewLayoutDirty(false);
+    const sceneId = htmlPreviewState.activeSceneId || htmlPreviewState.scenes?.[0]?.id;
+    await reloadHtmlPreviewFrame(sceneId);
+    await syncAdoptNewHtmlStatus();
+    if (data.alreadyAdopted) {
+      if (status) status.textContent = data.adoptStatus?.label || 'New HTML already adopted';
+      setOutputStatus('already adopted', 'ok');
+      log(data.adoptStatus?.label || 'New HTML already adopted.', 'ok');
+    } else {
+      if (status) status.textContent = data.adoptStatus?.label || `Adopted ${data.updated ?? '?'} scene(s)`;
+      setOutputStatus('New HTML adopted', 'ok');
+      log(
+        `Adopted New HTML into Free-form HTML · ${data.updated ?? '?'} scene(s). Preview refreshed.`,
+        'ok',
+      );
+    }
+  } catch (e) {
+    if (status) status.textContent = e.message || 'Adopt failed';
+    setOutputStatus('error', 'err');
+    const hint = e.body?.hint ? `\n${e.body.hint}` : '';
+    log((e.message || 'adopt-new-html failed') + hint, 'err');
+    await syncAdoptNewHtmlStatus();
+  } finally {
+    setHtmlPreviewBusy(false);
+    if (applyBtn) applyBtn.disabled = false;
+    // Button enable/label restored by syncAdoptNewHtmlStatus above / here:
+    await syncAdoptNewHtmlStatus();
+  }
+}
+
 async function applyHtmlPreviewCommentUi() {
   if (!current || !htmlPreviewState) return;
   const sceneId = htmlPreviewState.activeSceneId || htmlPreviewState.scenes?.[0]?.id;
@@ -2315,7 +2551,8 @@ function scaleHtmlPreviewFrame() {
     const scale = Math.min(availW / w, availH / h, 1);
     const docEl = doc.documentElement;
     const body = doc.body;
-    // zoom scales layout + paint (more reliable than transform for fixed-px HF stages).
+    // Openditor: one zoom layer only. Put fit scale on documentElement; clear any
+    // compile-time .scene-inner zoom so selection GBR × pageZoom matches paint.
     docEl.style.zoom = String(scale);
     docEl.style.overflow = 'hidden';
     docEl.style.background = '#0e0c0a';
@@ -2325,6 +2562,9 @@ function scaleHtmlPreviewFrame() {
       body.style.background = '#0e0c0a';
     }
     stage.style.transform = '';
+    doc.querySelectorAll('.scene-inner').forEach((inner) => {
+      if (inner.style.zoom && inner.style.zoom !== '1') inner.style.zoom = '1';
+    });
     // Zoom changed — refresh parent overlay from live iframe rects (Openditor scale).
     try {
       frame.contentWindow?.postMessage({ type: 'apexplain-sync-selection' }, '*');
@@ -2400,6 +2640,7 @@ function openHtmlPreviewModal(result) {
   frame.src = `${htmlPreviewState.url}?t=${Date.now()}`;
   modal.classList.remove('hidden');
   requestAnimationFrame(() => scaleHtmlPreviewFrame());
+  syncAdoptNewHtmlStatus();
 }
 
 async function reviewFreeformHtmlUi() {
@@ -2442,6 +2683,59 @@ async function reviewFreeformHtmlUi() {
     setOutputStatus('error', 'err');
     const hint = e.body?.hint ? `\n${e.body.hint}` : '';
     log((e.message || 'review-html failed') + hint, 'err');
+    revealOutput();
+  } finally {
+    makeAbort = null;
+    setMakeRunning(false);
+  }
+}
+
+async function newHtmlUi() {
+  if (!current) return;
+  if (makeAbort) {
+    makeAbort.abort();
+    makeAbort = null;
+  }
+  clearLog();
+  setOutputStatus('new HTML…', 'busy');
+  revealOutput();
+  log('New HTML: separate agent rearranging size/position (same words & images)…');
+  makeAbort = new AbortController();
+  setMakeRunning(true);
+  try {
+    syncSpeakersToEditor();
+    syncTargetSecondsToEditor();
+    syncChromeToEditor();
+    await saveProject();
+    const data = await runNewHtmlStream({ signal: makeAbort.signal });
+    setOutputStatus('new HTML ready', 'ok');
+    const file = data.newHtmlFile || 'new-html.html';
+    const scenesFile = data.newScenesFile || 'new-html-scenes.json';
+    log(
+      `Wrote ${file} · ${data.updated ?? '?'} scene(s) rearranged · ${scenesFile} sidecar · scenes.json untouched.`,
+      'ok',
+    );
+    if (data.newHtmlFile) {
+      const href = `/api/projects/${encodeURIComponent(current)}/new-html`;
+      log(`Open rearranged slides: ${href}`, '');
+      try {
+        window.open(href, '_blank', 'noopener');
+      } catch {
+        /* ignore */
+      }
+    }
+    await syncAdoptNewHtmlStatus();
+    revealOutput();
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.body?.code === 'cancelled') {
+      setOutputStatus('stopped', '');
+      log('New HTML stopped.', '');
+      revealOutput();
+      return;
+    }
+    setOutputStatus('error', 'err');
+    const hint = e.body?.hint ? `\n${e.body.hint}` : '';
+    log((e.message || 'new-html failed') + hint, 'err');
     revealOutput();
   } finally {
     makeAbort = null;
@@ -3493,6 +3787,9 @@ $('generateBtn').addEventListener('click', () => autogenerate());
 if ($('reviewHtmlBtn')) {
   $('reviewHtmlBtn').addEventListener('click', () => reviewFreeformHtmlUi());
 }
+if ($('newHtmlBtn')) {
+  $('newHtmlBtn').addEventListener('click', () => newHtmlUi());
+}
 if ($('htmlPreviewClose')) {
   $('htmlPreviewClose').addEventListener('click', () => hideHtmlPreviewModal());
 }
@@ -3510,6 +3807,9 @@ if ($('htmlPreviewApplyComment')) {
 }
 if ($('htmlPreviewApplyLayout')) {
   $('htmlPreviewApplyLayout').addEventListener('click', () => applyHtmlPreviewLayoutUi());
+}
+if ($('htmlPreviewAdoptNewHtml')) {
+  $('htmlPreviewAdoptNewHtml').addEventListener('click', () => adoptNewHtmlUi());
 }
 if ($('htmlPreviewSizeMinus')) {
   $('htmlPreviewSizeMinus').addEventListener('click', () => stepHtmlPreviewSize(-1));

@@ -256,3 +256,13 @@ Chronological history from the first public cut to the current release. For a ne
 - **Review Free-form HTML layout editor** — drag blocks to reposition, +/- to resize.
 - **Apply layout** writes CSS `left` / `top` / `font-size` / `width` into `scenes.json` and recompiles the preview.
 - LLM Apply comment path unchanged; Make uses the updated HTML.
+
+---
+
+## 0.2.9 — 2026-12-17
+
+**New HTML rearrange**
+
+- Toolbar **New HTML** runs a separate rearrange agent → `new-html.html` (all free-form slides; same words/images; new size/position; `scenes.json` untouched).
+- Review preview **Adopt New HTML** writes the rearrange into Free-form HTML (`scenes.json`) and refreshes the preview.
+- Layout selection overlay corrected for document zoom / stage scale.
