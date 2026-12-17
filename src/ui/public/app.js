@@ -14,10 +14,12 @@ function setMakeRunning(running) {
   if ($('stopMakeBtn')) $('stopMakeBtn').disabled = !running;
 }
 
-/** @type {{ url: string, scenes: Array<{id:string,start:number,dur:number}>, width: number, height: number, activeSceneId: string | null } | null} */
+/** @type {{ url: string, scenes: Array<{id:string,start:number,dur:number}>, width: number, height: number, activeSceneId: string | null, dirty?: boolean, selectionKind?: string | null } | null} */
 let htmlPreviewState = null;
 /** @type {AbortController | null} */
 let htmlCommentAbort = null;
+/** @type {((payload: { sceneId?: string, html?: string, ok?: boolean }) => void) | null} */
+let htmlPreviewExportWaiter = null;
 
 function slugify(input) {
   const s = String(input || '')
@@ -1672,13 +1674,45 @@ function runReviewHtmlStream({ signal, polish = true } = {}) {
   });
 }
 
+function setHtmlPreviewLayoutDirty(dirty) {
+  if (!htmlPreviewState) return;
+  htmlPreviewState.dirty = !!dirty;
+  const bar = document.querySelector('.html-preview-layout-bar');
+  if (bar) bar.classList.toggle('is-dirty', !!dirty);
+  const status = $('htmlPreviewLayoutStatus');
+  if (status) {
+    status.textContent = dirty ? 'Unsaved layout' : 'Saved';
+    status.className = `output-status html-preview-layout-status${dirty ? ' warn' : ''}`;
+  }
+}
+
+function confirmDiscardHtmlPreviewLayout() {
+  if (!htmlPreviewState?.dirty) return true;
+  return window.confirm('Discard unsaved layout changes on this screen?');
+}
+
+function enableHtmlPreviewEditMode(sceneId) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame?.contentWindow) return;
+  const id = sceneId || htmlPreviewState?.activeSceneId;
+  frame.contentWindow.postMessage({ type: 'apexplain-edit-mode', on: true, sceneId: id }, '*');
+}
+
 function hideHtmlPreviewModal() {
+  if (htmlPreviewState?.dirty && !confirmDiscardHtmlPreviewLayout()) return;
   const modal = $('htmlPreviewModal');
   if (modal) modal.classList.add('hidden');
   const frame = $('htmlPreviewFrame');
   if (frame) {
     frame.removeAttribute('src');
   }
+  htmlPreviewState = null;
+  htmlPreviewExportWaiter = null;
+  syncHtmlPreviewColorControls({ selected: false, kind: null, color: null });
+  syncHtmlPreviewAlignArrange(0);
+  syncHtmlPreviewHistory({ canUndo: false, canRedo: false });
+  closeHtmlPreviewMenus();
+  clearHtmlPreviewOverlay();
 }
 
 function setHtmlPreviewActiveScene(sc) {
@@ -1697,10 +1731,232 @@ function setHtmlPreviewActiveScene(sc) {
 function seekHtmlPreviewScene(sc) {
   const frame = $('htmlPreviewFrame');
   if (!frame?.contentWindow || !sc) return;
+  if (
+    htmlPreviewState?.dirty &&
+    sc.id !== htmlPreviewState.activeSceneId &&
+    !confirmDiscardHtmlPreviewLayout()
+  ) {
+    return;
+  }
+  if (htmlPreviewState?.dirty && sc.id !== htmlPreviewState.activeSceneId) {
+    setHtmlPreviewLayoutDirty(false);
+  }
   setHtmlPreviewActiveScene(sc);
   // Seek near scene end so all entrance tweens have landed (full layout visible).
   frame.contentWindow.postMessage(
-    { type: 'apexplain-scene', start: Number(sc.start) || 0, dur: Number(sc.dur) || 1 },
+    {
+      type: 'apexplain-scene',
+      start: Number(sc.start) || 0,
+      dur: Number(sc.dur) || 1,
+      sceneId: sc.id,
+    },
+    '*',
+  );
+  enableHtmlPreviewEditMode(sc.id);
+}
+
+function requestHtmlPreviewExport() {
+  return new Promise((resolve, reject) => {
+    const frame = $('htmlPreviewFrame');
+    if (!frame?.contentWindow || !htmlPreviewState) {
+      reject(new Error('Preview not ready'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      htmlPreviewExportWaiter = null;
+      reject(new Error('Timed out exporting scene HTML'));
+    }, 4000);
+    htmlPreviewExportWaiter = (payload) => {
+      clearTimeout(timer);
+      htmlPreviewExportWaiter = null;
+      resolve(payload);
+    };
+    frame.contentWindow.postMessage({ type: 'apexplain-export-html' }, '*');
+  });
+}
+
+function stepHtmlPreviewSize(direction) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame?.contentWindow || !htmlPreviewState) return;
+  if (!htmlPreviewState.selectionKind) {
+    const status = $('htmlPreviewLayoutStatus');
+    if (status) status.textContent = 'Select a block first';
+    return;
+  }
+  frame.contentWindow.postMessage(
+    { type: 'apexplain-size-step', direction: direction < 0 ? -1 : 1 },
+    '*',
+  );
+}
+
+function syncHtmlPreviewColorControls({ selected, kind, color } = {}) {
+  const input = $('htmlPreviewColor');
+  const clearBtn = $('htmlPreviewColorClear');
+  const canColor = !!selected && kind === 'text';
+  if (input) {
+    input.disabled = !canColor;
+    if (canColor && color) input.value = color;
+    else if (!canColor) input.value = '#111111';
+  }
+  if (clearBtn) clearBtn.disabled = !canColor;
+}
+
+/** @type {{ corner: string, pointerId: number } | null} */
+let htmlPreviewResize = null;
+
+/** Clear parent-side selection/resize overlay (Openditor-style, outside iframe zoom). */
+function clearHtmlPreviewOverlay() {
+  const o = $('htmlPreviewOverlay');
+  if (o) o.innerHTML = '';
+  htmlPreviewResize = null;
+}
+
+/**
+ * Draw selection box(es) + resize handles over the iframe (Openditor overlay pattern).
+ * Handles only when a single object is selected.
+ */
+function syncHtmlPreviewOverlay(rect, rects) {
+  const o = $('htmlPreviewOverlay');
+  if (!o) return;
+  o.innerHTML = '';
+  const list = Array.isArray(rects) && rects.length ? rects : rect ? [rect] : [];
+  if (!list.length) return;
+
+  for (const r of list) {
+    if (!r || !(r.width > 0 || r.height > 0)) continue;
+    const box = document.createElement('div');
+    box.className = 'box';
+    box.style.left = `${r.left}px`;
+    box.style.top = `${r.top}px`;
+    box.style.width = `${r.width}px`;
+    box.style.height = `${r.height}px`;
+    o.appendChild(box);
+  }
+
+  // Resize handles only for a single selection (same as Openditor).
+  if (list.length !== 1) return;
+  const primary = list[0];
+  const handles = [
+    ['nw', 0, 0],
+    ['n', 0.5, 0],
+    ['ne', 1, 0],
+    ['e', 1, 0.5],
+    ['se', 1, 1],
+    ['s', 0.5, 1],
+    ['sw', 0, 1],
+    ['w', 0, 0.5],
+  ];
+  const cursorFor = {
+    nw: 'nwse-resize',
+    ne: 'nesw-resize',
+    sw: 'nesw-resize',
+    se: 'nwse-resize',
+    n: 'ns-resize',
+    s: 'ns-resize',
+    e: 'ew-resize',
+    w: 'ew-resize',
+  };
+  for (const [n, x, y] of handles) {
+    const h = document.createElement('div');
+    h.className = 'hd';
+    h.dataset.h = n;
+    h.title =
+      n === 'n' || n === 's'
+        ? 'Resize height'
+        : n === 'e' || n === 'w'
+          ? 'Resize width'
+          : 'Resize';
+    // Center the handle on the edge/corner (mid n/s were hard to grab when offset outside).
+    const hs = 14;
+    const left = primary.left + primary.width * x - hs / 2;
+    const top = primary.top + primary.height * y - hs / 2;
+    h.style.left = `${Math.max(0, Math.min(o.clientWidth - hs, left))}px`;
+    h.style.top = `${Math.max(0, Math.min(o.clientHeight - hs, top))}px`;
+    h.style.cursor = cursorFor[n] || 'nwse-resize';
+    o.appendChild(h);
+  }
+}
+
+function closeHtmlPreviewMenus() {
+  document.querySelectorAll('.html-preview-menu').forEach((m) => {
+    m.hidden = true;
+  });
+  document.querySelectorAll('.html-preview-icon-btn[data-menu]').forEach((b) => {
+    b.classList.remove('is-open');
+    b.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function toggleHtmlPreviewMenu(btn) {
+  const id = btn?.getAttribute('data-menu');
+  const menu = id ? $(id) : null;
+  if (!menu) return;
+  const open = menu.hidden;
+  closeHtmlPreviewMenus();
+  if (open) {
+    menu.hidden = false;
+    btn.classList.add('is-open');
+    btn.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function syncHtmlPreviewAlignArrange(count, kind = null) {
+  const n = Number(count) || 0;
+  const has = n >= 1;
+  const many = n >= 2;
+  const alignBtn = $('htmlPreviewAlignMenuBtn');
+  const arrangeBtn = $('htmlPreviewArrangeMenuBtn');
+  const dup = $('htmlPreviewDup');
+  const del = $('htmlPreviewDelete');
+  // Text-align menu: any selection except a single image.
+  if (alignBtn) alignBtn.disabled = !has || (n === 1 && kind === 'image');
+  if (arrangeBtn) arrangeBtn.disabled = !has;
+  if (dup) dup.disabled = n !== 1;
+  if (del) del.disabled = !has;
+  const front = $('htmlPreviewFront');
+  const back = $('htmlPreviewBack');
+  if (front) front.disabled = !has;
+  if (back) back.disabled = !has;
+  document.querySelectorAll('#htmlPreviewArrangeMenu [data-align]').forEach((btn) => {
+    btn.disabled = !many;
+  });
+}
+
+function syncHtmlPreviewHistory({ canUndo = false, canRedo = false } = {}) {
+  const undo = $('htmlPreviewUndo');
+  const redo = $('htmlPreviewRedo');
+  if (undo) undo.disabled = !canUndo;
+  if (redo) redo.disabled = !canRedo;
+  if (htmlPreviewState) {
+    htmlPreviewState.canUndo = !!canUndo;
+    htmlPreviewState.canRedo = !!canRedo;
+  }
+}
+
+/** Convert parent pointer → iframe-viewport coords (overlay and iframe share this space). */
+function htmlPreviewIframePoint(clientX, clientY) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame) return { x: clientX, y: clientY };
+  const fr = frame.getBoundingClientRect();
+  return { x: clientX - fr.left, y: clientY - fr.top };
+}
+
+function postHtmlPreviewResize(type, payload) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame?.contentWindow) return;
+  frame.contentWindow.postMessage({ type, ...payload }, '*');
+}
+
+function setHtmlPreviewColor(color, { clear = false } = {}) {
+  const frame = $('htmlPreviewFrame');
+  if (!frame?.contentWindow || !htmlPreviewState) return;
+  if (htmlPreviewState.selectionKind !== 'text') {
+    const status = $('htmlPreviewLayoutStatus');
+    if (status) status.textContent = 'Select text or a component first';
+    return;
+  }
+  frame.contentWindow.postMessage(
+    { type: 'apexplain-set-color', color: clear ? null : color, clear: !!clear },
     '*',
   );
 }
@@ -1868,6 +2124,7 @@ function reloadHtmlPreviewFrame(sceneId) {
     next.className = old.className;
     next.title = old.title;
     next.setAttribute('sandbox', old.getAttribute('sandbox') || 'allow-scripts allow-same-origin');
+    clearHtmlPreviewOverlay();
     let settled = false;
     const finish = () => {
       if (settled) return;
@@ -1878,7 +2135,19 @@ function reloadHtmlPreviewFrame(sceneId) {
       if (sc) {
         // Wait one frame so GSAP timeline exists inside the new document.
         requestAnimationFrame(() => {
-          seekHtmlPreviewScene(sc);
+          // Bypass dirty confirm — we just saved/reloaded.
+          htmlPreviewState.dirty = false;
+          setHtmlPreviewActiveScene(sc);
+          next.contentWindow?.postMessage(
+            {
+              type: 'apexplain-scene',
+              start: Number(sc.start) || 0,
+              dur: Number(sc.dur) || 1,
+              sceneId: sc.id,
+            },
+            '*',
+          );
+          enableHtmlPreviewEditMode(sc.id);
           resolve();
         });
       } else {
@@ -1889,6 +2158,62 @@ function reloadHtmlPreviewFrame(sceneId) {
     old.replaceWith(next);
     next.src = `${htmlPreviewState.url}?t=${Date.now()}&scene=${encodeURIComponent(sceneId || '')}`;
   });
+}
+
+async function applyHtmlPreviewLayoutUi() {
+  if (!current || !htmlPreviewState) return;
+  const sceneId = htmlPreviewState.activeSceneId || htmlPreviewState.scenes?.[0]?.id;
+  if (!sceneId) {
+    log('Pick a scene first.', 'err');
+    return;
+  }
+  const applyBtn = $('htmlPreviewApplyLayout');
+  if (applyBtn) applyBtn.disabled = true;
+  setHtmlPreviewBusy(true);
+  const status = $('htmlPreviewLayoutStatus');
+  if (status) status.textContent = 'Saving layout…';
+  try {
+    syncSpeakersToEditor();
+    syncTargetSecondsToEditor();
+    syncChromeToEditor();
+    await saveProject();
+    const exported = await requestHtmlPreviewExport();
+    if (!exported?.ok || typeof exported.html !== 'string') {
+      throw new Error('Could not export scene HTML from preview');
+    }
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(current)}/html-preview-layout`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sceneId, html: exported.html }),
+      },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(data.error || data.message || res.statusText), { body: data });
+    }
+    if (typeof data.scenes === 'string' && data.scenes.trim()) {
+      $('scenesEditor').value = data.scenes;
+    }
+    htmlPreviewState.url = data.previewUrl || htmlPreviewState.url;
+    htmlPreviewState.scenes = Array.isArray(data.timelineScenes)
+      ? data.timelineScenes
+      : htmlPreviewState.scenes;
+    htmlPreviewState.width = data.width || htmlPreviewState.width;
+    htmlPreviewState.height = data.height || htmlPreviewState.height;
+    setHtmlPreviewLayoutDirty(false);
+    await reloadHtmlPreviewFrame(sceneId);
+    if (status) status.textContent = 'Saved';
+    log(`Layout saved for “${sceneId}” — Free-form HTML updated.`, 'ok');
+  } catch (e) {
+    if (status) status.textContent = e.message || 'Save failed';
+    const hint = e.body?.hint ? `\n${e.body.hint}` : '';
+    log((e.message || 'layout apply failed') + hint, 'err');
+  } finally {
+    setHtmlPreviewBusy(false);
+    if (applyBtn) applyBtn.disabled = false;
+  }
 }
 
 async function applyHtmlPreviewCommentUi() {
@@ -2000,6 +2325,12 @@ function scaleHtmlPreviewFrame() {
       body.style.background = '#0e0c0a';
     }
     stage.style.transform = '';
+    // Zoom changed — refresh parent overlay from live iframe rects (Openditor scale).
+    try {
+      frame.contentWindow?.postMessage({ type: 'apexplain-sync-selection' }, '*');
+    } catch {
+      /* ignore */
+    }
   } catch {
     /* cross-origin / not ready */
   }
@@ -2024,6 +2355,8 @@ function openHtmlPreviewModal(result) {
     width: result.width || 1920,
     height: result.height || 1080,
     activeSceneId: timelineScenes[0]?.id || null,
+    dirty: false,
+    selectionKind: null,
   };
 
   list.innerHTML = '';
@@ -2039,12 +2372,17 @@ function openHtmlPreviewModal(result) {
 
   if (meta) {
     const n = htmlPreviewState.scenes.length;
-    meta.textContent = `${htmlPreviewState.width}×${htmlPreviewState.height} · ${n} screen(s). Click a scene, then comment to finetune formatting.`;
+    meta.textContent = `${htmlPreviewState.width}×${htmlPreviewState.height} · ${n} screen(s). Drag · +/- · color · Apply layout.`;
   }
   if ($('htmlPreviewComment')) $('htmlPreviewComment').value = '';
   clearHtmlPreviewLlmLog();
   setHtmlPreviewLlmStatus('Idle');
   setHtmlPreviewBusy(false);
+  setHtmlPreviewLayoutDirty(false);
+  syncHtmlPreviewColorControls({ selected: false, kind: null, color: null });
+  syncHtmlPreviewAlignArrange(0);
+  syncHtmlPreviewHistory({ canUndo: false, canRedo: false });
+  clearHtmlPreviewOverlay();
   setHtmlPreviewActiveScene(htmlPreviewState.scenes[0]);
 
   frame.onload = () => {
@@ -2055,6 +2393,7 @@ function openHtmlPreviewModal(result) {
       requestAnimationFrame(() => {
         seekHtmlPreviewScene(first);
         scaleHtmlPreviewFrame();
+        enableHtmlPreviewEditMode(first.id);
       });
     }
   };
@@ -3168,6 +3507,204 @@ if ($('htmlPreviewOpenTab')) {
 }
 if ($('htmlPreviewApplyComment')) {
   $('htmlPreviewApplyComment').addEventListener('click', () => applyHtmlPreviewCommentUi());
+}
+if ($('htmlPreviewApplyLayout')) {
+  $('htmlPreviewApplyLayout').addEventListener('click', () => applyHtmlPreviewLayoutUi());
+}
+if ($('htmlPreviewSizeMinus')) {
+  $('htmlPreviewSizeMinus').addEventListener('click', () => stepHtmlPreviewSize(-1));
+}
+if ($('htmlPreviewSizePlus')) {
+  $('htmlPreviewSizePlus').addEventListener('click', () => stepHtmlPreviewSize(1));
+}
+if ($('htmlPreviewColor')) {
+  $('htmlPreviewColor').addEventListener('input', (ev) => {
+    setHtmlPreviewColor(ev.target.value);
+  });
+}
+if ($('htmlPreviewColorClear')) {
+  $('htmlPreviewColorClear').addEventListener('click', () => setHtmlPreviewColor(null, { clear: true }));
+}
+if ($('htmlPreviewUndo')) {
+  $('htmlPreviewUndo').addEventListener('click', () => {
+    postHtmlPreviewResize('apexplain-undo', {});
+  });
+}
+if ($('htmlPreviewRedo')) {
+  $('htmlPreviewRedo').addEventListener('click', () => {
+    postHtmlPreviewResize('apexplain-redo', {});
+  });
+}
+document.querySelectorAll('.html-preview-icon-btn[data-menu]').forEach((btn) => {
+  btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (btn.disabled) return;
+    toggleHtmlPreviewMenu(btn);
+  });
+});
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest?.('.html-preview-menuwrap')) closeHtmlPreviewMenus();
+});
+if ($('htmlPreviewDup')) {
+  $('htmlPreviewDup').addEventListener('click', () => {
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-duplicate', {});
+  });
+}
+if ($('htmlPreviewDelete')) {
+  $('htmlPreviewDelete').addEventListener('click', () => {
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-delete', {});
+  });
+}
+if ($('htmlPreviewFront')) {
+  $('htmlPreviewFront').addEventListener('click', () => {
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-arrange', { front: true });
+  });
+}
+if ($('htmlPreviewBack')) {
+  $('htmlPreviewBack').addEventListener('click', () => {
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-arrange', { front: false });
+  });
+}
+document.querySelectorAll('#htmlPreviewAlignMenu [data-text-align]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const how = btn.getAttribute('data-text-align');
+    if (!how) return;
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-text-align', { how });
+  });
+});
+document.querySelectorAll('#htmlPreviewArrangeMenu [data-align]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const how = btn.getAttribute('data-align');
+    if (!how || btn.disabled) return;
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-align', { how });
+  });
+});
+window.addEventListener('keydown', (ev) => {
+  if (!htmlPreviewState) return;
+  const modal = $('htmlPreviewModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (mod && ev.code === 'KeyZ') {
+    ev.preventDefault();
+    postHtmlPreviewResize(ev.shiftKey ? 'apexplain-redo' : 'apexplain-undo', {});
+    return;
+  }
+  if (mod && ev.code === 'KeyY') {
+    ev.preventDefault();
+    postHtmlPreviewResize('apexplain-redo', {});
+    return;
+  }
+  if (mod && ev.code === 'KeyD') {
+    ev.preventDefault();
+    postHtmlPreviewResize('apexplain-duplicate', {});
+    return;
+  }
+  if ((ev.code === 'Delete' || ev.code === 'Backspace') && (htmlPreviewState.selectionCount || 0) > 0) {
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    ev.preventDefault();
+    postHtmlPreviewResize('apexplain-delete', {});
+  }
+});
+window.addEventListener('message', (ev) => {
+  const data = ev?.data;
+  if (!data || typeof data !== 'object' || !htmlPreviewState) return;
+  if (data.type === 'apexplain-edit-ready') {
+    // Runtime booted — ensure edit mode + scene id (seek may have raced ahead).
+    enableHtmlPreviewEditMode(htmlPreviewState.activeSceneId);
+    return;
+  }
+  if (data.type === 'apexplain-history') {
+    syncHtmlPreviewHistory({ canUndo: !!data.canUndo, canRedo: !!data.canRedo });
+    return;
+  }
+  if (data.type === 'apexplain-layout-dirty') {
+    setHtmlPreviewLayoutDirty(!!data.dirty);
+    return;
+  }
+  if (data.type === 'apexplain-selection') {
+    const count = Number(data.count) || (data.selected ? 1 : 0);
+    htmlPreviewState.selectionKind = data.selected ? data.kind || 'text' : null;
+    htmlPreviewState.selectionCount = count;
+    syncHtmlPreviewColorControls({
+      selected: count === 1,
+      kind: count === 1 ? htmlPreviewState.selectionKind : null,
+      color: data.color || null,
+    });
+    syncHtmlPreviewAlignArrange(count, data.kind || htmlPreviewState.selectionKind);
+    if (data.selected && (data.rect || data.rects?.length)) {
+      syncHtmlPreviewOverlay(data.rect, data.rects);
+    } else {
+      clearHtmlPreviewOverlay();
+    }
+    const hint = $('htmlPreviewLayoutHint');
+    const status = $('htmlPreviewLayoutStatus');
+    if (hint) {
+      if (!data.selected) {
+        hint.textContent =
+          'Click a block to select · Shift+click for multi-select · Align / Arrange / Duplicate / Delete.';
+      } else if (count > 1) {
+        hint.textContent = `${count} selected — drag · Arrange → object Align · Delete`;
+      } else {
+        hint.textContent = `Selected (${data.kind || 'block'}) — Align text · Duplicate · Arrange · Delete`;
+      }
+    }
+    if (status && data.selected && !htmlPreviewState.dirty) {
+      status.textContent = count > 1 ? `${count} blocks selected` : 'Block selected';
+    }
+    return;
+  }
+  if (data.type === 'apexplain-export-html' && htmlPreviewExportWaiter) {
+    htmlPreviewExportWaiter(data);
+  }
+});
+if ($('htmlPreviewOverlay')) {
+  const overlay = $('htmlPreviewOverlay');
+  overlay.addEventListener('pointerdown', (e) => {
+    const corner = e.target?.dataset?.h;
+    if (!corner || !htmlPreviewState) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pt = htmlPreviewIframePoint(e.clientX, e.clientY);
+    htmlPreviewResize = { corner, pointerId: e.pointerId };
+    try {
+      overlay.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    // While resizing, overlay must receive moves even over empty space.
+    overlay.style.pointerEvents = 'auto';
+    postHtmlPreviewResize('apexplain-resize-start', {
+      corner,
+      x: pt.x,
+      y: pt.y,
+    });
+  });
+  overlay.addEventListener('pointermove', (e) => {
+    if (!htmlPreviewResize) return;
+    const pt = htmlPreviewIframePoint(e.clientX, e.clientY);
+    postHtmlPreviewResize('apexplain-resize-move', { x: pt.x, y: pt.y });
+  });
+  const endResize = (e) => {
+    if (!htmlPreviewResize) return;
+    try {
+      overlay.releasePointerCapture(htmlPreviewResize.pointerId);
+    } catch {
+      /* ignore */
+    }
+    htmlPreviewResize = null;
+    overlay.style.pointerEvents = '';
+    postHtmlPreviewResize('apexplain-resize-end', {});
+    if (e) e.preventDefault();
+  };
+  overlay.addEventListener('pointerup', endResize);
+  overlay.addEventListener('pointercancel', endResize);
 }
 if ($('htmlPreviewModal')) {
   $('htmlPreviewModal').addEventListener('click', (ev) => {

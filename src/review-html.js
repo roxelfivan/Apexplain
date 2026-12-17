@@ -360,33 +360,6 @@ export async function applyHtmlPreviewComment(
     source = complete ? 'injected' : settings.provider;
     const afterHtml = String(scenes[id]?.html || '');
     log(`review-html: "${id}" updated from comment`);
-    // #region agent log
-    try {
-      fs.appendFileSync(
-        '/Users/ivanleung/Program/Project/apexplain/.cursor/debug-fd11f8.log',
-        `${JSON.stringify({
-          sessionId: 'fd11f8',
-          runId: 'comment-apply',
-          hypothesisId: 'H2',
-          location: 'review-html.js:applyHtmlPreviewComment',
-          message: 'comment merge result',
-          data: {
-            sceneId: id,
-            comment: note.slice(0, 120),
-            updated,
-            htmlChanged: beforeHtml !== afterHtml,
-            beforeLen: beforeHtml.length,
-            afterLen: afterHtml.length,
-            beforeFp: visibleTextFingerprint(beforeHtml).slice(0, 80),
-            afterFp: visibleTextFingerprint(afterHtml).slice(0, 80),
-          },
-          timestamp: Date.now(),
-        })}\n`,
-      );
-    } catch {
-      /* ignore */
-    }
-    // #endregion
   }
 
   const paths = projectPaths(projectRoot);
@@ -396,36 +369,6 @@ export async function applyHtmlPreviewComment(
   const fresh = loadProject(projectRoot);
   log('review-html: recompiling preview…');
   const preview = compileHtmlPreview(fresh, { log });
-
-  // #region agent log
-  try {
-    const compiledPath = path.join(preview.previewDir, 'index.html');
-    const compiled = fs.existsSync(compiledPath) ? fs.readFileSync(compiledPath, 'utf8') : '';
-    const sceneHtml = String(scenes[id]?.html || '');
-    const marker = sceneHtml.slice(0, 80);
-    fs.appendFileSync(
-      '/Users/ivanleung/Program/Project/apexplain/.cursor/debug-fd11f8.log',
-      `${JSON.stringify({
-        sessionId: 'fd11f8',
-        runId: 'comment-apply',
-        hypothesisId: 'H1',
-        location: 'review-html.js:applyHtmlPreviewComment',
-        message: 'preview recompiled after comment',
-        data: {
-          sceneId: id,
-          updated,
-          previewUrl: preview.previewUrl,
-          compiledBytes: compiled.length,
-          compiledContainsSnippet: marker ? compiled.includes(marker.slice(0, 40)) : false,
-          mtimeMs: fs.existsSync(compiledPath) ? fs.statSync(compiledPath).mtimeMs : null,
-        },
-        timestamp: Date.now(),
-      })}\n`,
-    );
-  } catch {
-    /* ignore */
-  }
-  // #endregion
 
   return {
     ok: true,
@@ -441,6 +384,99 @@ export async function applyHtmlPreviewComment(
     height: preview.height,
     duration: preview.duration,
     htmlChanged: updated > 0,
+  };
+}
+
+/**
+ * Apply interactive layout HTML (drag/size) to one free-form scene — no LLM.
+ * Preserves visible text + img srcs; sanitizes; writes scenes.json; recompiles preview.
+ */
+export function applyHtmlPreviewLayout(
+  projectRoot,
+  { sceneId, html, log = () => {} } = {},
+) {
+  const id = String(sceneId || '').trim();
+  const htmlIn = sanitizeSceneHtml(html);
+  if (!id) {
+    throw new ApexError('scene id required', {
+      code: 'bad_request',
+      path: 'review-html/layout',
+      rule: 'sceneId',
+    });
+  }
+  if (!htmlIn) {
+    throw new ApexError('html required', {
+      code: 'bad_request',
+      path: 'review-html/layout',
+      rule: 'html',
+      hint: 'Export the scene HTML from the preview editor before Apply layout.',
+    });
+  }
+
+  const project = loadProject(projectRoot);
+  const scene = project.scenes?.[id];
+  if (!isFreeformScene(scene)) {
+    throw new ApexError(`scene "${id}" is not free-form HTML`, {
+      code: 'no_freeform',
+      path: `scenes.json/${id}`,
+      rule: 'html',
+      hint: 'Pick a scene that has "html" + "tweens".',
+    });
+  }
+
+  // Allow duplicate/delete of existing blocks; reject new wording or new image srcs.
+  const wordSet = (fp) => new Set(String(fp || '').split(/\s+/).filter(Boolean));
+  const origWords = wordSet(visibleTextFingerprint(scene.html));
+  const newWords = wordSet(visibleTextFingerprint(htmlIn));
+  for (const w of newWords) {
+    if (!origWords.has(w)) {
+      throw new ApexError('layout rewrite rejected (text must stay the same)', {
+        code: 'bad_layout',
+        path: `scenes.json/${id}`,
+        rule: 'fingerprint',
+        hint: 'Drag/size/duplicate/delete only — do not change wording in the preview.',
+      });
+    }
+  }
+  const origSrcs = new Set(harvestImgSrcs(scene.html));
+  for (const src of harvestImgSrcs(htmlIn)) {
+    if (!origSrcs.has(src)) {
+      throw new ApexError('layout rewrite rejected (images must stay the same)', {
+        code: 'bad_layout',
+        path: `scenes.json/${id}`,
+        rule: 'img_src',
+        hint: 'Do not change image src while editing layout.',
+      });
+    }
+  }
+
+  const beforeHtml = String(scene.html || '');
+  const scenes = {
+    ...project.scenes,
+    [id]: { ...scene, html: htmlIn },
+  };
+  const paths = projectPaths(projectRoot);
+  const scenesText = JSON.stringify(scenes, null, 2) + '\n';
+  fs.writeFileSync(paths.scenes, scenesText);
+  log(`review-html: "${id}" layout saved from editor`);
+
+  const fresh = loadProject(projectRoot);
+  log('review-html: recompiling preview…');
+  const preview = compileHtmlPreview(fresh, { log });
+  const afterHtml = String(scenes[id]?.html || '');
+
+  return {
+    ok: true,
+    sceneId: id,
+    scenes: scenesText,
+    updated: beforeHtml !== afterHtml ? 1 : 0,
+    previewUrl: preview.previewUrl,
+    previewDir: preview.previewDir,
+    timelineScenes: preview.scenes,
+    width: preview.width,
+    height: preview.height,
+    duration: preview.duration,
+    htmlChanged: beforeHtml !== afterHtml,
   };
 }
 

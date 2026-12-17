@@ -195,8 +195,8 @@
             Make compiles a <strong>HyperFrames</strong> kinetic film (GSAP motion + narration + transition SFX).
             <strong>Autogenerate</strong> fills <code>script.md</code> + scene content from the title (or
             <code>storyboard.md</code>).
-            <strong>Review Free-form HTML</strong> compiles and previews every free-form HTML screen
-            (final HyperFrames composition — no LLM).
+            <strong>Review Free-form HTML</strong> opens an interactive preview — drag to move, +/- to
+            resize, Apply layout (optional LLM comment).
           </p>
 
           <div class="tabs" role="tablist" aria-label="Project files">
@@ -603,9 +603,156 @@
         </div>
         <div class="modal-body html-preview-body">
           <p class="hint muted" id="htmlPreviewMeta">
-            Seek scenes to check position, size, and colour. Text was not rewritten.
+            Drag to move · corner handles or +/- to resize · color to recolor · Apply layout to save. Optional
+            LLM comment below.
           </p>
           <div class="html-preview-scenes" id="htmlPreviewScenes" role="toolbar" aria-label="Scenes"></div>
+          <div class="html-preview-layout-bar" role="toolbar" aria-label="Layout edit">
+            <span class="html-preview-layout-hint muted" id="htmlPreviewLayoutHint"
+              >Click a block to select · Shift+click for multi-select · drag handles to resize.</span
+            >
+            <div class="html-preview-size-controls">
+              <button type="button" class="secondary" id="htmlPreviewUndo" title="Undo (⌘Z)" disabled>
+                Undo
+              </button>
+              <button type="button" class="secondary" id="htmlPreviewRedo" title="Redo (⌘⇧Z)" disabled>
+                Redo
+              </button>
+              <span class="html-preview-tool-sep" aria-hidden="true"></span>
+              <button type="button" class="secondary" id="htmlPreviewSizeMinus" title="Smaller" aria-label="Smaller">
+                −
+              </button>
+              <button type="button" class="secondary" id="htmlPreviewSizePlus" title="Larger" aria-label="Larger">
+                +
+              </button>
+              <label class="html-preview-color-label" for="htmlPreviewColor" title="Text color">
+                <span class="visually-hidden">Color</span>
+                <input
+                  type="color"
+                  id="htmlPreviewColor"
+                  value="#111111"
+                  disabled
+                  aria-label="Text color"
+                />
+              </label>
+              <button
+                type="button"
+                class="secondary"
+                id="htmlPreviewColorClear"
+                title="Clear color"
+                aria-label="Clear color"
+                disabled
+              >
+                Clear color
+              </button>
+              <span class="html-preview-tool-sep" aria-hidden="true"></span>
+              <div class="html-preview-menuwrap">
+                <button
+                  type="button"
+                  class="secondary html-preview-icon-btn"
+                  id="htmlPreviewAlignMenuBtn"
+                  data-menu="htmlPreviewAlignMenu"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="Align text"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h10M4 16h16M4 21h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+                  <span>Align</span>
+                </button>
+                <div class="html-preview-menu" id="htmlPreviewAlignMenu" hidden>
+                  <button type="button" class="html-preview-menu-item" data-text-align="left">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h10M4 16h16M4 21h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+                    Align text left
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-text-align="center">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 11h10M4 16h16M7 21h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+                    Align text center
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-text-align="right">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M10 11h10M4 16h16M10 21h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+                    Align text right
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="secondary html-preview-icon-btn"
+                id="htmlPreviewDup"
+                title="Duplicate (⌘D)"
+                disabled
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>
+                <span>Duplicate</span>
+              </button>
+              <div class="html-preview-menuwrap">
+                <button
+                  type="button"
+                  class="secondary html-preview-icon-btn"
+                  id="htmlPreviewArrangeMenuBtn"
+                  data-menu="htmlPreviewArrangeMenu"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="Arrange"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18M8 7h11v4H8zM8 14h7v4H8z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>
+                  <span>Arrange</span>
+                </button>
+                <div class="html-preview-menu" id="htmlPreviewArrangeMenu" hidden>
+                  <div class="html-preview-menu-head">Order</div>
+                  <button type="button" class="html-preview-menu-item" id="htmlPreviewFront">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="1" fill="#FFE4D6" stroke="currentColor" stroke-width="1.5"/><path d="M15 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Bring to Front
+                  </button>
+                  <button type="button" class="html-preview-menu-item" id="htmlPreviewBack">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="11" height="11" rx="1" fill="#FFE4D6" stroke="currentColor" stroke-width="1.5"/><path d="M9 15v4a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Send to Back
+                  </button>
+                  <hr />
+                  <div class="html-preview-menu-head muted">Align (Select 2+ objects, Shift+Click)</div>
+                  <button type="button" class="html-preview-menu-item" data-align="left" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="7" y="6" width="12" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="7" y="14" width="7" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Left
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-align="center" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="5" y="6" width="14" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="8" y="14" width="8" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Center
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-align="right" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 3v18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="5" y="6" width="12" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="14" width="7" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Right
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-align="top" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="6" y="7" width="4" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="14" y="7" width="4" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Top
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-align="middle" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="6" y="5" width="4" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="14" y="8" width="4" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Middle
+                  </button>
+                  <button type="button" class="html-preview-menu-item" data-align="bottom" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18" fill="none" stroke="currentColor" stroke-width="1.75"/><rect x="6" y="5" width="4" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="14" y="10" width="4" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                    Align Bottom
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="secondary html-preview-icon-btn"
+                id="htmlPreviewDelete"
+                title="Delete (⌫)"
+                disabled
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>
+                <span>Delete</span>
+              </button>
+              <button type="button" class="primary" id="htmlPreviewApplyLayout">Apply layout</button>
+            </div>
+            <p id="htmlPreviewLayoutStatus" class="output-status html-preview-layout-status" role="status">
+              Saved
+            </p>
+          </div>
           <div class="html-preview-frame-wrap">
             <iframe
               id="htmlPreviewFrame"
@@ -613,6 +760,8 @@
               title="HyperFrames composition preview"
               sandbox="allow-scripts allow-same-origin"
             ></iframe>
+            <!-- Selection/resize overlay lives outside the zoomed iframe (Openditor pattern). -->
+            <div id="htmlPreviewOverlay" class="html-preview-overlay" aria-hidden="true"></div>
           </div>
           <div class="html-preview-comment">
             <label for="htmlPreviewComment"
@@ -624,8 +773,8 @@
               ></textarea>
             </label>
             <p class="hint muted" id="htmlPreviewCommentHint">
-              Formatting / size / layout only — wording and images stay the same. Saves into Free-form HTML
-              for Make video. After Apply, this screen reloads with the new layout.
+              LLM formatting / size / layout only — wording and images stay the same. Or use drag/+/- above and
+              <strong>Apply layout</strong>. Both save into Free-form HTML for Make video.
             </p>
             <div class="html-preview-actions">
               <button type="button" class="primary" id="htmlPreviewApplyComment">

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.2.8 — 2026-12-17
+
+### Added
+- **Review Free-form HTML layout editor** — drag blocks to reposition, +/- to resize; **Apply layout** writes CSS `left`/`top`/`font-size`/`width` into `scenes.json` and recompiles the preview (LLM Apply comment unchanged).
+
+### Changed
+- Version bump to 0.2.8.
+
 ## 0.2.7 — 2026-12-17
 
 ### Added

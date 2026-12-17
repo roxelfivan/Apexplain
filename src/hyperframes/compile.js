@@ -25,12 +25,12 @@ import { creativeCompositionCss, resolveCreativeScale } from './creative-css.js'
 import { loadHyperuiUtilitiesCss } from '../hyperui.js';
 import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
+import { layoutEditRuntimeScript } from './layout-edit.js';
 
 export { resolveVisualMode } from './visual.js';
 
-// #region agent log
-/** Debug: estimate free-form content height vs safe area (session fd11f8). */
-function debugEstimateFreeformFit(sceneId, html, { width, height, safe }) {
+/** Estimate free-form content height vs safe area for density + fitZoom. */
+function estimateFreeformFit(sceneId, html, { width, height, safe }) {
   const s = resolveCreativeScale(width, height);
   const h = String(html || '');
   const counts = {
@@ -87,57 +87,11 @@ function debugEstimateFreeformFit(sceneId, html, { width, height, safe }) {
       : overflowPx > 0 || panelLike >= 4 || counts.heroes >= 2
         ? 'compact'
         : 'normal';
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
-    body: JSON.stringify({
-      sessionId: 'fd11f8',
-      runId: 'post-fix',
-      hypothesisId: 'A',
-      location: 'compile.js:debugEstimateFreeformFit',
-      message: 'freeform fit estimate',
-      data: {
-        sceneId,
-        density,
-        frame: { width, height, safeH, safeW: safe?.w, margin: safe?.margin },
-        scale: {
-          body: s.body,
-          headline: s.headline,
-          padY: s.padY,
-          padX: s.padX,
-          assetHeroMaxH: s.assetHeroMaxH,
-          gap: s.gap,
-          gapLg: s.gapLg,
-        },
-        counts: { ...counts, panelLike },
-        longestNodeText,
-        charsFitAtBody,
-        textMayOverflowBox: longestNodeText > charsFitAtBody,
-        estimatedContentH: estimated,
-        overflowPx,
-        overflowsSafe: overflowPx > 0,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
   // Fit zoom: shrink whole scene uniformly when stacked content exceeds safe height.
   const fitZoom =
     estimated > 0 && overflowPx > 0
       ? Math.max(0.55, Math.min(1, (safeH * 0.96) / estimated))
       : 1;
-  fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
-    body: JSON.stringify({
-      sessionId: 'fd11f8',
-      runId: 'post-fix',
-      hypothesisId: 'F',
-      location: 'compile.js:fitZoom',
-      message: 'scene fitZoom',
-      data: { sceneId, density, estimated, safeH, overflowPx, fitZoom },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
   return {
     estimated,
     overflowPx,
@@ -147,7 +101,6 @@ function debugEstimateFreeformFit(sceneId, html, { width, height, safe }) {
     textMayOverflowBox: longestNodeText > charsFitAtBody,
   };
 }
-// #endregion
 
 function copyIfExists(src, dest) {
   if (!src || !fs.existsSync(src)) return false;
@@ -287,11 +240,9 @@ function compileCreative(project, timeline, { log }) {
     if (isFreeformScene(layout)) {
       freeformCount += 1;
       body = wrapFreeformBody(layout.html, { sceneId: sc.id, image: layout.image });
-      // #region agent log
-      const fit = debugEstimateFreeformFit(sc.id, body, { width, height, safe });
+      const fit = estimateFreeformFit(sc.id, body, { width, height, safe });
       density = fit.density || 'normal';
       fitZoom = Number.isFinite(fit.fitZoom) ? fit.fitZoom : 1;
-      // #endregion
       animPlan.push(...planFreeformAnims(sc, layout, sceneDomId, { motion }));
     } else {
       templateCount += 1;
@@ -363,40 +314,6 @@ function compileCreative(project, timeline, { log }) {
     theme,
     safeMargin: safe.margin,
   });
-  // #region agent log
-  {
-    const s = resolveCreativeScale(width, height);
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
-      body: JSON.stringify({
-        sessionId: 'fd11f8',
-        runId: 'post-fix',
-        hypothesisId: 'C',
-        location: 'compile.js:creativeCss',
-        message: 'creative scale + safe margin at compile',
-        data: {
-          width,
-          height,
-          safeMargin: safe.margin,
-          safeH: safe.h,
-          safeW: safe.w,
-          body: s.body,
-          headline: s.headline,
-          assetHeroMaxH: s.assetHeroMaxH,
-          stripHeroMaxH: s.stripHeroMaxH,
-          padY: s.padY,
-          padX: s.padX,
-          hasPanelH2: /\.panel h2/.test(creativeCss),
-          hasDensityPacked: /\[data-density="packed"\]/.test(creativeCss),
-          sceneInnerOverflowHidden: /\.scene-inner \{[\s\S]*overflow: hidden/.test(creativeCss),
-          sceneInnerJustify: (creativeCss.match(/\.scene-inner \{[^}]*justify-content:\s*([^;]+)/) || [])[1] || null,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
   const css =
     creativeCss +
     (hyperuiCss
@@ -637,6 +554,7 @@ window.addEventListener('message', (ev) => {
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
   }
 });
+${layoutEditRuntimeScript()}
 `
 
   const html = `<!DOCTYPE html>
@@ -881,6 +799,7 @@ window.addEventListener('message', (ev) => {
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
   }
 });
+${layoutEditRuntimeScript()}
 `;
 
   const html = `<!DOCTYPE html>

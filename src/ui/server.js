@@ -9,7 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { ApexError, cancelledError } from '../errors.js';
 import { doctor } from '../doctor.js';
 import { generateExplainer, slugifyName } from '../generate.js';
-import { applyHtmlPreviewComment, reviewFreeformHtml } from '../review-html.js';
+import {
+  applyHtmlPreviewComment,
+  applyHtmlPreviewLayout,
+  reviewFreeformHtml,
+} from '../review-html.js';
 import { ensurePhotoFirstImages } from '../llm/parse.js';
 import { initProject } from '../init.js';
 import { llmReady } from '../llm/complete.js';
@@ -849,6 +853,33 @@ async function handleApi(req, res, url) {
         if (!res.writableEnded) res.end();
       }
       return;
+    }
+
+    // Apply interactive drag/size layout to one free-form scene (no LLM).
+    const reviewHtmlLayout = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/html-preview-layout$/,
+    );
+    if (reviewHtmlLayout && req.method === 'POST') {
+      const dir = projectDir(decodeURIComponent(reviewHtmlLayout[1]));
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const logs = [];
+        const result = applyHtmlPreviewLayout(dir, {
+          sceneId: body?.sceneId,
+          html: body?.html,
+          log: (line) => logs.push(String(line)),
+        });
+        return sendJson(res, 200, { ...result, logs });
+      } catch (err) {
+        return sendJson(res, err.code === 'bad_request' || err.code === 'bad_layout' || err.code === 'no_freeform' ? 400 : 500, {
+          error: err.message,
+          message: err.message,
+          path: err.path,
+          rule: err.rule,
+          hint: err.hint,
+          code: err.code,
+        });
+      }
     }
 
     // Apply a user comment to one free-form scene, then recompile preview.

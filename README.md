@@ -2,7 +2,7 @@
 
 Agent-run explainer videos, designed so coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.2.7** — one small skill → `script.md` + free-form HTML / visual beats → kinetic **HyperFrames** `make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
+**v0.2.8** — one small skill → `script.md` + free-form HTML / visual beats → kinetic **HyperFrames** `make` → `out/video.mp4` (plus **Live voice**, Exact Speech, Export WAV, and multi-speaker casting).
 
 Plan: [docs/apexplain-token-mvp.md](docs/apexplain-token-mvp.md) · Agent skill: [skills/apexplain/SKILL.md](skills/apexplain/SKILL.md) · Settings: [docs/settings.md](docs/settings.md) · [Changelog](CHANGELOG.md)
 

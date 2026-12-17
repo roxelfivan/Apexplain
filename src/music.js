@@ -211,57 +211,6 @@ export function mixMusicOnto(
     releaseSamples,
   });
 
-  // #region agent log
-  {
-    let duckedFrames = 0;
-    let fullFrames = 0;
-    let musicEnergy = 0;
-    for (let i = 0; i < looped.length; i++) {
-      const expectedFull = Math.abs(decoded[i % decoded.length]) * vol;
-      if (expectedFull < 0.01) continue;
-      const ratio = Math.abs(looped[i]) / expectedFull;
-      if (ratio < duck + 0.08) duckedFrames++;
-      else if (ratio > 0.85) fullFrames++;
-      musicEnergy += looped[i] * looped[i];
-    }
-    const total = duckedFrames + fullFrames || 1;
-    const payload = {
-      sessionId: 'fd11f8',
-      runId: 'music-duck',
-      hypothesisId: 'H3',
-      location: 'music.js:mixMusicOnto',
-      message: 'music mix duck stats',
-      data: {
-        file: music.file,
-        vol,
-        duck,
-        padSamples,
-        releaseSamples,
-        bedSec: +(bedSamples.length / sampleRate).toFixed(2),
-        musicSec: +(decoded.length / sampleRate).toFixed(2),
-        duckedPct: +((100 * duckedFrames) / total).toFixed(1),
-        fullVolPct: +((100 * fullFrames) / total).toFixed(1),
-        musicRms: +Math.sqrt(musicEnergy / Math.max(1, looped.length)).toFixed(4),
-        underSpeechGain: +(vol * duck).toFixed(3),
-      },
-      timestamp: Date.now(),
-    };
-    try {
-      fs.appendFileSync(
-        '/Users/ivanleung/Program/Project/apexplain/.cursor/debug-fd11f8.log',
-        `${JSON.stringify(payload)}\n`,
-      );
-    } catch {
-      /* ignore */
-    }
-    fetch('http://127.0.0.1:7828/ingest/496e816c-7e9c-4fe8-83b4-14ac50c2e5f0', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'fd11f8' },
-      body: JSON.stringify(payload),
-    }).catch(() => {});
-  }
-  // #endregion
-
   const out = bedSamples.slice();
   for (let i = 0; i < out.length; i++) out[i] += looped[i];
   let peak = 0;

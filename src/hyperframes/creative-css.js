@@ -202,6 +202,12 @@ html, body {
   min-width: 0;
   max-width: 100%;
 }
+/* Review layout editor may pin nodes absolute (left/top); keep them inside the stage. */
+.scene-inner > [style*="position: absolute"],
+.scene-inner > [style*="position:absolute"] {
+  flex: none;
+  max-width: none;
+}
 .kicker {
   font-size: ${s.kicker}px; letter-spacing: 0.22em; text-transform: uppercase;
   color: var(--muted); font-weight: 600;

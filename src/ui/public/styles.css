@@ -480,9 +480,9 @@ button:disabled {
 }
 
 .html-preview-card {
-  max-width: min(96vw, 1100px);
-  max-height: min(96dvh, 980px);
-  width: 100%;
+  max-width: min(98vw, 1680px);
+  max-height: min(96dvh, 1080px);
+  width: min(98vw, 1680px);
   border-radius: 1.25rem;
   margin: auto;
 }
@@ -515,7 +515,7 @@ button:disabled {
   position: relative;
   width: 100%;
   flex: 1;
-  min-height: min(52vh, 420px);
+  min-height: min(68vh, 640px);
   border: 1px solid var(--line);
   border-radius: 0.85rem;
   overflow: hidden;
@@ -526,9 +526,220 @@ button:disabled {
   display: block;
   width: 100%;
   height: 100%;
-  min-height: min(52vh, 420px);
+  min-height: min(68vh, 640px);
   border: 0;
   background: #0e0c0a;
+}
+
+/* Parent-side selection box + resize handles (not inside the zoomed iframe). */
+.html-preview-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.html-preview-overlay .box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #3b82f6;
+  pointer-events: none;
+}
+
+.html-preview-overlay .hd {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  box-sizing: border-box;
+  background: #fff;
+  border: 2px solid #3b82f6;
+  border-radius: 1px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.html-preview-layout-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin: 0.15rem 0 0.35rem;
+}
+
+.html-preview-layout-hint {
+  font-size: 0.85rem;
+  flex: 1 1 12rem;
+}
+
+.html-preview-size-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.html-preview-size-controls button {
+  min-width: 2.25rem;
+}
+
+.html-preview-tool-sep {
+  display: inline-block;
+  width: 1px;
+  height: 1.5rem;
+  margin: 0 0.15rem;
+  background: var(--line, #d4d0c8);
+}
+
+.html-preview-tool-label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.html-preview-icon-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-width: 3.25rem !important;
+  padding: 0.35rem 0.45rem;
+  line-height: 1.1;
+  font-size: 0.7rem;
+}
+
+.html-preview-icon-btn svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  display: block;
+}
+
+.html-preview-icon-btn.is-open {
+  background: #ffe4d6;
+  border-color: #f0c4ae;
+}
+
+.html-preview-menuwrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.html-preview-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 13.5rem;
+  padding: 0.35rem;
+  /* Always light surface — force dark ink so dark-mode --foreground doesn't wash out. */
+  background: #fffdf8;
+  color: #1a1611;
+  border: 1px solid #d7ccba;
+  border-radius: 0.5rem;
+  box-shadow: 0 8px 24px rgba(30, 24, 18, 0.18);
+}
+
+.html-preview-menu[hidden] {
+  display: none !important;
+}
+
+.html-preview-menu-head {
+  padding: 0.35rem 0.55rem 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #1a1611;
+}
+
+.html-preview-menu-head.muted {
+  color: #5c5348;
+  font-weight: 500;
+}
+
+.html-preview-menu hr {
+  border: 0;
+  border-top: 1px solid #d7ccba;
+  margin: 0.3rem 0.25rem;
+}
+
+.html-preview-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-width: 0 !important;
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: #1a1611;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.html-preview-menu-item svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+  color: #1a1611;
+  stroke: currentColor;
+}
+
+.html-preview-menu-item:hover:not(:disabled) {
+  background: #fff1ea;
+  color: #1a1611;
+}
+
+.html-preview-menu-item:disabled {
+  color: #6b6358;
+  cursor: default;
+  opacity: 0.7;
+}
+
+.html-preview-color-label {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+
+.html-preview-color-label input[type='color'] {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid var(--border, #d4d0c8);
+  border-radius: 0.35rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.html-preview-color-label input[type='color']:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.html-preview-layout-status {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.html-preview-layout-bar.is-dirty #htmlPreviewLayoutStatus {
+  color: var(--warn, #b45309);
 }
 
 .html-preview-comment {
@@ -588,7 +799,7 @@ button:disabled {
 }
 
 .html-preview-frame-wrap.is-busy::after {
-  content: 'LLM rewriting…';
+  content: 'Updating preview…';
   position: absolute;
   inset: 0;
   display: flex;
@@ -1405,6 +1616,12 @@ button:disabled {
     width: min(640px, 100%);
     border-radius: 1.5rem;
     padding-bottom: 0;
+  }
+
+  /* Free-form HTML preview needs a wide stage — do not inherit the 640px modal cap. */
+  .modal-card.html-preview-card {
+    width: min(98vw, 1680px);
+    max-width: min(98vw, 1680px);
   }
 }
 
