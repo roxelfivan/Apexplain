@@ -535,16 +535,22 @@ html, body {
 .scene[data-density="compact"] .flow-node, .scene[data-density="compact"] .step-item {
   padding: ${Math.round(s.padY * 0.75)}px ${Math.round(s.padX * 0.8)}px;
 }
-
-.scene[data-density="packed"] .scene-inner { gap: ${Math.round(s.gap * 0.45)}px; justify-content: flex-start; }
-.scene[data-density="packed"] .headline {
-  font-size: clamp(${Math.round(s.headlineMin * 0.72)}px, ${Math.round(s.headline * 0.68)}px, ${Math.round(s.headlineMax * 0.72)}px);
-  line-height: 1.08;
+.scene[data-density="compact"] .tl-item { margin-bottom: ${Math.round(s.gapLg * 0.55)}px; }
+.scene[data-density="compact"] .tl-time { font-size: ${Math.round(s.tlTime * 0.9)}px; }
+.scene[data-density="compact"] .tl-title { font-size: ${Math.round(s.tlTitle * 0.88)}px; }
+.scene[data-density="compact"] .tl-detail, .scene[data-density="compact"] .tl-body p {
+  font-size: ${Math.round(s.body * 0.85)}px; margin: 0;
 }
-.scene[data-density="packed"] .kicker { font-size: ${Math.round(s.kicker * 0.8)}px; letter-spacing: 0.12em; }
+
+.scene[data-density="packed"] .scene-inner { gap: ${Math.round(s.gap * 0.32)}px; justify-content: flex-start; }
+.scene[data-density="packed"] .headline {
+  font-size: clamp(${Math.round(s.headlineMin * 0.65)}px, ${Math.round(s.headline * 0.6)}px, ${Math.round(s.headlineMax * 0.65)}px);
+  line-height: 1.06;
+}
+.scene[data-density="packed"] .kicker { font-size: ${Math.round(s.kicker * 0.72)}px; letter-spacing: 0.12em; }
 .scene[data-density="packed"] .sub, .scene[data-density="packed"] .claim,
 .scene[data-density="packed"] .quote-text {
-  font-size: ${Math.round(s.sub * 0.78)}px;
+  font-size: ${Math.round(s.sub * 0.72)}px;
 }
 .scene[data-density="packed"] .panel h2, .scene[data-density="packed"] .card h2,
 .scene[data-density="packed"] .flow-node, .scene[data-density="packed"] .flow-node h2,
@@ -567,17 +573,52 @@ html, body {
 .scene[data-density="packed"] .gap-row, .scene[data-density="packed"] .card-row,
 .scene[data-density="packed"] .flow-row, .scene[data-density="packed"] .split,
 .scene[data-density="packed"] .photo-row, .scene[data-density="packed"] .photo-strip {
-  gap: ${Math.round(s.gap * 0.75)}px;
+  gap: ${Math.round(s.gap * 0.55)}px;
 }
+/* Split columns are flex stacks — their gap was still full size and blew the right panel past 1080. */
+.scene[data-density="packed"] .split > * { gap: ${Math.round(s.gap * 0.35)}px; }
 .scene[data-density="packed"] .step-col { gap: ${Math.round(s.u * 1.1)}px; }
 .scene[data-density="packed"] .panel, .scene[data-density="packed"] .card,
 .scene[data-density="packed"] .flow-node, .scene[data-density="packed"] .step-item {
-  padding: ${Math.round(s.u * 1.4)}px ${Math.round(s.u * 1.8)}px;
+  padding: ${Math.round(s.u * 1.1)}px ${Math.round(s.u * 1.5)}px;
   box-shadow: 0 4px 14px var(--shadow);
 }
 .scene[data-density="packed"] .badge, .scene[data-density="packed"] .chip {
-  font-size: ${Math.max(16, Math.round(s.badge * 0.85))}px;
-  padding: ${Math.round(s.u * 0.55)}px ${Math.round(s.u * 1.1)}px;
+  font-size: ${Math.max(15, Math.round(s.badge * 0.8))}px;
+  padding: ${Math.round(s.u * 0.45)}px ${Math.round(s.u * 0.95)}px;
+}
+.scene[data-density="packed"] .panel > .chip,
+.scene[data-density="packed"] .panel > .badge {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: flex-start;
+}
+.scene[data-density="packed"] .tl { margin-top: 0; }
+.scene[data-density="packed"] .tl-item { margin-bottom: ${Math.round(s.gap * 0.4)}px; gap: ${Math.round(s.u * 1.0)}px; }
+.scene[data-density="packed"] .tl-time { font-size: ${Math.max(15, Math.round(s.tlTime * 0.72))}px; margin-bottom: 0; }
+.scene[data-density="packed"] .tl-title { font-size: ${Math.max(17, Math.round(s.tlTitle * 0.68))}px; line-height: 1.15; }
+.scene[data-density="packed"] .tl-detail, .scene[data-density="packed"] .tl-body p {
+  font-size: ${Math.max(14, Math.round(s.body * 0.68))}px; line-height: 1.2; margin: 0;
+}
+.scene[data-density="packed"] .tl-dot {
+  width: ${Math.round(s.tlDot * 0.7)}px; height: ${Math.round(s.tlDot * 0.7)}px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--earth) 18%, transparent);
+  margin-top: ${Math.round(s.u * 0.35)}px;
+}
+.scene[data-density="packed"] .stat { gap: ${Math.round(s.u * 0.4)}px; }
+.scene[data-density="packed"] .big-num {
+  font-size: clamp(${Math.round(s.bigNumMin * 0.55)}px, ${Math.round(s.bigNum * 0.5)}px, ${Math.round(s.bigNumMax * 0.55)}px);
+  line-height: 0.95;
+}
+.scene[data-density="packed"] .big-num .unit {
+  font-size: ${Math.max(16, Math.round(s.bigUnit * 0.7))}px;
+  margin-left: ${Math.round(s.u * 0.7)}px;
+}
+.scene[data-density="packed"] .stat-note { font-size: ${Math.round(s.sub * 0.7)}px; margin: 0; }
+.scene[data-density="packed"] .callout, .scene[data-density="packed"] .alert {
+  font-size: ${Math.max(15, Math.round(s.callout * 0.7))}px;
+  padding: ${Math.round(s.u * 0.85)}px ${Math.round(s.padX * 0.6)}px;
+  margin: ${Math.round(s.gap * 0.25)}px 0 0;
 }
 `;
 }

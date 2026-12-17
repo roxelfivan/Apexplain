@@ -266,3 +266,13 @@ Chronological history from the first public cut to the current release. For a ne
 - Toolbar **New HTML** runs a separate rearrange agent → `new-html.html` (all free-form slides; same words/images; new size/position; `scenes.json` untouched).
 - Review preview **Adopt New HTML** writes the rearrange into Free-form HTML (`scenes.json`) and refreshes the preview.
 - Layout selection overlay corrected for document zoom / stage scale.
+
+---
+
+## 0.3.0 — 2026-12-18
+
+**Multi-scene layout editor**
+
+- Switch slides without losing layout edits — pending layouts are stashed; **Apply layout** saves every dirty screen in one write.
+- Openditor-style corner/edge resize with flex unlock so sizes stick after Apply.
+- Dense timeline packing + fitZoom; Twemoji SVG materialize; music path and edit-time overflow fixes.

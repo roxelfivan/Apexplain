@@ -34,6 +34,14 @@ const PERSIST_STYLE_KEYS = new Set([
   'margin-right',
   'margin-bottom',
   'margin-left',
+  // Resize unlocks flex so width/height stick; must survive Apply layout or
+  // stylesheet flex:1 1 0 ignores the saved box and the scene jumps.
+  'flex',
+  'flex-grow',
+  'flex-shrink',
+  'flex-basis',
+  'align-self',
+  'justify-self',
 ]);
 
 /** Clamp font-size px. */
@@ -113,6 +121,11 @@ export function filterPersistableStyle(style) {
     if (!PERSIST_STYLE_KEYS.has(key)) continue;
     out[key] = val;
   }
+  // Mirror exportSceneHtml: sized boxes need flex unlocked or Apply layout reflows them.
+  if ((out.width || out.height) && !out.flex && out['flex-grow'] == null) {
+    out.flex = '0 0 auto';
+    if (!out['align-self']) out['align-self'] = 'flex-start';
+  }
   return out;
 }
 
@@ -182,7 +195,7 @@ export function layoutEditRuntimeScript() {
   return `
 (function () {
   var EDIT = {
-    on: true,
+    on: false,
     sceneId: null,
     sel: [],
     dirty: false,
@@ -193,6 +206,11 @@ export function layoutEditRuntimeScript() {
     buf: [],
     opOpen: false,
     mo: null,
+    cycled: null,
+    marq: null,
+    press: null,
+    clip: null,
+    lastUp: 0,
   };
 
   function post(type, payload) {
@@ -379,43 +397,170 @@ export function layoutEditRuntimeScript() {
     return el.closest('.scene-inner');
   }
 
-  function pickEditable(target, inner) {
-    if (!inner) return null;
-    var el = target && target.nodeType === 3 ? target.parentElement : target;
+  /** Openditor select.js isSlideRoot — stop at scene chrome. */
+  function isSceneRoot(e) {
+    if (!e) return true;
+    if (e === document.body || e === document.documentElement) return true;
+    if (e.classList && (e.classList.contains('scene-inner') || e.classList.contains('scene'))) return true;
+    if (e.id === 'stage' || e.id === 'chrome' || e.id === 'captions' || e.id === 'stars') return true;
+    return false;
+  }
+
+  /** Openditor input.js visibleBox — paint/text/image counts as hittable. */
+  function visibleBox(e) {
+    if (!e || e.nodeType !== 1) return false;
+    var tag = (e.tagName || '').toLowerCase();
+    if (tag === 'img' || tag === 'svg' || (e.closest && e.closest('svg'))) return true;
+    var nodes = e.childNodes || [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].nodeType === 3 && String(nodes[i].data || '').trim()) return true;
+    }
+    var cs = window.getComputedStyle(e);
+    if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+    var bg = cs.backgroundColor;
+    if (bg && bg !== 'transparent' && !/rgba\\([^)]*,\\s*0\\)$/.test(bg)) return true;
+    return parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none';
+  }
+
+  /**
+   * Openditor select.js pick — first non-inline box with size > 1px inside inner.
+   * (Not class-name heuristics — matches open-html-editor.)
+   */
+  function pick(t, inner) {
+    if (!t || !inner) return null;
+    var el = t.nodeType === 3 ? t.parentElement : t;
     if (!el || !inner.contains(el) || el === inner) return null;
     if (el.closest && el.closest('#chrome, #captions, .stars, .caption-pill')) return null;
-
+    if (el.closest && el.closest('svg')) {
+      var s = el.closest('svg');
+      while (s.parentElement && s.parentElement.closest && s.parentElement.closest('svg')) {
+        s = s.parentElement.closest('svg');
+      }
+      el = s;
+    }
     var cur = el;
-    var fallback = null;
-    while (cur && cur !== inner) {
-      if (cur.nodeType === 1) {
-        var tag = cur.tagName.toLowerCase();
-        if (tag === 'script' || tag === 'style') return null;
-        if (
-          tag === 'img' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'p' ||
-          (cur.classList && (
-            cur.classList.contains('headline') || cur.classList.contains('sub') ||
-            cur.classList.contains('kicker') || cur.classList.contains('big-num') ||
-            cur.classList.contains('card') || cur.classList.contains('chip') ||
-            cur.classList.contains('badge') || cur.classList.contains('quote-text') ||
-            cur.classList.contains('asset-img') || cur.classList.contains('emoji') ||
-            cur.classList.contains('panel') || cur.classList.contains('callout') ||
-            cur.classList.contains('step-item') || cur.classList.contains('flow-node') ||
-            cur.classList.contains('bar-row') || cur.classList.contains('tl-item') ||
-            cur.classList.contains('split-col') || cur.classList.contains('value') ||
-            cur.classList.contains('stat-value')
-          ))
-        ) {
-          return cur;
-        }
-        if (tag === 'div' || tag === 'span') fallback = fallback || cur;
+    while (cur && cur !== inner && !isSceneRoot(cur)) {
+      var tag = (cur.tagName || '').toLowerCase();
+      if (tag === 'script' || tag === 'style') return null;
+      var cs = window.getComputedStyle(cur);
+      if (
+        tag === 'img' ||
+        tag === 'svg' ||
+        (cs.display !== 'inline' && cs.display !== 'contents')
+      ) {
+        var r = cur.getBoundingClientRect();
+        if (r.width > 1 && r.height > 1) return cur;
       }
       cur = cur.parentElement;
     }
-    cur = el;
-    while (cur && cur.parentElement && cur.parentElement !== inner) cur = cur.parentElement;
-    if (cur && cur.parentElement === inner) return cur;
-    return fallback;
+    return null;
+  }
+
+  /** Openditor input.js under — top visible hit at point. */
+  function under(clientX, clientY, inner) {
+    if (!inner) return null;
+    var stack = document.elementsFromPoint(clientX, clientY) || [];
+    var first = null;
+    for (var i = 0; i < stack.length; i++) {
+      var x = stack[i];
+      if (!inner.contains(x) || isSceneRoot(x)) break;
+      if (!visibleBox(x)) continue;
+      var empty =
+        !String(x.textContent || '').trim() &&
+        !x.querySelector('img,svg') &&
+        (x.tagName || '').toLowerCase() !== 'img' &&
+        (x.tagName || '').toLowerCase() !== 'svg';
+      var holds =
+        (x.tagName || '').toLowerCase() === 'img' ||
+        (x.tagName || '').toLowerCase() === 'svg' ||
+        Array.prototype.some.call(x.childNodes || [], function (n) {
+          return n.nodeType === 3 && String(n.data || '').trim();
+        });
+      if (!first) {
+        first = x;
+        if (!empty) return pick(x, inner) || x;
+      } else if (holds) {
+        return pick(x, inner) || x;
+      }
+    }
+    return first ? pick(first, inner) || first : null;
+  }
+
+  function emptyAt(clientX, clientY, inner) {
+    if (!inner) return true;
+    var stack = document.elementsFromPoint(clientX, clientY) || [];
+    for (var i = 0; i < stack.length; i++) {
+      var n = stack[i];
+      if (!inner.contains(n) || isSceneRoot(n)) return true;
+      if (visibleBox(n)) return false;
+    }
+    return true;
+  }
+
+  /** Openditor layersAt — stacked pick targets under a point (cycle on re-click). */
+  function layersAt(clientX, clientY, inner) {
+    var out = [];
+    if (!inner) return out;
+    var stack = document.elementsFromPoint(clientX, clientY) || [];
+    for (var i = 0; i < stack.length; i++) {
+      var n = stack[i];
+      if (!inner.contains(n) || isSceneRoot(n)) break;
+      if (!visibleBox(n)) continue;
+      var p = pick(n, inner);
+      if (p && out.indexOf(p) < 0) out.push(p);
+    }
+    return out;
+  }
+
+  /** Openditor inBox — marquee: fully-contained picks, drop nested duplicates. */
+  function inBox(r, inner) {
+    var hit = [];
+    if (!inner || !r) return hit;
+    var nodes = inner.querySelectorAll('*');
+    for (var i = 0; i < nodes.length; i++) {
+      var e = nodes[i];
+      var tag = (e.tagName || '').toUpperCase();
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR)$/.test(tag)) continue;
+      if (e.closest && e.closest('svg') && tag !== 'SVG') continue;
+      var b = e.getBoundingClientRect();
+      if (b.width <= 1 || b.height <= 1) continue;
+      if (b.left < r.left || b.top < r.top || b.right > r.right || b.bottom > r.bottom) continue;
+      if (pick(e, inner) !== e) continue;
+      if (visibleBox(e) || String(e.textContent || '').trim() || e.querySelector('img,svg')) {
+        hit.push(e);
+      }
+    }
+    return hit.filter(function (e) {
+      return !hit.some(function (a) { return a !== e && a.contains(e); });
+    });
+  }
+
+  function boxOf(x1, y1, x2, y2) {
+    var left = Math.min(x1, x2);
+    var top = Math.min(y1, y2);
+    var right = Math.max(x1, x2);
+    var bottom = Math.max(y1, y2);
+    return { left: left, top: top, right: right, bottom: bottom, width: right - left, height: bottom - top };
+  }
+
+  function pickEditable(target, inner) {
+    return pick(target, inner);
+  }
+
+  function postMarquee(rect) {
+    if (!rect) {
+      post('apexplain-marquee', { rect: null });
+      return;
+    }
+    var z = stageFactor();
+    post('apexplain-marquee', {
+      rect: {
+        left: rect.left * z,
+        top: rect.top * z,
+        width: rect.width * z,
+        height: rect.height * z,
+      },
+    });
   }
 
   function selectionKind(el) {
@@ -539,6 +684,11 @@ export function layoutEditRuntimeScript() {
       el.removeAttribute('data-apexplain-edit-selected');
     });
     EDIT.sel = [];
+    EDIT.cycled = null;
+    if (EDIT.marq) {
+      EDIT.marq = null;
+      postMarquee(null);
+    }
     emitSelection();
   }
 
@@ -680,15 +830,14 @@ export function layoutEditRuntimeScript() {
     if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moveBy([el], dx, dy);
   }
 
+  /** Openditor objects.js moveBy — relative left/top from computed style. */
   function moveBy(list, dx, dy) {
     list.forEach(function (el) {
       var cs = window.getComputedStyle(el);
       if (cs.position === 'static') el.style.position = 'relative';
       var pos = window.getComputedStyle(el).position;
-      var left = parseFloat(el.style.left);
-      if (!Number.isFinite(left)) left = parseFloat(cs.left) || 0;
-      var top = parseFloat(el.style.top);
-      if (!Number.isFinite(top)) top = parseFloat(cs.top) || 0;
+      var left = parseFloat(cs.left) || 0;
+      var top = parseFloat(cs.top) || 0;
       el.style.left = (left + dx).toFixed(1) + 'px';
       el.style.top = (top + dy).toFixed(1) + 'px';
       if (pos !== 'relative') {
@@ -707,36 +856,87 @@ export function layoutEditRuntimeScript() {
     );
   }
 
-  /** Drop theme max-height/max-width/aspect so mid-edge resize can change one axis. */
+  /** Soften theme clamps so width/height writes can stick (OHE has no unlock; we keep light). */
   function unlockBoxSize(el) {
     el.style.maxWidth = 'none';
     el.style.maxHeight = 'none';
-    el.style.minWidth = '0';
-    el.style.minHeight = '0';
     el.style.aspectRatio = 'auto';
-    if (isImageEl(el)) {
-      el.style.objectFit = 'fill';
-      el.style.objectPosition = 'center';
-    }
   }
 
-  /** Openditor resizeTo — set width/height in CSS px, optional move. */
+  /** Openditor objects.js resizeTo — width/height in CSS px; null skips that axis. */
   function resizeTo(el, w, h, dx, dy) {
-    unlockBoxSize(el);
     var parent = el.parentElement;
-    if (isImageEl(el) && parent) {
+    // Panels/cards sit in .split/.card-row with flex:1 1 0 — width/height writes
+    // are ignored until flex is unlocked (OHE only did this for IMG; we need it
+    // for boxes too or the right-edge 'e' handle appears dead).
+    if (parent) {
       var pd = window.getComputedStyle(parent).display || '';
       if (pd.indexOf('flex') >= 0 || pd.indexOf('grid') >= 0) {
         el.style.flex = '0 0 auto';
+        el.style.flexGrow = '0';
+        el.style.flexShrink = '0';
+        el.style.flexBasis = 'auto';
         el.style.alignSelf = 'flex-start';
         el.style.justifySelf = 'start';
+        el.style.minWidth = '0';
         el.style.minHeight = '0';
+        el.style.maxWidth = 'none';
         el.style.maxHeight = 'none';
       }
     }
     if (w != null) el.style.width = Math.max(8, w).toFixed(1) + 'px';
     if (h != null) el.style.height = Math.max(8, h).toFixed(1) + 'px';
     if (dx || dy) moveBy([el], dx || 0, dy || 0);
+  }
+
+  /** Openditor dupEl / copy — clone HTML for Cmd+C / paste. */
+  function cleanCloneHtml(el) {
+    if (!el) return '';
+    var c = el.cloneNode(true);
+    c.removeAttribute('data-apexplain-edit-selected');
+    c.removeAttribute('data-apexplain-edit-pinned');
+    c.removeAttribute('data-apexplain-edit-frozen');
+    c.querySelectorAll('[data-apexplain-edit-selected],[data-apexplain-edit-pinned],[data-apexplain-edit-frozen]')
+      .forEach(function (n) {
+        n.removeAttribute('data-apexplain-edit-selected');
+        n.removeAttribute('data-apexplain-edit-pinned');
+        n.removeAttribute('data-apexplain-edit-frozen');
+      });
+    return c.outerHTML;
+  }
+
+  function copyEl() {
+    var el = primaryEl();
+    if (!el) return;
+    EDIT.clip = cleanCloneHtml(el);
+  }
+
+  function pasteEl() {
+    if (!EDIT.clip) return;
+    var inner = activeInner();
+    if (!inner) return;
+    var box = document.createElement('div');
+    box.innerHTML = EDIT.clip;
+    var c = box.firstElementChild;
+    if (!c) return;
+    c.style.left = (parseFloat(c.style.left) || 0) + 24 + 'px';
+    c.style.top = (parseFloat(c.style.top) || 0) + 24 + 'px';
+    if (!c.style.position) c.style.position = 'absolute';
+    op('paste', function () {
+      if (window.getComputedStyle(inner).position === 'static') inner.style.position = 'relative';
+      inner.appendChild(c);
+    }, [inner]);
+    setSel([c]);
+  }
+
+  function nudgeSel(dx, dy) {
+    if (!EDIT.sel.length) return;
+    op('move', function () {
+      EDIT.sel.forEach(ensureMovable);
+      EDIT.sel.forEach(prepareForTransformEdit);
+      moveBy(EDIT.sel.slice(), dx, dy);
+    }, EDIT.sel.slice());
+    emitSelection();
   }
 
   function markDirty() {
@@ -800,8 +1000,9 @@ export function layoutEditRuntimeScript() {
       }
     });
     if (inner) {
-      // Openditor: single zoom layer on html — clear compile-time scene-inner zoom.
-      if (inner.style.zoom && inner.style.zoom !== '1') inner.style.zoom = '1';
+      // Keep compile-time fitZoom when set — dense free-form (e.g. long .tl)
+      // overflows the stage if we force zoom:1. Overlay math uses GBR/offsetWidth
+      // which already accounts for nested zoom.
       inner.style.pointerEvents = 'auto';
       inner.style.visibility = 'visible';
       inner.style.opacity = '1';
@@ -983,14 +1184,25 @@ export function layoutEditRuntimeScript() {
       'text-align': 1, 'object-fit': 1, 'aspect-ratio': 1, 'box-sizing': 1,
       'max-height': 1, 'min-height': 1,
       margin: 1, 'margin-top': 1, 'margin-right': 1, 'margin-bottom': 1, 'margin-left': 1,
+      flex: 1, 'flex-grow': 1, 'flex-shrink': 1, 'flex-basis': 1,
+      'align-self': 1, 'justify-self': 1,
     };
-    var out = [];
+    var map = {};
     String(styleText || '').split(';').forEach(function (part) {
       var i = part.indexOf(':');
       if (i < 0) return;
       var k = part.slice(0, i).trim().toLowerCase();
       var v = part.slice(i + 1).trim();
-      if (keep[k] && v) out.push(k + ': ' + v);
+      if (keep[k] && v) map[k] = v;
+    });
+    // Width/height without unlocked flex are ignored by .split > * { flex:1 1 0 }.
+    if ((map.width || map.height) && !map.flex && map['flex-grow'] == null) {
+      map.flex = '0 0 auto';
+      map['align-self'] = map['align-self'] || 'flex-start';
+    }
+    var out = [];
+    Object.keys(map).forEach(function (k) {
+      out.push(k + ': ' + map[k]);
     });
     return out.join('; ');
   }
@@ -1052,8 +1264,8 @@ export function layoutEditRuntimeScript() {
 
   /**
    * Openditor overlay.js resize start — sizes in CSS px = visRect / scaleOf.
-   * Coordinates (x/y) are iframe-viewport px from the parent overlay.
-   * No absolute pin (OHE keeps flow; relative left/top only when moving).
+   * Coordinates (x/y) are iframe-viewport px from the parent overlay (same space
+   * as overlayRect / toCanvas). Delta → CSS px via k = scaleOf * stageFactor.
    */
   function startResizeFromParent(corner, x, y) {
     var el = primaryEl();
@@ -1061,20 +1273,19 @@ export function layoutEditRuntimeScript() {
     if (!el || EDIT.sel.length !== 1 || !inner) return;
     ensureMovable(el);
     unlockBoxSize(el);
-    // Re-measure after unlocking max-height/max-width so n/s/e/w use true box size.
     var r = visRect(el);
     var s = scaleOf(el);
-    var pz = pageZoom();
-    // Parent overlay sends iframe-viewport (visual) x/y; convert to layout CSS px.
+    var sf = stageFactor();
     EDIT.resize = {
       n: corner || 'se',
       el: el,
-      x: x / pz,
-      y: y / pz,
+      x: x,
+      y: y,
       w: r.width / s,
       h: r.height / s,
       s: s,
-      k: s,
+      k: s * sf,
+      ratio: r.width / r.height || 1,
       lx: 0,
       ly: 0,
       l: r.left,
@@ -1083,7 +1294,11 @@ export function layoutEditRuntimeScript() {
     };
   }
 
-  /** Openditor overlay.js resize move + top-left re-anchor for se/e/s. No aspect lock. */
+  /**
+   * Openditor overlay.js resize move — handles nw/ne/sw/se/e only.
+   * Image corners keep aspect; 'e' changes width only (height null).
+   * Top-left re-anchor for se/e (edges without n/w).
+   */
   function moveResizeFromParent(x, y) {
     var rz = EDIT.resize;
     if (!rz || !rz.el) return;
@@ -1093,77 +1308,52 @@ export function layoutEditRuntimeScript() {
       prepareForTransformEdit(rz.el);
       unlockBoxSize(rz.el);
       var r0 = visRect(rz.el);
-      rz.w = r0.width / rz.s;
-      rz.h = r0.height / rz.s;
+      var s0 = scaleOf(rz.el);
+      var sf0 = stageFactor();
+      rz.s = s0;
+      rz.k = s0 * sf0;
+      rz.w = r0.width / s0;
+      rz.h = r0.height / s0;
+      rz.ratio = r0.width / r0.height || 1;
       rz.l = r0.left;
       rz.t = r0.top;
-      rz.x = x / pageZoom();
-      rz.y = y / pageZoom();
+      rz.x = x;
+      rz.y = y;
       rz.lx = 0;
       rz.ly = 0;
     }
-    var pz = pageZoom();
-    var dx = (x / pz - rz.x) / rz.k;
-    var dy = (y / pz - rz.y) / rz.k;
-    var edge = rz.n || 'se';
+    var dx = (x - rz.x) / rz.k;
+    var dy = (y - rz.y) / rz.k;
     var w = rz.w;
     var h = rz.h;
     var mx = 0;
     var my = 0;
-
-    // Edge mids: change ONE axis only (keep the other locked to the start size).
-    if (edge === 'e') {
-      w = rz.w + dx;
-    } else if (edge === 'w') {
+    if (rz.n.indexOf('e') >= 0) w = rz.w + dx;
+    if (rz.n.indexOf('w') >= 0) {
       w = rz.w - dx;
       mx = dx;
-    } else if (edge === 's') {
-      h = rz.h + dy;
-    } else if (edge === 'n') {
+    }
+    if (rz.n.indexOf('s') >= 0) h = rz.h + dy;
+    if (rz.n.indexOf('n') >= 0) {
       h = rz.h - dy;
       my = dy;
-    } else {
-      // Corners: both axes independently (no aspect-ratio lock).
-      if (edge.indexOf('e') >= 0) w = rz.w + dx;
-      if (edge.indexOf('w') >= 0) {
-        w = rz.w - dx;
-        mx = dx;
-      }
-      if (edge.indexOf('s') >= 0) h = rz.h + dy;
-      if (edge.indexOf('n') >= 0) {
-        h = rz.h - dy;
-        my = dy;
-      }
     }
-
-    w = Math.max(8, w);
-    h = Math.max(8, h);
-
-    // Always write BOTH width+height so <img height:auto> / max-height cannot re-derive the other side.
-    resizeTo(rz.el, w, h, mx - rz.lx, my - rz.ly);
-    // Mid-edge: re-assert the locked axis from the drag start size (theme CSS can still nudge).
-    if (edge === 'n' || edge === 's') {
-      rz.el.style.width = Math.max(8, rz.w).toFixed(1) + 'px';
-    } else if (edge === 'e' || edge === 'w') {
-      rz.el.style.height = Math.max(8, rz.h).toFixed(1) + 'px';
+    // OHE: image corners lock aspect ratio.
+    if (rz.el.tagName === 'IMG' && rz.n.length === 2) {
+      h = w / rz.ratio;
+      if (rz.n.indexOf('n') >= 0) my = rz.h - h;
     }
+    var nextW = Math.max(8, w);
+    var nextH = rz.n === 'e' ? null : Math.max(8, h);
+    resizeTo(rz.el, nextW, nextH, mx - rz.lx, my - rz.ly);
     rz.lx = mx;
     rz.ly = my;
-    // Keep visual top-left stable when growing from e/s/se (Openditor).
-    // For n/w the move delta already repositions; still correct drift.
-    var q = visRect(rz.el);
-    if (edge === 'n' || edge === 'nw' || edge === 'ne') {
-      var ayN = (rz.t + (rz.h - h) * rz.s - q.top) / rz.s;
-      if (Math.abs(ayN) > 0.5) moveBy([rz.el], 0, ayN);
-    } else if (!/[nw]/.test(edge)) {
+    // OHE: keep visual top-left stable when growing from e/se (no n/w in handle).
+    if (!/[nw]/.test(rz.n)) {
+      var q = visRect(rz.el);
       var ax = (rz.l - q.left) / rz.s;
       var ay = (rz.t - q.top) / rz.s;
       if (Math.abs(ax) > 0.5 || Math.abs(ay) > 0.5) moveBy([rz.el], ax, ay);
-    }
-    if (edge === 'w' || edge === 'nw' || edge === 'sw') {
-      var q2 = visRect(rz.el);
-      var axW = (rz.l + (rz.w - w) * rz.s - q2.left) / rz.s;
-      if (Math.abs(axW) > 0.5) moveBy([rz.el], axW, 0);
     }
     markDirty();
     emitSelection();
@@ -1176,8 +1366,13 @@ export function layoutEditRuntimeScript() {
     emitSelection();
   }
 
+  /**
+   * Openditor input.js pointerdown — pick / under / empty marquee / group grab /
+   * shift-toggle / layer-cycle prep. Drag scale = scaleOf * stageFactor (same as resize k).
+   */
   function onPointerDown(ev) {
     if (!EDIT.on) return;
+    if (EDIT.resize) return;
 
     var inner = innerFromTarget(ev.target) || activeInner();
     if (!inner) return;
@@ -1189,86 +1384,260 @@ export function layoutEditRuntimeScript() {
       inner.classList.add('is-editing');
     }
 
-    var el = pickEditable(ev.target, inner);
-    if (!el) {
-      clearSelection();
+    if (EDIT.marq) {
+      EDIT.marq = null;
+      postMarquee(null);
+    }
+
+    var t = under(ev.clientX, ev.clientY, inner) || pick(ev.target, inner);
+    var low =
+      EDIT.sel.length === 1 &&
+      EDIT.cycled === EDIT.sel[0] &&
+      layersAt(ev.clientX, ev.clientY, inner).indexOf(EDIT.sel[0]) >= 0
+        ? EDIT.sel[0]
+        : null;
+    if (low) t = low;
+
+    var own = t && EDIT.sel.find(function (s) { return s === t || s.contains(t); });
+    if (ev.shiftKey && own) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSel(EDIT.sel.filter(function (x) { return x !== own; }));
+      EDIT.cycled = null;
+      EDIT.press = null;
       return;
     }
+
+    var empty = !t || (!low && emptyAt(ev.clientX, ev.clientY, inner));
+    var grab =
+      !ev.shiftKey &&
+      (own ||
+        (empty &&
+          EDIT.sel.find(function (s) {
+            var r = visRect(s);
+            return (
+              ev.clientX >= r.left &&
+              ev.clientX <= r.right &&
+              ev.clientY >= r.top &&
+              ev.clientY <= r.bottom
+            );
+          })));
+
+    if (grab) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      EDIT.press = {
+        x: ev.clientX,
+        y: ev.clientY,
+        again: EDIT.sel.length === 1 && EDIT.sel[0] === t,
+        grab: grab,
+        t: own ? t : null,
+        inner: inner,
+      };
+      var sGrab = scaleOf(grab);
+      EDIT.drag = {
+        el: grab,
+        els: EDIT.sel.slice(),
+        px: ev.clientX,
+        py: ev.clientY,
+        ax: 0,
+        ay: 0,
+        lastX: 0,
+        lastY: 0,
+        s: sGrab * stageFactor(),
+        moved: false,
+      };
+      try { grab.setPointerCapture(ev.pointerId); } catch (e) {}
+      return;
+    }
+
+    // Empty stage → marquee (OHE). Plain click clears; Shift keeps base selection.
+    if (!t || (!low && emptyAt(ev.clientX, ev.clientY, inner))) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.shiftKey) clearSelection();
+      EDIT.cycled = null;
+      EDIT.press = null;
+      EDIT.marq = {
+        x: ev.clientX,
+        y: ev.clientY,
+        base: ev.shiftKey ? EDIT.sel.slice() : [],
+        moved: false,
+        id: ev.pointerId,
+        inner: inner,
+      };
+      try { document.documentElement.setPointerCapture(ev.pointerId); } catch (e) {}
+      return;
+    }
+
     ev.preventDefault();
     ev.stopPropagation();
-
-    // Shift+click toggles multi-select (Openditor); no drag on toggle.
     if (ev.shiftKey) {
-      if (EDIT.sel.indexOf(el) >= 0) {
-        setSel(EDIT.sel.filter(function (x) { return x !== el; }));
-      } else {
-        setSel(EDIT.sel.concat([el]));
-      }
+      setSel(
+        EDIT.sel.indexOf(t) >= 0
+          ? EDIT.sel.filter(function (x) { return x !== t; })
+          : EDIT.sel.concat([t]),
+      );
+      EDIT.cycled = null;
+      EDIT.press = null;
       return;
     }
 
-    // Click unselected → select only that. Click already-selected → keep multi for group drag.
-    // Openditor: select without absolute-pinning (relative left/top only on move).
-    if (EDIT.sel.indexOf(el) < 0) setSelection(el);
-    EDIT.sel.forEach(function (n) { ensureMovable(n); });
-    emitSelection();
-
-    // Openditor drag: deltas in CSS px via scaleOf; clientX is visual → / pageZoom.
-    var s = scaleOf(el);
-    var pz = pageZoom();
+    EDIT.press = {
+      x: ev.clientX,
+      y: ev.clientY,
+      again: EDIT.sel.length === 1 && EDIT.sel[0] === t,
+      grab: null,
+      t: t,
+      inner: inner,
+    };
+    if (EDIT.sel.indexOf(t) < 0) {
+      setSelection(t);
+      EDIT.cycled = null;
+    }
+    EDIT.sel.forEach(ensureMovable);
+    var s = scaleOf(t);
     EDIT.drag = {
-      mode: 'move',
-      el: el,
+      el: t,
       els: EDIT.sel.slice(),
-      startX: ev.clientX,
-      startY: ev.clientY,
+      px: ev.clientX,
+      py: ev.clientY,
+      ax: 0,
+      ay: 0,
       lastX: 0,
       lastY: 0,
-      s: s * pz,
+      s: s * stageFactor(),
       moved: false,
     };
-    try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+    try { t.setPointerCapture(ev.pointerId); } catch (e) {}
   }
 
   function onPointerMove(ev) {
+    if (!EDIT.on) return;
+
+    if (EDIT.marq && !ev.buttons) {
+      EDIT.marq = null;
+      postMarquee(null);
+      emitSelection();
+    }
+    if (EDIT.marq) {
+      if (
+        !EDIT.marq.moved &&
+        Math.abs(ev.clientX - EDIT.marq.x) + Math.abs(ev.clientY - EDIT.marq.y) < 4
+      ) {
+        return;
+      }
+      EDIT.marq.moved = true;
+      var box = boxOf(EDIT.marq.x, EDIT.marq.y, ev.clientX, ev.clientY);
+      EDIT.marq.box = box;
+      postMarquee(box);
+      return;
+    }
+
     if (!EDIT.drag) return;
     var d = EDIT.drag;
-    // Openditor: cumulative delta / scale, then moveBy the increment since last frame.
-    if (!d.moved && Math.abs(ev.clientX - d.startX) + Math.abs(ev.clientY - d.startY) < 3) return;
-    var dx = (ev.clientX - d.startX) / d.s - d.lastX;
-    var dy = (ev.clientY - d.startY) / d.s - d.lastY;
+    if (!d.moved && Math.abs(ev.clientX - d.px) + Math.abs(ev.clientY - d.py) < 4) return;
     if (!d.moved) {
       d.moved = true;
       begin();
       (d.els || []).forEach(prepareForTransformEdit);
-      // Re-base after GSAP clear + compensate so the first delta isn't double-applied.
-      d.startX = ev.clientX;
-      d.startY = ev.clientY;
+      d.px = ev.clientX;
+      d.py = ev.clientY;
+      d.ax = 0;
+      d.ay = 0;
       d.lastX = 0;
       d.lastY = 0;
-      dx = 0;
-      dy = 0;
+      // Recompute scale after GSAP clear (layout may change slightly).
+      d.s = scaleOf(d.el || (d.els && d.els[0]) || document.body) * stageFactor();
     }
-    if (dx || dy) moveBy(d.els || [], dx, dy);
-    d.lastX += dx;
-    d.lastY += dy;
+    // OHE: Ctrl/Cmd/Alt → fine 0.2×; Shift → lock to dominant axis.
+    var fine = ev.ctrlKey || ev.metaKey || ev.altKey ? 0.2 : 1;
+    d.ax += ((ev.clientX - d.px) / d.s) * fine;
+    d.ay += ((ev.clientY - d.py) / d.s) * fine;
+    d.px = ev.clientX;
+    d.py = ev.clientY;
+    var dx = d.ax;
+    var dy = d.ay;
+    if (ev.shiftKey) {
+      if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+      else dx = 0;
+    }
+    moveBy(d.els || [], dx - d.lastX, dy - d.lastY);
+    d.lastX = dx;
+    d.lastY = dy;
     markDirty();
     emitSelection();
   }
 
   function onPointerUp(ev) {
-    if (!EDIT.drag) return;
+    if (!EDIT.on) return;
+
+    if (EDIT.marq) {
+      var m = EDIT.marq;
+      var r = m.box;
+      EDIT.marq = null;
+      postMarquee(null);
+      try {
+        document.documentElement.releasePointerCapture(m.id);
+      } catch (e) {}
+      if (m.moved && r) {
+        var got = inBox(r, m.inner).filter(function (x) {
+          return m.base.indexOf(x) < 0;
+        });
+        setSel(m.base.concat(got));
+      } else {
+        emitSelection();
+      }
+      EDIT.press = null;
+      return;
+    }
+
+    if (!EDIT.drag && !EDIT.press) return;
+    var moved = EDIT.drag && EDIT.drag.moved;
     try {
-      if (ev && ev.target && ev.target.releasePointerCapture) ev.target.releasePointerCapture(ev.pointerId);
-      else if (EDIT.drag.el && EDIT.drag.el.releasePointerCapture) EDIT.drag.el.releasePointerCapture(ev.pointerId);
+      if (EDIT.drag && EDIT.drag.el && EDIT.drag.el.releasePointerCapture) {
+        EDIT.drag.el.releasePointerCapture(ev.pointerId);
+      }
     } catch (e) {}
-    if (EDIT.drag.moved) {
-      end(
-        'move',
-        (EDIT.drag.els || []).map(function (item) { return item.el; }),
-      );
+    if (moved) {
+      end('move', (EDIT.drag && EDIT.drag.els) || []);
     }
     EDIT.drag = null;
+
+    // OHE: re-click without move → cycle layer under point / narrow multi → one.
+    var now = ev.timeStamp || Date.now();
+    var quick = now - EDIT.lastUp < 400;
+    EDIT.lastUp = now;
+    var press = EDIT.press;
+    EDIT.press = null;
+    if (!press || moved) {
+      emitSelection();
+      return;
+    }
+    var inner = press.inner || activeInner();
+    if (press.grab && EDIT.sel.indexOf(press.grab) >= 0) {
+      var narrow =
+        EDIT.sel.length > 1
+          ? press.grab
+          : press.t && press.t !== press.grab && press.grab.contains(press.t)
+            ? press.t
+            : null;
+      if (narrow) {
+        setSel([narrow]);
+        EDIT.cycled = null;
+        return;
+      }
+    }
+    if (press.again && !quick && EDIT.sel.length === 1) {
+      var list = layersAt(press.x, press.y, inner);
+      var i = list.indexOf(EDIT.sel[0]);
+      if (list.length > 1 && i >= 0) {
+        var next = list[(i + 1) % list.length];
+        setSel([next]);
+        EDIT.cycled = next;
+        return;
+      }
+    }
     emitSelection();
   }
 
@@ -1279,6 +1648,7 @@ export function layoutEditRuntimeScript() {
 
   document.addEventListener('keydown', function (e) {
     if (!EDIT.on) return;
+    if (e.isComposing) return;
     var mod = e.metaKey || e.ctrlKey;
     if (mod && e.code === 'KeyZ') {
       e.preventDefault();
@@ -1291,9 +1661,23 @@ export function layoutEditRuntimeScript() {
       redo();
       return;
     }
+    if (mod && e.code === 'KeyC') {
+      copyEl();
+      return;
+    }
+    if (mod && e.code === 'KeyV') {
+      e.preventDefault();
+      pasteEl();
+      return;
+    }
     if (mod && e.code === 'KeyD') {
       e.preventDefault();
       dupEl();
+      return;
+    }
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      clearSelection();
       return;
     }
     if (e.code === 'Delete' || e.code === 'Backspace') {
@@ -1301,6 +1685,13 @@ export function layoutEditRuntimeScript() {
         e.preventDefault();
         removeSel();
       }
+      return;
+    }
+    var arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+    if (arrow && EDIT.sel.length) {
+      e.preventDefault();
+      var k = e.shiftKey ? 10 : 1;
+      nudgeSel(arrow[0] * k, arrow[1] * k);
     }
   }, true);
 
@@ -1315,8 +1706,20 @@ export function layoutEditRuntimeScript() {
       if (data.sceneId) EDIT.sceneId = data.sceneId;
       clearHistory();
       // After seek lands, force content clickable (GSAP may leave autoAlpha:0).
+      // Optional data.html restores a stashed layout from another screen visit.
       setTimeout(function () {
         clearSelection();
+        if (typeof data.html === 'string' && data.html) {
+          var inner = activeInner();
+          if (inner) {
+            inner.innerHTML = data.html;
+            EDIT.dirty = true;
+            post('apexplain-layout-dirty', {
+              sceneId: EDIT.sceneId || data.sceneId,
+              dirty: true,
+            });
+          }
+        }
         setEditMode(true, EDIT.sceneId || data.sceneId);
       }, 40);
       return;
@@ -1343,6 +1746,22 @@ export function layoutEditRuntimeScript() {
     }
     if (data.type === 'apexplain-duplicate') {
       dupEl();
+      return;
+    }
+    if (data.type === 'apexplain-copy') {
+      copyEl();
+      return;
+    }
+    if (data.type === 'apexplain-paste') {
+      pasteEl();
+      return;
+    }
+    if (data.type === 'apexplain-nudge') {
+      nudgeSel(Number(data.dx) || 0, Number(data.dy) || 0);
+      return;
+    }
+    if (data.type === 'apexplain-clear-sel') {
+      clearSelection();
       return;
     }
     if (data.type === 'apexplain-delete') {
@@ -1392,14 +1811,25 @@ export function layoutEditRuntimeScript() {
     'html.apexplain-layout-edit .scene-inner.is-editing, ' +
     'html.apexplain-layout-edit .scene-inner.is-editing * { pointer-events: auto !important; cursor: grab; }' +
     'html.apexplain-layout-edit [data-apexplain-edit-selected] { cursor: grabbing !important; }' +
-    'html.apexplain-layout-edit .scene-inner.is-editing { position: relative; overflow: visible; justify-content: flex-start; zoom: 1 !important; }';
+    // Keep overflow visible while editing: .scene/.split/.panel overflow:hidden was
+    // clipping moved panels so GBR (selection) stayed tall while the cream paint +
+    // top children (big-num) disappeared — looked like a cream layer covering text.
+    'html.apexplain-layout-edit .scene.clip:has(.scene-inner.is-editing), ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .split, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .split > *, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .panel, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .card, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .flow-row, ' +
+    'html.apexplain-layout-edit .scene-inner.is-editing .card-row { ' +
+    'overflow: visible !important; }' +
+    'html.apexplain-layout-edit .scene-inner.is-editing { position: relative; justify-content: flex-start; }';
   document.head.appendChild(style);
 
-  document.documentElement.classList.add('apexplain-layout-edit');
-  // First scene ready for clicks even before parent posts edit-mode.
+  // Do NOT auto-enable edit mode / reveal all nodes — that kills GSAP entrance
+  // emerges when this script is present. Parent posts apexplain-edit-mode.
   ensureMo();
   setTimeout(function () {
-    setEditMode(true, EDIT.sceneId);
     post('apexplain-edit-ready', { ok: true });
     postHistory();
   }, 0);

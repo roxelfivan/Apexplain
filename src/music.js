@@ -189,12 +189,24 @@ export function mixMusicOnto(
   try {
     resolved = resolveMusicPath(projectRoot, music.file);
   } catch (err) {
-    log(`music: skip — ${err.message || err}`);
-    return bedSamples;
+    throw new ApexError(`background music path invalid: ${music.file}`, {
+      code: 'music_missing',
+      path: 'video.json/music/file',
+      rule: 'asset_path',
+      hint:
+        err?.hint ||
+        err?.message ||
+        'Open the Music tab, pick an uploaded bed, Save, then Make again.',
+    });
   }
   if (!fs.existsSync(resolved.abs)) {
-    log(`music: file missing ${music.file} — skip`);
-    return bedSamples;
+    throw new ApexError(`background music file missing: ${music.file}`, {
+      code: 'music_missing',
+      path: music.file,
+      rule: 'exists',
+      hint:
+        'The file is listed in video.json but not under assets/. Upload it again or click Use on a Music-tab file, then Save.',
+    });
   }
 
   const destWav = path.join(buildDir || path.join(projectRoot, 'build'), 'music-bed.wav');

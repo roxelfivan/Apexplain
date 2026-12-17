@@ -113,6 +113,18 @@ describe('checkProjectAssets', () => {
     });
     assert.equal(r.count, 1);
   });
+
+  it('accepts Twemoji hex.svg in html without a local assets copy', () => {
+    const dir = tempProject();
+    const r = checkProjectAssets(dir, {
+      open: {
+        html: '<img class="emoji hero-emoji" src="./assets/1f917.svg" alt="" />',
+        image: 'emoji:smiling_face_with_open_hands',
+        tweens: [],
+      },
+    });
+    assert.ok(r.count >= 1);
+  });
 });
 
 describe('loadProjectImage + render', () => {

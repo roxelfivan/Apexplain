@@ -76,6 +76,21 @@ describe('layout-edit helpers', () => {
     assert.match(serializeStyleMap(map), /color: #ff5500/);
   });
 
+  it('unlocks flex when persisting width so Apply layout keeps the box', () => {
+    const map = filterPersistableStyle(
+      'position: relative; width: 400px; height: 300px; left: 8px; top: 12px',
+    );
+    assert.equal(map.width, '400px');
+    assert.equal(map.height, '300px');
+    assert.equal(map.flex, '0 0 auto');
+    assert.equal(map['align-self'], 'flex-start');
+
+    const withFlex = filterPersistableStyle(
+      'width: 400px; flex: 0 0 auto; align-self: flex-start',
+    );
+    assert.equal(withFlex.flex, '0 0 auto');
+  });
+
   it('strips editor chrome and non-persist styles from HTML', () => {
     const html =
       '<h1 class="headline apexplain-edit-x" data-apexplain-edit-selected="1" style="position: absolute; left: 8px; top: 12px; transform: scale(1); font-size: 40px; color: #224466">Hi</h1>';
@@ -128,6 +143,28 @@ describe('layout-edit helpers', () => {
     assert.match(src, /function redo\(/);
     assert.match(src, /scaleOf/);
     assert.match(src, /resizeTo/);
+    // OHE resize: k = scaleOf * stageFactor; 'e' passes null height; image corners lock aspect.
+    assert.match(src, /k: s \* sf/);
+    assert.match(src, /rz\.n === 'e' \? null/);
+    assert.match(src, /rz\.el\.tagName === 'IMG' && rz\.n\.length === 2/);
+    // OHE input: pick/under/marquee/layers/fine-drag/nudge/copy-paste.
+    assert.match(src, /function pick\(/);
+    assert.match(src, /function under\(/);
+    assert.match(src, /function layersAt\(/);
+    assert.match(src, /function inBox\(/);
+    assert.match(src, /function emptyAt\(/);
+    assert.match(src, /EDIT\.marq/);
+    assert.match(src, /apexplain-marquee/);
+    assert.match(src, /fine = ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.altKey \? 0\.2 : 1/);
+    assert.match(src, /function nudgeSel\(/);
+    assert.match(src, /function copyEl\(/);
+    assert.match(src, /function pasteEl\(/);
+    assert.match(src, /apexplain-nudge/);
+    assert.match(src, /apexplain-copy/);
+    assert.match(src, /apexplain-paste/);
+    // Must not auto-enable edit mode on boot (kills entrance emerges in Make).
+    assert.doesNotMatch(src, /setEditMode\(true,\s*EDIT\.sceneId\)/);
+    assert.match(src, /on: false/);
     assert.doesNotMatch(src, /images keep aspect ratio/);
     assert.doesNotMatch(src, /apexplain-edit-handle/);
     assert.doesNotMatch(src, /clearProps: 'transform,x,y,z,scale,scaleX,scaleY,rotation,autoAlpha,opacity'/);
@@ -229,5 +266,99 @@ describe('applyHtmlPreviewLayout', () => {
     assert.equal(result.ok, true);
     assert.equal(result.htmlChanged, true);
     assert.match(result.scenes, /color: #ff5500/);
+  });
+
+  it('applies layouts for multiple scenes in one write', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-layout-multi-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'video.json'),
+      JSON.stringify({
+        title: 'Multi layout test',
+        lang: 'en',
+        size: '16:9',
+        theme: 'studio',
+        visual: 'creative',
+      }) + '\n',
+    );
+    fs.writeFileSync(path.join(dir, 'script.md'), '## open\nHello world.\n\n## next\nSecond scene.\n');
+    fs.writeFileSync(
+      path.join(dir, 'scenes.json'),
+      JSON.stringify(
+        {
+          open: {
+            html: '<h1 class="headline">Hello world</h1>',
+            tweens: [{ sel: '.headline', sentence: 0, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+          next: {
+            html: '<h1 class="headline">Second scene</h1>',
+            tweens: [{ sel: '.headline', sentence: 0, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+
+    const result = applyHtmlPreviewLayout(dir, {
+      layouts: [
+        {
+          sceneId: 'open',
+          html: '<h1 class="headline" style="left: 10px">Hello world</h1>',
+        },
+        {
+          sceneId: 'next',
+          html: '<h1 class="headline" style="left: 20px">Second scene</h1>',
+        },
+      ],
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.sceneIds, ['open', 'next']);
+    assert.equal(result.updated, 2);
+    const scenes = JSON.parse(fs.readFileSync(path.join(dir, 'scenes.json'), 'utf8'));
+    assert.match(scenes.open.html, /left: 10px/);
+    assert.match(scenes.next.html, /left: 20px/);
+  });
+
+  it('allows compile-injected scene.image emoji src on Apply layout', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-layout-emoji-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'video.json'),
+      JSON.stringify({
+        title: 'Emoji layout test',
+        lang: 'en',
+        size: '16:9',
+        theme: 'studio',
+        visual: 'creative',
+      }) + '\n',
+    );
+    fs.writeFileSync(path.join(dir, 'script.md'), '## open\nHello world.\n');
+    // scenes.json has no <img>; preview injects Twemoji from scene.image.
+    fs.writeFileSync(
+      path.join(dir, 'scenes.json'),
+      JSON.stringify(
+        {
+          open: {
+            html: '<div class="kicker">Hi</div><h1 class="headline">Hello world</h1>',
+            image: 'emoji:smiling_face_with_open_hands',
+            tweens: [{ sel: '.headline', sentence: 0, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+
+    const exported =
+      '<div class="kicker">Hi</div>' +
+      '<img class="emoji hero-emoji" src="./assets/1f917.svg" alt="">' +
+      '<h1 class="headline" style="left: 12px">Hello world</h1>';
+    const result = applyHtmlPreviewLayout(dir, {
+      sceneId: 'open',
+      html: exported,
+    });
+    assert.equal(result.ok, true);
+    assert.match(result.scenes, /1f917\.svg/);
   });
 });

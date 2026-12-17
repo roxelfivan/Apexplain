@@ -547,10 +547,19 @@ button:disabled {
   pointer-events: none;
 }
 
+/* Openditor marquee (drag empty stage to multi-select). */
+.html-preview-overlay .marq {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  pointer-events: none;
+}
+
 .html-preview-overlay .hd {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   margin: 0;
   box-sizing: border-box;
   background: #fff;
@@ -1218,6 +1227,11 @@ button:disabled {
 .music-fields input[type='range'] {
   grid-column: 1 / -1;
   width: 100%;
+}
+
+#musicStatus.warn {
+  color: var(--danger, #b42318);
+  font-weight: 600;
 }
 
 .emoji-browse {

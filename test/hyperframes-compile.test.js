@@ -82,6 +82,10 @@ describe('hyperframes compile', () => {
     assert.match(html, /class="clip scene"/);
     assert.match(html, /scene-inner/);
     assert.equal(compiled.visual, 'creative');
+    // Make/render must not inject layout-edit (auto-reveal kills entrance emerges).
+    assert.doesNotMatch(html, /apexplain-edit-ready/);
+    assert.doesNotMatch(html, /apexplain-layout-edit/);
+    assert.doesNotMatch(html, /revealSceneForEdit/);
     // Twemoji: copy SVGs + <img>, never dump hex/shortcode as visible text.
     assert.ok(fs.existsSync(path.join(compiled.dir, 'assets', '1f389.svg')));
     assert.ok(fs.existsSync(path.join(compiled.dir, 'assets', '1f35e.svg')));
@@ -92,6 +96,36 @@ describe('hyperframes compile', () => {
     for (const id of Object.keys(scenes)) {
       assert.match(html, new RegExp(`data-scene-id="${id}"`));
     }
+  });
+
+  it('layoutEdit:true injects Review Free-form HTML editor runtime', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-hf-edit-'));
+    const dir = path.join(tmp, 'demo');
+    assert.equal(run(['init', dir, '--title', 'HF edit']).status, 0);
+    fs.writeFileSync(
+      path.join(dir, 'scenes.json'),
+      JSON.stringify(
+        {
+          open: {
+            html: '<h1 class="headline">Hi</h1>',
+            tweens: [{ sel: '.headline', sentence: 0, from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    fs.writeFileSync(path.join(dir, 'script.md'), '## open\nHello.\n');
+    const project = loadProject(dir);
+    const timeline = buildEstimatedTimeline(project);
+    const compiled = compileHyperframesComposition(project, timeline, {
+      log: () => {},
+      layoutEdit: true,
+    });
+    const html = fs.readFileSync(compiled.htmlPath, 'utf8');
+    assert.match(html, /apexplain-edit-ready/);
+    assert.match(html, /apexplain-resize-start/);
+    assert.match(html, /revealSceneForEdit/);
   });
 
   it('slides visual keeps SoftIn compile path', () => {

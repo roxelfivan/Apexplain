@@ -871,6 +871,7 @@ function syncMusicFromEditor() {
     if (duckVal) duckVal.textContent = Number(duck.value).toFixed(2);
   }
   if (status) {
+    status.classList.remove('warn');
     if (hasFile) {
       status.dataset.file = music.file;
       status.textContent = `Active: ${music.file}`;
@@ -883,7 +884,16 @@ function syncMusicFromEditor() {
   if (preview && hasFile && current) {
     const name = String(music.file).replace(/^assets\//, '');
     preview.src = `/api/projects/${encodeURIComponent(current)}/music/${encodeURIComponent(name)}`;
+    // Broken bed → clear the player so a silent/404 control is not mistaken for “no music mix”.
+    preview.onerror = () => {
+      if (status) {
+        status.classList.add('warn');
+        status.textContent = `Missing on disk: ${music.file} — upload or Use another file.`;
+      }
+      preview.removeAttribute('src');
+    };
   } else if (preview) {
+    preview.onerror = null;
     preview.removeAttribute('src');
   }
 }
@@ -899,6 +909,21 @@ async function refreshMusic() {
     li.className = 'muted';
     li.textContent = 'No music yet — upload mp3/wav/m4a.';
     list.appendChild(li);
+    const status = $('musicStatus');
+    let activeMissing = '';
+    try {
+      activeMissing = parseVideoEditor().music?.file || '';
+    } catch {
+      activeMissing = status?.dataset?.file || '';
+    }
+    if (activeMissing) {
+      if (status) {
+        status.dataset.file = activeMissing;
+        status.textContent = `Missing on disk: ${activeMissing} — upload it or clear Enable.`;
+        status.classList.add('warn');
+      }
+      log(`music file missing: ${activeMissing}`, 'err');
+    }
     return;
   }
   let activeFile = '';
@@ -906,6 +931,23 @@ async function refreshMusic() {
     activeFile = parseVideoEditor().music?.file || '';
   } catch {
     activeFile = $('musicStatus')?.dataset?.file || '';
+  }
+  const listed = new Set(data.music.map((a) => a.relative));
+  // Stale video.json path (renamed/deleted bed) → warn and point at the first available file.
+  if (activeFile && !listed.has(activeFile)) {
+    const status = $('musicStatus');
+    const fallback = data.music[0]?.relative || '';
+    if (status) {
+      status.classList.add('warn');
+      status.textContent = fallback
+        ? `Missing ${activeFile} — click Use on a file below (suggested: ${fallback}).`
+        : `Missing ${activeFile} — upload a bed.`;
+    }
+    log(`music file missing: ${activeFile}`, 'err');
+    const preview = $('musicPreview');
+    if (preview) preview.removeAttribute('src');
+  } else {
+    $('musicStatus')?.classList.remove('warn');
   }
   for (const a of data.music) {
     const li = document.createElement('li');
@@ -1782,21 +1824,66 @@ function runNewHtmlStream({ signal } = {}) {
   });
 }
 
-function setHtmlPreviewLayoutDirty(dirty) {
+function htmlPreviewDirtyCount() {
+  if (!htmlPreviewState?.dirtySceneIds) return htmlPreviewState?.dirty ? 1 : 0;
+  return htmlPreviewState.dirtySceneIds.size;
+}
+
+function setHtmlPreviewLayoutDirty(dirty, sceneId) {
   if (!htmlPreviewState) return;
-  htmlPreviewState.dirty = !!dirty;
+  if (!htmlPreviewState.dirtySceneIds) htmlPreviewState.dirtySceneIds = new Set();
+  if (!htmlPreviewState.pendingLayouts) htmlPreviewState.pendingLayouts = {};
+  if (dirty) {
+    const id = sceneId || htmlPreviewState.activeSceneId;
+    if (id) htmlPreviewState.dirtySceneIds.add(id);
+  } else if (sceneId) {
+    htmlPreviewState.dirtySceneIds.delete(sceneId);
+    delete htmlPreviewState.pendingLayouts[sceneId];
+  } else {
+    htmlPreviewState.dirtySceneIds.clear();
+    htmlPreviewState.pendingLayouts = {};
+  }
+  const n = htmlPreviewState.dirtySceneIds.size;
+  htmlPreviewState.dirty = n > 0;
   const bar = document.querySelector('.html-preview-layout-bar');
-  if (bar) bar.classList.toggle('is-dirty', !!dirty);
+  if (bar) bar.classList.toggle('is-dirty', n > 0);
   const status = $('htmlPreviewLayoutStatus');
   if (status) {
-    status.textContent = dirty ? 'Unsaved layout' : 'Saved';
-    status.className = `output-status html-preview-layout-status${dirty ? ' warn' : ''}`;
+    if (n === 0) status.textContent = 'Saved';
+    else if (n === 1) status.textContent = 'Unsaved layout';
+    else status.textContent = `Unsaved layout (${n} screens)`;
+    status.className = `output-status html-preview-layout-status${n > 0 ? ' warn' : ''}`;
   }
 }
 
 function confirmDiscardHtmlPreviewLayout() {
-  if (!htmlPreviewState?.dirty) return true;
-  return window.confirm('Discard unsaved layout changes on this screen?');
+  const n = htmlPreviewDirtyCount();
+  if (!n) return true;
+  const msg =
+    n === 1
+      ? 'Discard unsaved layout changes?'
+      : `Discard unsaved layout changes on ${n} screens?`;
+  return window.confirm(msg);
+}
+
+/** Export the active scene into pendingLayouts so switching slides does not lose edits. */
+async function stashActiveHtmlPreviewLayout() {
+  if (!htmlPreviewState?.activeSceneId) return null;
+  const id = htmlPreviewState.activeSceneId;
+  try {
+    const exported = await requestHtmlPreviewExport();
+    if (!exported?.ok || typeof exported.html !== 'string') return null;
+    if (!htmlPreviewState.pendingLayouts) htmlPreviewState.pendingLayouts = {};
+    if (!htmlPreviewState.dirtySceneIds) htmlPreviewState.dirtySceneIds = new Set();
+    htmlPreviewState.pendingLayouts[id] = exported.html;
+    htmlPreviewState.dirtySceneIds.add(id);
+    htmlPreviewState.dirty = true;
+    setHtmlPreviewLayoutDirty(true, id);
+    return exported.html;
+  } catch (e) {
+    console.warn('stash layout failed', e);
+    return null;
+  }
 }
 
 function enableHtmlPreviewEditMode(sceneId) {
@@ -1836,27 +1923,25 @@ function setHtmlPreviewActiveScene(sc) {
   }
 }
 
-function seekHtmlPreviewScene(sc) {
+async function seekHtmlPreviewScene(sc) {
   const frame = $('htmlPreviewFrame');
-  if (!frame?.contentWindow || !sc) return;
-  if (
-    htmlPreviewState?.dirty &&
-    sc.id !== htmlPreviewState.activeSceneId &&
-    !confirmDiscardHtmlPreviewLayout()
-  ) {
-    return;
-  }
-  if (htmlPreviewState?.dirty && sc.id !== htmlPreviewState.activeSceneId) {
-    setHtmlPreviewLayoutDirty(false);
+  if (!frame?.contentWindow || !sc || !htmlPreviewState) return;
+  const prev = htmlPreviewState.activeSceneId;
+  // Leaving a dirty scene: stash export so Apply can save every edited screen.
+  if (prev && prev !== sc.id && (htmlPreviewState.dirty || htmlPreviewState.dirtySceneIds?.has(prev))) {
+    await stashActiveHtmlPreviewLayout();
   }
   setHtmlPreviewActiveScene(sc);
   // Seek near scene end so all entrance tweens have landed (full layout visible).
+  // Re-inject stashed HTML when returning to a screen edited earlier this session.
+  const stashed = htmlPreviewState.pendingLayouts?.[sc.id];
   frame.contentWindow.postMessage(
     {
       type: 'apexplain-scene',
       start: Number(sc.start) || 0,
       dur: Number(sc.dur) || 1,
       sceneId: sc.id,
+      ...(typeof stashed === 'string' && stashed ? { html: stashed } : {}),
     },
     '*',
   );
@@ -1941,46 +2026,29 @@ function syncHtmlPreviewOverlay(rect, rects) {
     o.appendChild(box);
   }
 
-  // Resize handles only for a single selection (same as Openditor).
+  // Resize handles: open-html-editor overlay.js — nw/ne/sw/se/e only (no n/s/w).
+  // Handles sit just outside the box so thin text lines stay clickable.
   if (list.length !== 1) return;
   const primary = list[0];
   const handles = [
     ['nw', 0, 0],
-    ['n', 0.5, 0],
     ['ne', 1, 0],
-    ['e', 1, 0.5],
-    ['se', 1, 1],
-    ['s', 0.5, 1],
     ['sw', 0, 1],
-    ['w', 0, 0.5],
+    ['se', 1, 1],
+    ['e', 1, 0.5],
   ];
-  const cursorFor = {
-    nw: 'nwse-resize',
-    ne: 'nesw-resize',
-    sw: 'nesw-resize',
-    se: 'nwse-resize',
-    n: 'ns-resize',
-    s: 'ns-resize',
-    e: 'ew-resize',
-    w: 'ew-resize',
-  };
+  const hs = 12;
   for (const [n, x, y] of handles) {
     const h = document.createElement('div');
     h.className = 'hd';
     h.dataset.h = n;
-    h.title =
-      n === 'n' || n === 's'
-        ? 'Resize height'
-        : n === 'e' || n === 'w'
-          ? 'Resize width'
-          : 'Resize';
-    // Center the handle on the edge/corner (mid n/s were hard to grab when offset outside).
-    const hs = 14;
-    const left = primary.left + primary.width * x - hs / 2;
-    const top = primary.top + primary.height * y - hs / 2;
+    h.title = n === 'e' ? 'Resize width' : 'Resize';
+    const left = primary.left + primary.width * x + (x === 1 ? 2 : -hs);
+    const top =
+      primary.top + primary.height * y + (y === 0 ? -hs : y === 1 ? 2 : -5);
     h.style.left = `${Math.max(0, Math.min(o.clientWidth - hs, left))}px`;
     h.style.top = `${Math.max(0, Math.min(o.clientHeight - hs, top))}px`;
-    h.style.cursor = cursorFor[n] || 'nwse-resize';
+    h.style.cursor = `${n}-resize`;
     o.appendChild(h);
   }
 }
@@ -2285,8 +2353,11 @@ async function applyHtmlPreviewLayoutUi() {
     syncTargetSecondsToEditor();
     syncChromeToEditor();
     await saveProject();
-    const exported = await requestHtmlPreviewExport();
-    if (!exported?.ok || typeof exported.html !== 'string') {
+    // Stash the screen you're on, then apply every dirty screen in one write.
+    await stashActiveHtmlPreviewLayout();
+    const pending = { ...(htmlPreviewState.pendingLayouts || {}) };
+    const layouts = Object.entries(pending).map(([id, html]) => ({ sceneId: id, html }));
+    if (!layouts.length) {
       throw new Error('Could not export scene HTML from preview');
     }
     const res = await fetch(
@@ -2294,7 +2365,7 @@ async function applyHtmlPreviewLayoutUi() {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sceneId, html: exported.html }),
+        body: JSON.stringify({ layouts }),
       },
     );
     const data = await res.json().catch(() => ({}));
@@ -2310,10 +2381,17 @@ async function applyHtmlPreviewLayoutUi() {
       : htmlPreviewState.scenes;
     htmlPreviewState.width = data.width || htmlPreviewState.width;
     htmlPreviewState.height = data.height || htmlPreviewState.height;
+    htmlPreviewState.pendingLayouts = {};
+    htmlPreviewState.dirtySceneIds = new Set();
     setHtmlPreviewLayoutDirty(false);
     await reloadHtmlPreviewFrame(sceneId);
+    const ids = Array.isArray(data.sceneIds) ? data.sceneIds : [sceneId];
     if (status) status.textContent = 'Saved';
-    log(`Layout saved for “${sceneId}” — Free-form HTML updated.`, 'ok');
+    if (ids.length === 1) {
+      log(`Layout saved for “${ids[0]}” — Free-form HTML updated.`, 'ok');
+    } else {
+      log(`Layout saved for ${ids.length} screens — Free-form HTML updated.`, 'ok');
+    }
   } catch (e) {
     if (status) status.textContent = e.message || 'Save failed';
     const hint = e.body?.hint ? `\n${e.body.hint}` : '';
@@ -2596,6 +2674,8 @@ function openHtmlPreviewModal(result) {
     height: result.height || 1080,
     activeSceneId: timelineScenes[0]?.id || null,
     dirty: false,
+    dirtySceneIds: new Set(),
+    pendingLayouts: {},
     selectionKind: null,
   };
 
@@ -3905,6 +3985,40 @@ window.addEventListener('keydown', (ev) => {
     postHtmlPreviewResize('apexplain-duplicate', {});
     return;
   }
+  if (mod && ev.code === 'KeyC') {
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    if ((htmlPreviewState.selectionCount || 0) < 1) return;
+    ev.preventDefault();
+    postHtmlPreviewResize('apexplain-copy', {});
+    return;
+  }
+  if (mod && ev.code === 'KeyV') {
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    ev.preventDefault();
+    postHtmlPreviewResize('apexplain-paste', {});
+    return;
+  }
+  if (ev.code === 'Escape') {
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    ev.preventDefault();
+    closeHtmlPreviewMenus();
+    postHtmlPreviewResize('apexplain-clear-sel', {});
+    return;
+  }
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[
+    ev.code
+  ];
+  if (arrow && (htmlPreviewState.selectionCount || 0) > 0) {
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    ev.preventDefault();
+    const k = ev.shiftKey ? 10 : 1;
+    postHtmlPreviewResize('apexplain-nudge', { dx: arrow[0] * k, dy: arrow[1] * k });
+    return;
+  }
   if ((ev.code === 'Delete' || ev.code === 'Backspace') && (htmlPreviewState.selectionCount || 0) > 0) {
     const tag = (ev.target && ev.target.tagName) || '';
     if (tag === 'TEXTAREA' || tag === 'INPUT') return;
@@ -3925,7 +4039,32 @@ window.addEventListener('message', (ev) => {
     return;
   }
   if (data.type === 'apexplain-layout-dirty') {
-    setHtmlPreviewLayoutDirty(!!data.dirty);
+    const id = data.sceneId || htmlPreviewState.activeSceneId;
+    if (data.dirty) {
+      setHtmlPreviewLayoutDirty(true, id);
+    } else if (id && htmlPreviewState.dirtySceneIds?.has(id)) {
+      // Iframe cleared dirty for this scene only — keep other stashed screens.
+      setHtmlPreviewLayoutDirty(false, id);
+    } else if (!data.dirty && !id) {
+      setHtmlPreviewLayoutDirty(false);
+    }
+    return;
+  }
+  if (data.type === 'apexplain-marquee') {
+    const o = $('htmlPreviewOverlay');
+    if (!o) return;
+    // Keep selection boxes; replace only the marquee rect.
+    o.querySelectorAll('.marq').forEach((n) => n.remove());
+    const r = data.rect;
+    if (r && (r.width > 0 || r.height > 0)) {
+      const m = document.createElement('div');
+      m.className = 'marq';
+      m.style.left = `${r.left}px`;
+      m.style.top = `${r.top}px`;
+      m.style.width = `${r.width}px`;
+      m.style.height = `${r.height}px`;
+      o.appendChild(m);
+    }
     return;
   }
   if (data.type === 'apexplain-selection') {
@@ -3948,11 +4087,11 @@ window.addEventListener('message', (ev) => {
     if (hint) {
       if (!data.selected) {
         hint.textContent =
-          'Click a block to select · Shift+click for multi-select · Align / Arrange / Duplicate / Delete.';
+          'Click · drag empty to marquee · Shift+click · arrows nudge · ⌘C/V · Align / Arrange.';
       } else if (count > 1) {
-        hint.textContent = `${count} selected — drag · Arrange → object Align · Delete`;
+        hint.textContent = `${count} selected — drag · Shift-axis · ⌘/⌥ fine · Align · Delete`;
       } else {
-        hint.textContent = `Selected (${data.kind || 'block'}) — Align text · Duplicate · Arrange · Delete`;
+        hint.textContent = `Selected (${data.kind || 'block'}) — re-click cycles layer · corners resize · ⌘D dup`;
       }
     }
     if (status && data.selected && !htmlPreviewState.dirty) {

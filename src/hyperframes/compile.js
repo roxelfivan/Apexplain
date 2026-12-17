@@ -44,6 +44,10 @@ function estimateFreeformFit(sceneId, html, { width, height, safe }) {
     subs: (h.match(/class=["'][^"']*\bsub\b/g) || []).length,
     imgs: (h.match(/<img\b/gi) || []).length,
     heroes: (h.match(/hero-asset/g) || []).length,
+    // Timeline rows were invisible to the estimator → dense .tl scenes stayed
+    // "compact" and overflowed the 1080p stage (Japan_Trip open: scrollH 1330).
+    tlItems: (h.match(/tl-item/g) || []).length,
+    chips: (h.match(/class=["'][^"']*\bchip\b/g) || []).length,
   };
   const longestNodeText = Math.max(
     0,
@@ -65,13 +69,20 @@ function estimateFreeformFit(sceneId, html, { width, height, safe }) {
     counts.subs * (s.sub * 1.4 + s.gap) +
     counts.callouts * (s.callout * 1.5 + s.padY * 2 + s.gap);
   const heroH = counts.heroes * (s.assetHeroMaxH + s.gap) + Math.max(0, counts.imgs - counts.heroes) * (s.asset + s.gap);
-  const rowCount = Math.max(counts.flowRows, counts.cards || counts.panels ? 1 : 0, 0);
   const boxLineH = s.body * 1.35;
   const boxH = s.padY * 2 + boxLineH * 2 + s.badge * 1.4 + s.u * 1.4;
   const rowsH = Math.max(counts.flowRows, 1) * (boxH + s.gapLg) + (counts.cards || counts.panels ? boxH + s.gap : 0);
   // Prefer measured row count from flow-rows; if card-row of imgs above flow, add that.
   const imgRowH = counts.imgs >= 2 && counts.flowRows ? s.assetHeroMaxH * 0.55 + s.gap : 0;
-  const estimated = Math.round(headerH + heroH + imgRowH + rowsH);
+  // Each tl-item ≈ time + title + optional detail + gap (was missing → under-estimate).
+  const tlItemH = s.tlTime * 1.2 + s.tlTitle * 1.35 + s.body * 1.2 + s.gapLg;
+  const tlH = counts.tlItems > 0 ? counts.tlItems * tlItemH + s.padY * 2 : 0;
+  // Chips/callouts/big-num usually sit in the OTHER split column — take max, not sum.
+  const chipH = counts.chips > 0 ? counts.chips * (s.chip * 2.4 + s.gap) : 0;
+  const calloutH = counts.callouts * (s.callout * 1.5 + s.padY + s.gap);
+  const bigNumH = (h.match(/big-num/g) || []).length * (s.bigNum * 0.85 + s.gap);
+  const sideColH = chipH + calloutH + bigNumH + s.padY * 2;
+  const estimated = Math.round(headerH + heroH + imgRowH + Math.max(rowsH, tlH, sideColH));
   const safeH = safe?.h ?? height - (safe?.margin ?? 0) * 2;
   const overflowPx = estimated - safeH;
   const nodeWidthBudget =
@@ -82,16 +93,20 @@ function estimateFreeformFit(sceneId, html, { width, height, safe }) {
   const panelLike =
     counts.panels + counts.cards + counts.flowNodes + (h.match(/step-item/g) || []).length;
   const density =
-    overflowPx > safeH * 0.55 || panelLike >= 6 || counts.heroes >= 3
+    overflowPx > safeH * 0.35 ||
+    panelLike >= 6 ||
+    counts.heroes >= 3 ||
+    counts.tlItems >= 5
       ? 'packed'
-      : overflowPx > 0 || panelLike >= 4 || counts.heroes >= 2
+      : overflowPx > 0 || panelLike >= 4 || counts.heroes >= 2 || counts.tlItems >= 3
         ? 'compact'
         : 'normal';
-  // Do NOT apply CSS zoom on .scene-inner here. Nested zoom (fitZoom + preview
-  // documentElement.zoom) breaks selection overlays and shrinks full-slide layouts
-  // (New HTML / open-html-editor keep a single zoom layer). Density classes tighten
-  // gaps instead; overflow clips via .scene { overflow: hidden }.
-  const fitZoom = 1;
+  // Prefer density packing for the editor (nested CSS zoom fights documentElement.zoom).
+  // For severe leftovers still apply a mild scene-inner zoom so Make/capture does not clip.
+  const fitZoom =
+    overflowPx > safeH * 0.12
+      ? Math.max(0.72, Math.min(1, Number(((safeH * 0.96) / Math.max(1, estimated)).toFixed(3))))
+      : 1;
   return {
     estimated,
     overflowPx,
@@ -150,10 +165,19 @@ function copyProjectAssets(projectRoot, outAssets, scenes) {
 /** Copy Twemoji SVGs into composition assets/ so emoji: refs render as <img>, not hex text. */
 function copyTwemojiAssets(outAssets, scenes, log = () => {}) {
   fs.mkdirSync(outAssets, { recursive: true });
-  const { emojis } = gatherImageFields(scenes);
+  // gatherImageFields returns arrays (not Sets).
+  const emojiRefs = new Set(gatherImageFields(scenes).emojis || []);
+  // Layout Apply may bake preview-injected ./assets/<hex>.svg into free-form html.
+  for (const layout of Object.values(scenes || {})) {
+    if (!layout || typeof layout.html !== 'string') continue;
+    for (const rel of harvestAssetSrcsFromHtml(layout.html)) {
+      const stem = path.basename(rel, path.extname(rel));
+      if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(stem)) emojiRefs.add(`emoji:${stem.toLowerCase()}`);
+    }
+  }
   const copied = [];
   const failed = [];
-  for (const ref of emojis) {
+  for (const ref of emojiRefs) {
     try {
       const r = resolveTwemojiRef(ref);
       const dest = path.join(outAssets, `${r.key}.svg`);
@@ -179,16 +203,20 @@ function slugDomId(ident) {
 /**
  * @returns {{ dir: string, entryFile: string, htmlPath: string, duration: number, width: number, height: number, visual: string }}
  */
-export function compileHyperframesComposition(project, timeline, { log = () => {} } = {}) {
+export function compileHyperframesComposition(
+  project,
+  timeline,
+  { log = () => {}, layoutEdit = false } = {},
+) {
   const visual = resolveVisualMode(project.video);
   log(`hyperframes: visual=${visual}${visual === 'slides' ? ' (SoftIn slides opted in)' : ' (HyperFrames free-form / beats — default)'}`);
   if (visual === 'slides') {
-    return compileSlides(project, timeline, { log });
+    return compileSlides(project, timeline, { log, layoutEdit });
   }
-  return compileCreative(project, timeline, { log });
+  return compileCreative(project, timeline, { log, layoutEdit });
 }
 
-function compileCreative(project, timeline, { log }) {
+function compileCreative(project, timeline, { log, layoutEdit = false }) {
   const frameCtx = createFrameContext(project.video);
   const { width, height, theme, safe, type } = frameCtx;
   const fps = timeline.fps || project.video.fps || 30;
@@ -554,7 +582,7 @@ window.addEventListener('message', (ev) => {
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
   }
 });
-${layoutEditRuntimeScript()}
+${layoutEdit ? layoutEditRuntimeScript() : ''}
 `
 
   const html = `<!DOCTYPE html>
@@ -605,7 +633,7 @@ ${captionsHtml}
 }
 
 /** Legacy SoftIn slide layouts (opt-in via video.visual="slides"). */
-function compileSlides(project, timeline, { log }) {
+function compileSlides(project, timeline, { log, layoutEdit = false }) {
   const frameCtx = createFrameContext(project.video);
   const { width, height, theme, safe, type } = frameCtx;
   const fps = timeline.fps || project.video.fps || 30;
@@ -799,7 +827,7 @@ window.addEventListener('message', (ev) => {
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
   }
 });
-${layoutEditRuntimeScript()}
+${layoutEdit ? layoutEditRuntimeScript() : ''}
 `;
 
   const html = `<!DOCTYPE html>

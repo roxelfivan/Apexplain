@@ -4,6 +4,22 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-18
+
+### Added
+- **Multi-scene Apply layout** — edits on every dirty screen are stashed when switching slides; **Apply layout** writes them all in one `scenes.json` save + recompile.
+- Openditor-style resize handles (nw/ne/sw/se/e) with flex unlock so width/height survive Apply.
+- Packed/compact timeline density + fitZoom to reduce free-form overflow.
+- Twemoji hex SVG materialize into `assets/` on Make / Apply when HTML references them.
+
+### Fixed
+- Apply layout no longer discards unsaved edits on other slides.
+- Apply layout keeping resized boxes (persist `flex: 0 0 auto` with width/height).
+- Music path resolution; cream/overflow clipping while editing; compile-injected emoji `<img>` allowed on Apply.
+
+### Changed
+- Version bump to 0.3.0.
+
 ## 0.2.9 — 2026-12-17
 
 ### Added

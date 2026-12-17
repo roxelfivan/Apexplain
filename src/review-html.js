@@ -4,8 +4,13 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { materializeTwemojiHtmlAssets } from './assets.js';
 import { ApexError } from './errors.js';
-import { isFreeformScene, sanitizeSceneHtml } from './hyperframes/freeform.js';
+import {
+  isFreeformScene,
+  sanitizeSceneHtml,
+  wrapFreeformBody,
+} from './hyperframes/freeform.js';
 import {
   FREEFORM_CLASSES,
   freeformPatternGuidance,
@@ -171,7 +176,12 @@ function buildReviewMessages({ title, lang, theme, size, scenes }) {
  */
 export function compileHtmlPreview(project, { log = () => {} } = {}) {
   const timeline = buildEstimatedTimeline(project);
-  const compiled = compileHyperframesComposition(project, timeline, { log });
+  // Preview-only: inject layout-edit runtime. Make/render must not — it would
+  // force autoAlpha:1 on load and kill entrance emerges (esp. first scene).
+  const compiled = compileHyperframesComposition(project, timeline, {
+    log,
+    layoutEdit: true,
+  });
   const name = path.basename(project.paths.root);
   const sceneList = (timeline.scenes || []).map((sc) => ({
     id: sc.id,
@@ -388,13 +398,10 @@ export async function applyHtmlPreviewComment(
 }
 
 /**
- * Apply interactive layout HTML (drag/size) to one free-form scene — no LLM.
- * Preserves visible text + img srcs; sanitizes; writes scenes.json; recompiles preview.
+ * Validate + sanitize one scene layout export against the stored free-form scene.
+ * @returns {{ id: string, htmlIn: string, beforeHtml: string, scene: object }}
  */
-export function applyHtmlPreviewLayout(
-  projectRoot,
-  { sceneId, html, log = () => {} } = {},
-) {
+function prepareHtmlPreviewLayoutEntry(project, { sceneId, html }) {
   const id = String(sceneId || '').trim();
   const htmlIn = sanitizeSceneHtml(html);
   if (!id) {
@@ -413,7 +420,6 @@ export function applyHtmlPreviewLayout(
     });
   }
 
-  const project = loadProject(projectRoot);
   const scene = project.scenes?.[id];
   if (!isFreeformScene(scene)) {
     throw new ApexError(`scene "${id}" is not free-form HTML`, {
@@ -438,8 +444,16 @@ export function applyHtmlPreviewLayout(
       });
     }
   }
-  const origSrcs = new Set(harvestImgSrcs(scene.html));
-  for (const src of harvestImgSrcs(htmlIn)) {
+  // Preview compile injects scene.image (Twemoji / hero asset) when html has no
+  // <img>. Export then includes that src; allow it even though scenes.json html
+  // never listed it (Japan_Trip open: emoji → ./assets/1f917.svg).
+  const origSrcList = harvestImgSrcs(scene.html);
+  const wrappedSrcList = harvestImgSrcs(
+    wrapFreeformBody(scene.html, { sceneId: id, image: scene.image }),
+  );
+  const newSrcList = harvestImgSrcs(htmlIn);
+  const origSrcs = new Set([...origSrcList, ...wrappedSrcList]);
+  for (const src of newSrcList) {
     if (!origSrcs.has(src)) {
       throw new ApexError('layout rewrite rejected (images must stay the same)', {
         code: 'bad_layout',
@@ -450,33 +464,69 @@ export function applyHtmlPreviewLayout(
     }
   }
 
-  const beforeHtml = String(scene.html || '');
-  const scenes = {
-    ...project.scenes,
-    [id]: { ...scene, html: htmlIn },
-  };
+  return { id, htmlIn, beforeHtml: String(scene.html || ''), scene };
+}
+
+/**
+ * Apply interactive layout HTML (drag/size) to one or more free-form scenes — no LLM.
+ * Preserves visible text + img srcs; sanitizes; writes scenes.json once; recompiles once.
+ * Accepts `{ sceneId, html }` or `{ layouts: [{ sceneId, html }, ...] }`.
+ */
+export function applyHtmlPreviewLayout(
+  projectRoot,
+  { sceneId, html, layouts, log = () => {} } = {},
+) {
+  const entries = Array.isArray(layouts) && layouts.length
+    ? layouts
+    : [{ sceneId, html }];
+
+  const project = loadProject(projectRoot);
+  let scenes = { ...project.scenes };
+  let updated = 0;
+  const applied = [];
+  let anyHtmlChanged = false;
+
+  for (const entry of entries) {
+    const { id, htmlIn, beforeHtml, scene } = prepareHtmlPreviewLayoutEntry(
+      { ...project, scenes },
+      entry,
+    );
+    const twCopied = materializeTwemojiHtmlAssets(projectRoot, htmlIn);
+    if (twCopied) log(`review-html: copied ${twCopied} Twemoji SVG(s) into assets/`);
+    const changed = beforeHtml !== htmlIn;
+    if (changed) {
+      updated += 1;
+      anyHtmlChanged = true;
+    }
+    scenes = {
+      ...scenes,
+      [id]: { ...scene, html: htmlIn },
+    };
+    applied.push(id);
+    log(`review-html: "${id}" layout saved from editor`);
+  }
+
   const paths = projectPaths(projectRoot);
   const scenesText = JSON.stringify(scenes, null, 2) + '\n';
   fs.writeFileSync(paths.scenes, scenesText);
-  log(`review-html: "${id}" layout saved from editor`);
 
   const fresh = loadProject(projectRoot);
-  log('review-html: recompiling preview…');
+  log(`review-html: recompiling preview (${applied.length} scene(s))…`);
   const preview = compileHtmlPreview(fresh, { log });
-  const afterHtml = String(scenes[id]?.html || '');
 
   return {
     ok: true,
-    sceneId: id,
+    sceneId: applied[0] || null,
+    sceneIds: applied,
     scenes: scenesText,
-    updated: beforeHtml !== afterHtml ? 1 : 0,
+    updated,
     previewUrl: preview.previewUrl,
     previewDir: preview.previewDir,
     timelineScenes: preview.scenes,
     width: preview.width,
     height: preview.height,
     duration: preview.duration,
-    htmlChanged: beforeHtml !== afterHtml,
+    htmlChanged: anyHtmlChanged,
   };
 }
 

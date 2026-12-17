@@ -1006,6 +1006,7 @@ async function handleApi(req, res, url) {
         const result = applyHtmlPreviewLayout(dir, {
           sceneId: body?.sceneId,
           html: body?.html,
+          layouts: body?.layouts,
           log: (line) => logs.push(String(line)),
         });
         return sendJson(res, 200, { ...result, logs });

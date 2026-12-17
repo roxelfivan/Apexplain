@@ -91,7 +91,54 @@ export function resolveAssetPath(projectRoot, relative) {
       rule: 'asset_path',
     });
   }
+  // Preview injects Twemoji as ./assets/<hex>.svg from scene.image emoji:…
+  // Layout Apply may bake that into html without copying the file into assets/.
+  if (ext === '.svg') {
+    const stem = path.basename(filename, '.svg');
+    if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(stem)) {
+      const localOk = fs.existsSync(abs) && fs.statSync(abs).isFile();
+      if (!localOk) {
+        try {
+          const resolved = resolveTwemojiRef(`emoji:${stem.toLowerCase()}`);
+          return {
+            abs: resolved.abs,
+            filename: `${resolved.key}.svg`,
+            relative: `assets/${resolved.key}.svg`,
+            kind: 'emoji',
+          };
+        } catch {
+          /* fall through — missing project file below */
+        }
+      }
+    }
+  }
   return { abs, filename, relative: `assets/${filename}` };
+}
+
+/**
+ * Copy Twemoji SVGs referenced as assets/<hex>.svg in free-form html into the
+ * project assets/ folder (so Make/UI see a real file after Layout Apply).
+ * @returns {number} files newly copied
+ */
+export function materializeTwemojiHtmlAssets(projectRoot, html) {
+  const dir = ensureAssetsDir(projectRoot);
+  let copied = 0;
+  for (const rel of harvestAssetSrcsFromHtml(html)) {
+    const file = path.basename(rel);
+    const stem = path.basename(file, path.extname(file));
+    if (!/^[0-9a-f]+(?:-[0-9a-f]+)*$/i.test(stem)) continue;
+    const key = stem.toLowerCase();
+    const dest = path.join(dir, `${key}.svg`);
+    if (fs.existsSync(dest) && fs.statSync(dest).isFile()) continue;
+    try {
+      const r = resolveTwemojiRef(`emoji:${key}`);
+      fs.copyFileSync(r.abs, dest);
+      copied += 1;
+    } catch {
+      /* skip unknown / unset Twemoji cache */
+    }
+  }
+  return copied;
 }
 
 function listAssetFiles(projectRoot, exts) {
