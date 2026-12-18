@@ -276,3 +276,13 @@ Chronological history from the first public cut to the current release. For a ne
 - Switch slides without losing layout edits — pending layouts are stashed; **Apply layout** saves every dirty screen in one write.
 - Openditor-style corner/edge resize with flex unlock so sizes stick after Apply.
 - Dense timeline packing + fitZoom; Twemoji SVG materialize; music path and edit-time overflow fixes.
+
+---
+
+## 0.3.1 — 2026-12-18
+
+**Shared HyperFrames/LLM plumbing**
+
+- Drop unused HyperFrames spike, canvas JPEG encoder, and canvas caption drawer.
+- Skip SoftIn layout QA for free-form HTML scenes; share compile preamble and Review/New HTML prompt helpers.
+- Drama voice APIs and `llmMaxOutputTokens` live in dedicated modules.
