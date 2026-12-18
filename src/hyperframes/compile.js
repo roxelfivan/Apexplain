@@ -368,7 +368,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     : '';
 
   const captionsHtml = burnCaptions
-    ? `<div id="captions" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
+    ? `<div id="captions" class="clip" data-track-kind="captions" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
     : '';
 
   const hyperuiCss = loadHyperuiUtilitiesCss();
@@ -775,7 +775,7 @@ ${body}
     : '';
 
   const captionsHtml = burnCaptions
-    ? `<div id="captions" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
+    ? `<div id="captions" class="clip" data-track-kind="captions" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
     : '';
 
   const css = compositionCss(theme, {

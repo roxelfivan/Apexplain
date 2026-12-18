@@ -12,6 +12,7 @@ import { loadProject } from '../src/project.js';
 import { buildEstimatedTimeline } from '../src/timeline.js';
 import { compileHyperframesComposition } from '../src/hyperframes/compile.js';
 import { findChrome } from '../src/hyperframes/chrome.js';
+import { hardFailFindings, lintCompiledHyperframeTree } from '../src/hyperframes/hf-lint.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
@@ -88,6 +89,7 @@ describe('hyperframes compile', () => {
     const nativeHtml = fs.readFileSync(nativeRoot, 'utf8');
     assert.match(nativeHtml, /data-composition-src="compositions\//);
     assert.match(nativeHtml, /data-track-kind="graphics"/);
+    assert.doesNotMatch(nativeHtml, /data-track-kind="captions"/);
     assert.match(nativeHtml, /window\.__timelines\.apexplain/);
     const compFiles = fs.readdirSync(path.join(compiled.dir, 'compositions')).filter((n) => n.endsWith('.html'));
     assert.ok(compFiles.length >= Object.keys(scenes).length);
@@ -112,7 +114,7 @@ describe('hyperframes compile', () => {
     }
   });
 
-  it('layoutEdit:true injects Review Free-form HTML editor runtime', () => {
+  it('layoutEdit:true injects Review Free-form HTML editor runtime', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-hf-edit-'));
     const dir = path.join(tmp, 'demo');
     assert.equal(run(['init', dir, '--title', 'HF edit']).status, 0);
@@ -147,6 +149,8 @@ describe('hyperframes compile', () => {
     const sceneHtml = fs.readFileSync(path.join(compiled.dir, 'compositions', comps[0]), 'utf8');
     assert.match(sceneHtml, /<template>/);
     assert.match(sceneHtml, /data-var-text="open-title"/);
+    const lint = await lintCompiledHyperframeTree(compiled.dir, { log: () => {}, failHard: true });
+    assert.equal(hardFailFindings(lint.findings || []).length, 0);
   });
 
   it('slides visual keeps SoftIn compile path', () => {
