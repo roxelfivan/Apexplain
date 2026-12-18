@@ -171,7 +171,7 @@
                 id="newHtmlBtn"
                 type="button"
                 class="secondary"
-                title="Separate agent: rearrange size/position of all free-form slides into new-html.html (same words & images; scenes.json untouched)"
+                title="Separate agent: move/resize existing words & images into PPT-style slides → new-html.html (same DOM/text/images; scenes.json untouched)"
               >
                 New HTML
               </button>
@@ -205,9 +205,9 @@
             <code>storyboard.md</code>).
             <strong>Review Free-form HTML</strong> opens an interactive preview — drag to move, +/- to
             resize, Apply layout (optional LLM comment).
-            <strong>New HTML</strong> runs a separate rearrange agent → <code>new-html.html</code> (all
-            slides, same words/images, new size/position; leaves <code>scenes.json</code> alone).
-            In the preview, <strong>Adopt New HTML</strong> writes that rearrange into Free-form HTML.
+            <strong>New HTML</strong> runs a PPT layout pass → <code>new-html.html</code> (move/resize
+            existing words &amp; images only; readable type; leaves <code>scenes.json</code> alone).
+            In the preview, <strong>Adopt New HTML</strong> writes that layout into Free-form HTML.
           </p>
 
           <div class="tabs" role="tablist" aria-label="Project files">

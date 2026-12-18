@@ -1,6 +1,6 @@
 {
   "name": "apexplain",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Agent-run explainer videos with a tiny skill and declarative scenes.",
   "type": "module",
   "bin": {
@@ -56,6 +56,7 @@
     "gsap": "^3.15.1",
     "hyperframes": "^0.10.45",
     "kokoro-js": "^1.2.1",
+    "linkedom": "^0.18.15",
     "lucide-static": "^0.469.0",
     "opencc-js": "^1.4.2",
     "tailwindcss": "^4.1.8",

@@ -1866,11 +1866,52 @@ function confirmDiscardHtmlPreviewLayout() {
   return window.confirm(msg);
 }
 
-/** Export the active scene into pendingLayouts so switching slides does not lose edits. */
+/**
+ * Snapshot the live .scene-inner HTML (editor chrome stripped only).
+ * Used when switching slides — must NOT use Apply's style-filtered export, or
+ * reinjection drops display/grid/gap and the layout jumps.
+ */
+function snapshotActiveSceneRawHtml(sceneId) {
+  const id = sceneId || htmlPreviewState?.activeSceneId;
+  const doc = $('htmlPreviewFrame')?.contentDocument;
+  if (!id || !doc) return null;
+  const esc =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(id)
+      : String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const scene = doc.querySelector(`.scene.clip[data-scene-id="${esc}"]`);
+  const inner = scene?.querySelector('.scene-inner');
+  if (!inner) return null;
+  const clone = inner.cloneNode(true);
+  clone.querySelectorAll('[data-apexplain-edit-selected]').forEach((n) => {
+    n.removeAttribute('data-apexplain-edit-selected');
+  });
+  clone.querySelectorAll('[data-apexplain-edit-pinned]').forEach((n) => {
+    n.removeAttribute('data-apexplain-edit-pinned');
+  });
+  clone.querySelectorAll('[data-apexplain-edit-frozen]').forEach((n) => {
+    n.removeAttribute('data-apexplain-edit-frozen');
+  });
+  clone.querySelectorAll('[class]').forEach((n) => {
+    const cls = String(n.getAttribute('class') || '')
+      .split(/\s+/)
+      .filter((c) => c && !c.startsWith('apexplain-edit'))
+      .join(' ');
+    if (cls) n.setAttribute('class', cls);
+    else n.removeAttribute('class');
+  });
+  const html = clone.innerHTML.trim();
+  if (!htmlPreviewState.sceneHtmlCache) htmlPreviewState.sceneHtmlCache = {};
+  htmlPreviewState.sceneHtmlCache[id] = html;
+  return html;
+}
+
+/** Export the active scene into pendingLayouts so Apply can save every edited screen. */
 async function stashActiveHtmlPreviewLayout() {
   if (!htmlPreviewState?.activeSceneId) return null;
   const id = htmlPreviewState.activeSceneId;
   try {
+    snapshotActiveSceneRawHtml(id);
     const exported = await requestHtmlPreviewExport();
     if (!exported?.ok || typeof exported.html !== 'string') return null;
     if (!htmlPreviewState.pendingLayouts) htmlPreviewState.pendingLayouts = {};
@@ -1927,21 +1968,28 @@ async function seekHtmlPreviewScene(sc) {
   const frame = $('htmlPreviewFrame');
   if (!frame?.contentWindow || !sc || !htmlPreviewState) return;
   const prev = htmlPreviewState.activeSceneId;
-  // Leaving a dirty scene: stash export so Apply can save every edited screen.
-  if (prev && prev !== sc.id && (htmlPreviewState.dirty || htmlPreviewState.dirtySceneIds?.has(prev))) {
-    await stashActiveHtmlPreviewLayout();
+  if (prev && prev !== sc.id) {
+    // Always snapshot the live DOM before leaving so Apply-fixed positions
+    // survive switch-away / switch-back (raw HTML, not style-filtered export).
+    if (htmlPreviewState.dirty || htmlPreviewState.dirtySceneIds?.has(prev)) {
+      await stashActiveHtmlPreviewLayout();
+    } else {
+      snapshotActiveSceneRawHtml(prev);
+    }
   }
   setHtmlPreviewActiveScene(sc);
-  // Seek near scene end so all entrance tweens have landed (full layout visible).
-  // Re-inject stashed HTML when returning to a screen edited earlier this session.
-  const stashed = htmlPreviewState.pendingLayouts?.[sc.id];
+  // Prefer raw scene cache for reinjection. pendingLayouts is Apply-merge export
+  // (styles stripped) and must not replace .scene-inner or the layout jumps.
+  const rawHtml = htmlPreviewState.sceneHtmlCache?.[sc.id];
+  const isCached = typeof rawHtml === 'string' && rawHtml;
+  const isUnsaved = !!htmlPreviewState.pendingLayouts?.[sc.id] || htmlPreviewState.dirtySceneIds?.has(sc.id);
   frame.contentWindow.postMessage(
     {
       type: 'apexplain-scene',
       start: Number(sc.start) || 0,
       dur: Number(sc.dur) || 1,
       sceneId: sc.id,
-      ...(typeof stashed === 'string' && stashed ? { html: stashed } : {}),
+      ...(isCached ? { html: rawHtml, saved: !isUnsaved } : {}),
     },
     '*',
   );
@@ -2349,14 +2397,24 @@ async function applyHtmlPreviewLayoutUi() {
   const status = $('htmlPreviewLayoutStatus');
   if (status) status.textContent = 'Saving layout…';
   try {
-    syncSpeakersToEditor();
-    syncTargetSecondsToEditor();
-    syncChromeToEditor();
-    await saveProject();
-    // Stash the screen you're on, then apply every dirty screen in one write.
+    // Snapshot live DOM + style export. Persist RAW innerHTML to disk merge —
+    // the style-filtered export alone can miss the dragged left/top that the
+    // on-screen cache shows, so video/hard-refresh looked unchanged.
     await stashActiveHtmlPreviewLayout();
-    const pending = { ...(htmlPreviewState.pendingLayouts || {}) };
-    const layouts = Object.entries(pending).map(([id, html]) => ({ sceneId: id, html }));
+    snapshotActiveSceneRawHtml(sceneId);
+    const dirtyIds = new Set([
+      ...(htmlPreviewState.dirtySceneIds || []),
+      ...Object.keys(htmlPreviewState.pendingLayouts || {}),
+      sceneId,
+    ]);
+    const layouts = [...dirtyIds]
+      .map((id) => {
+        const raw = htmlPreviewState.sceneHtmlCache?.[id];
+        const filtered = htmlPreviewState.pendingLayouts?.[id];
+        const html = typeof raw === 'string' && raw.trim() ? raw : filtered;
+        return html ? { sceneId: id, html } : null;
+      })
+      .filter(Boolean);
     if (!layouts.length) {
       throw new Error('Could not export scene HTML from preview');
     }
@@ -2381,10 +2439,21 @@ async function applyHtmlPreviewLayoutUi() {
       : htmlPreviewState.scenes;
     htmlPreviewState.width = data.width || htmlPreviewState.width;
     htmlPreviewState.height = data.height || htmlPreviewState.height;
+    // Cache the live DOM (full styles) for switch-away / switch-back restore.
+    if (!htmlPreviewState.sceneHtmlCache) htmlPreviewState.sceneHtmlCache = {};
+    for (const row of layouts) {
+      if (!row?.sceneId) continue;
+      if (row.sceneId === sceneId) {
+        const raw = snapshotActiveSceneRawHtml(sceneId);
+        if (raw) htmlPreviewState.sceneHtmlCache[row.sceneId] = raw;
+      }
+    }
     htmlPreviewState.pendingLayouts = {};
     htmlPreviewState.dirtySceneIds = new Set();
     setHtmlPreviewLayoutDirty(false);
-    await reloadHtmlPreviewFrame(sceneId);
+    const frame = $('htmlPreviewFrame');
+    frame?.contentWindow?.postMessage({ type: 'apexplain-clear-dirty' }, '*');
+    enableHtmlPreviewEditMode(sceneId);
     const ids = Array.isArray(data.sceneIds) ? data.sceneIds : [sceneId];
     if (status) status.textContent = 'Saved';
     if (ids.length === 1) {
@@ -2418,7 +2487,7 @@ async function syncAdoptNewHtmlStatus() {
     if (adoptBtn) {
       if (status === 'adopted') {
         adoptBtn.textContent = 'New HTML adopted';
-        adoptBtn.title = 'Free-form HTML already matches new-html-scenes.json. Run New HTML again to create a fresh rearrange.';
+        adoptBtn.title = 'Free-form HTML already matches new-html-scenes.json. Run New HTML again for a fresh PPT layout pass.';
         adoptBtn.disabled = false;
       } else if (status === 'ready' || status === 'partial') {
         adoptBtn.textContent = status === 'partial' ? 'Finish adopt New HTML' : 'Adopt New HTML';
@@ -2465,7 +2534,7 @@ async function adoptNewHtmlUi() {
     if (!ok) return;
   } else {
     const ok = window.confirm(
-      'Replace Free-form HTML (scenes.json) with New HTML rearrangements? You can still edit after.',
+      'Replace Free-form HTML (scenes.json) with the New HTML PPT layout? You can still edit after.',
     );
     if (!ok) return;
   }
@@ -2676,6 +2745,7 @@ function openHtmlPreviewModal(result) {
     dirty: false,
     dirtySceneIds: new Set(),
     pendingLayouts: {},
+    sceneHtmlCache: {},
     selectionKind: null,
   };
 
@@ -2779,7 +2849,7 @@ async function newHtmlUi() {
   clearLog();
   setOutputStatus('new HTML…', 'busy');
   revealOutput();
-  log('New HTML: separate agent rearranging size/position (same words & images)…');
+  log('New HTML: PPT move/resize pass (same words & images, readable type)…');
   makeAbort = new AbortController();
   setMakeRunning(true);
   try {
@@ -2792,12 +2862,12 @@ async function newHtmlUi() {
     const file = data.newHtmlFile || 'new-html.html';
     const scenesFile = data.newScenesFile || 'new-html-scenes.json';
     log(
-      `Wrote ${file} · ${data.updated ?? '?'} scene(s) rearranged · ${scenesFile} sidecar · scenes.json untouched.`,
+      `Wrote ${file} · ${data.updated ?? '?'} scene(s) laid out · ${scenesFile} sidecar · scenes.json untouched.`,
       'ok',
     );
     if (data.newHtmlFile) {
       const href = `/api/projects/${encodeURIComponent(current)}/new-html`;
-      log(`Open rearranged slides: ${href}`, '');
+      log(`Open PPT layout: ${href}`, '');
       try {
         window.open(href, '_blank', 'noopener');
       } catch {

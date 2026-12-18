@@ -9,6 +9,7 @@ import {
   filterPersistableStyle,
   layoutEditRuntimeScript,
   localOffsetFromRects,
+  mergeLayoutStylesIntoHtml,
   normalizeHexColor,
   pinOffsetFromRects,
   serializeStyleMap,
@@ -84,6 +85,8 @@ describe('layout-edit helpers', () => {
     assert.equal(map.height, '300px');
     assert.equal(map.flex, '0 0 auto');
     assert.equal(map['align-self'], 'flex-start');
+    assert.equal(map['max-width'], 'none');
+    assert.equal(map['max-height'], 'none');
 
     const withFlex = filterPersistableStyle(
       'width: 400px; flex: 0 0 auto; align-self: flex-start',
@@ -91,17 +94,104 @@ describe('layout-edit helpers', () => {
     assert.equal(withFlex.flex, '0 0 auto');
   });
 
-  it('strips editor chrome and non-persist styles from HTML', () => {
+  it('unlocks flex for move-only and font-size-only layout edits', () => {
+    const moved = filterPersistableStyle('position: relative; left: 24px; top: 16px');
+    assert.equal(moved.flex, '0 0 auto');
+    assert.equal(moved['align-self'], 'flex-start');
+    assert.equal(moved['max-width'], 'none');
+    assert.equal(moved['max-height'], 'none');
+    assert.equal(moved.left, '24px');
+    assert.equal(moved.top, '16px');
+    assert.equal(moved.position, 'absolute');
+
+    const fontOnly = filterPersistableStyle('font-size: 48px');
+    assert.equal(fontOnly.flex, '0 0 auto');
+    assert.equal(fontOnly['align-self'], 'flex-start');
+    assert.equal(fontOnly['max-width'], 'none');
+    assert.equal(fontOnly['font-size'], '48px');
+
+    // Select-only position:relative must not persist.
+    assert.deepEqual(filterPersistableStyle('position: relative'), {});
+  });
+
+  it('expands Chromium inset shorthand into left/top for Apply merge', () => {
+    // Browser clone.innerHTML often emits inset instead of left/top after drag.
+    const map = filterPersistableStyle(
+      'position: absolute; inset: 647.1px auto auto 63.8px; width: 1157.2px; height: 181px',
+    );
+    assert.equal(map.left, '63.8px');
+    assert.equal(map.top, '647.1px');
+    assert.equal(map.right, 'auto');
+    assert.equal(map.bottom, 'auto');
+    assert.equal(map.position, 'absolute');
+    assert.equal(map.inset, undefined);
+
+    const base =
+      '<div class="split"><p class="sub panel" style="position: absolute; left: 920px; top: 650px; width: 100px; height: 40px">真正留低嘅，唔一定最貴。</p></div>';
+    const edited =
+      '<div class="split"><p class="sub panel" style="position: absolute; inset: 647.1px auto auto 63.8px; width: 1157.2px; height: 181px">真正留低嘅，唔一定最貴。</p></div>';
+    const out = mergeLayoutStylesIntoHtml(base, edited);
+    assert.match(out, /left:\s*63\.8px/);
+    assert.match(out, /top:\s*647\.1px/);
+    assert.doesNotMatch(out, /left:\s*920px/);
+    assert.doesNotMatch(out, /\binset:/);
+  });
+
+  it('mergeLayoutStylesIntoHtml copies only size/position styles onto existing tree', () => {
+    const base =
+      '<div class="split"><h1 class="headline">Hello</h1><img class="emoji" src="./assets/a.svg" alt="" /></div>';
+    const edited =
+      '<div class="split different"><h1 class="headline" style="position: relative; left: 12px; top: 8px; font-size: 52px">Hello</h1>' +
+      '<img class="emoji" src="./assets/a.svg" alt="" style="width: 120px; height: 120px" />' +
+      '<p class="sub">NEW</p></div>';
+    const out = mergeLayoutStylesIntoHtml(base, edited);
+    assert.match(out, /class="split"/);
+    assert.doesNotMatch(out, /different/);
+    assert.doesNotMatch(out, /NEW/);
+    assert.match(out, /left: 12px/);
+    assert.match(out, /top: 8px/);
+    assert.match(out, /position:\s*absolute/);
+    assert.match(out, /font-size: 52px/);
+    assert.match(out, /width: 120px/);
+    assert.match(out, /Hello/);
+    assert.match(out, /src="\.\/assets\/a\.svg"/);
+  });
+
+  it('strips editor chrome but keeps authored layout styles', () => {
     const html =
-      '<h1 class="headline apexplain-edit-x" data-apexplain-edit-selected="1" style="position: absolute; left: 8px; top: 12px; transform: scale(1); font-size: 40px; color: #224466">Hi</h1>';
+      '<div class="split apexplain-edit-x" data-apexplain-edit-selected="1" style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; transform: scale(1)">' +
+      '<h1 class="headline" style="position: absolute; left: 8px; top: 12px; transform: scale(1); font-size: 40px; color: #224466; margin: 0">Hi</h1></div>';
     const out = stripEditorChromeFromHtml(html);
     assert.doesNotMatch(out, /data-apexplain-edit/);
     assert.doesNotMatch(out, /apexplain-edit-x/);
     assert.doesNotMatch(out, /transform/);
+    assert.match(out, /display:\s*grid/i);
+    assert.match(out, /grid-template-columns:\s*1fr 1fr/i);
+    assert.match(out, /gap:\s*24px/);
     assert.match(out, /position: absolute/);
     assert.match(out, /font-size: 40px/);
     assert.match(out, /color: #224466/);
+    assert.match(out, /margin: 0/);
     assert.match(out, /class="headline"/);
+  });
+
+  it('Apply merge keeps base grid/flex styles while adding drag offsets', () => {
+    const base =
+      '<div class="split" style="display:grid;grid-template-columns:1fr 1fr;gap:20px">' +
+      '<h2 class="headline" style="margin:0;font-size:80px">Title</h2>' +
+      '<p class="sub" style="margin:0">Body</p></div>';
+    const edited =
+      '<div class="split">' +
+      '<h2 class="headline" style="position:relative;left:12px;top:24px;font-size:80px">Title</h2>' +
+      '<p class="sub">Body</p></div>';
+    const out = mergeLayoutStylesIntoHtml(base, edited);
+    assert.match(out, /display:\s*grid/i);
+    assert.match(out, /grid-template-columns:\s*1fr 1fr/i);
+    assert.match(out, /gap:\s*20px/);
+    assert.match(out, /left:\s*12px/);
+    assert.match(out, /top:\s*24px/);
+    assert.match(out, /position:\s*absolute/);
+    assert.match(out, /font-size:\s*80px/);
   });
 
   it('sanitize keeps layout styles including color', () => {
@@ -169,6 +259,28 @@ describe('layout-edit helpers', () => {
     assert.doesNotMatch(src, /apexplain-edit-handle/);
     assert.doesNotMatch(src, /clearProps: 'transform,x,y,z,scale,scaleX,scaleY,rotation,autoAlpha,opacity'/);
     assert.doesNotMatch(src, /127\.0\.0\.1:7828/);
+    // Apply export converts relative→absolute only; already-absolute boxes are not remapped
+    // (remeasure under zoom caused a visible jump at Apply).
+    assert.match(src, /function bakeEditedNodesAbsolute\(/);
+    assert.match(src, /bakeEditedNodesAbsolute\(\)/);
+    assert.match(src, /Already absolute with an authored box/);
+    assert.match(src, /opts\.force/);
+    assert.match(src, /scrollHeight/);
+    assert.match(src, /end\('move'/);
+    assert.match(src, /function hasBoxLayoutStyles\(/);
+    assert.match(src, /hasBoxLayoutStyles\(n\)\) clearGsapTransform\(n\)/);
+    assert.match(src, /Structure stays intact/);
+    // Scene switch must hide inactive clips and scrub child visibility (no Close leak).
+    assert.match(src, /function hideInactiveSceneClip\(/);
+    assert.match(src, /removeProperty\('visibility'\)/);
+    assert.match(src, /CSS punch-through|punch-through/);
+    // Clicks on middle-* must not hit Close leftovers / switch scene.
+    assert.match(src, /Ghost hits from another scene|inactive scene leftover/);
+    assert.match(src, /:not\(:has\(\.scene-inner\.is-editing\)\)/);
+    assert.match(src, /visibility: hidden !important/);
+    // Image +/- persists measured height px (not height:auto alone).
+    assert.match(src, /resizeTo\(el, nextW, nextH, 0, 0\)/);
+    assert.doesNotMatch(src, /el\.style\.height = 'auto'/);
   });
 });
 
@@ -266,6 +378,45 @@ describe('applyHtmlPreviewLayout', () => {
     assert.equal(result.ok, true);
     assert.equal(result.htmlChanged, true);
     assert.match(result.scenes, /color: #ff5500/);
+  });
+
+  it('Apply merge persists dragged left/top from raw live HTML into scenes.json', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexplain-layout-raw-'));
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'video.json'),
+      JSON.stringify({
+        title: 'Raw layout persist',
+        lang: 'en',
+        size: '16:9',
+        theme: 'studio',
+        visual: 'creative',
+      }) + '\n',
+    );
+    fs.writeFileSync(path.join(dir, 'script.md'), '## close\nKeep line.\n');
+    const original =
+      '<div class="split" style="position:absolute;left:0;top:0;width:1768px;height:928px">' +
+      '<p class="sub panel" style="position:absolute;left:920px;top:650px;width:800px;height:180px;font-size:48px">真正留低嘅，唔一定最貴。</p>' +
+      '</div>';
+    fs.writeFileSync(
+      path.join(dir, 'scenes.json'),
+      JSON.stringify({ close: { html: original, tweens: [] } }, null, 2) + '\n',
+    );
+
+    // Raw live HTML after drag (what the preview cache holds) — left moved.
+    const rawLive =
+      '<div class="split" style="position:absolute;left:0;top:0;width:1768px;height:928px">' +
+      '<p class="sub panel" style="position:absolute;left:40px;top:650px;width:800px;height:180px;font-size:48px">真正留低嘅，唔一定最貴。</p>' +
+      '</div>';
+    const result = applyHtmlPreviewLayout(dir, {
+      sceneId: 'close',
+      html: rawLive,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.htmlChanged, true);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'scenes.json'), 'utf8'));
+    assert.match(saved.close.html, /left:\s*40px/);
+    assert.doesNotMatch(saved.close.html, /left:\s*920px/);
   });
 
   it('applies layouts for multiple scenes in one write', () => {

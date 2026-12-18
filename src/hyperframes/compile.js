@@ -75,10 +75,31 @@ function prepareComposition(project, timeline, { log = () => {} } = {}) {
   };
 }
 
+/** True when scene HTML is mostly absolute-placed (Review / New HTML PPT bake). */
+function isAbsolutePlacedHtml(html) {
+  const h = String(html || '');
+  const abs = (h.match(/position\s*:\s*absolute/gi) || []).length;
+  if (abs < 2) return false;
+  // Absolute PPT slides already fit the safe box — stacking estimators over-count.
+  return abs >= 3 || /position\s*:\s*absolute[^"]*left\s*:/i.test(h);
+}
+
 /** Estimate free-form content height vs safe area for density + fitZoom. */
 function estimateFreeformFit(sceneId, html, { width, height, safe }) {
   const s = resolveCreativeScale(width, height);
   const h = String(html || '');
+  // Absolute-baked slides: do not pack/zoom — that fights Apply layout & Review drag.
+  if (isAbsolutePlacedHtml(h)) {
+    return {
+      estimated: safe?.h ?? height,
+      overflowPx: 0,
+      counts: {},
+      density: 'normal',
+      fitZoom: 1,
+      textMayOverflowBox: false,
+      absolutePlaced: true,
+    };
+  }
   const counts = {
     flowNodes: (h.match(/flow-node/g) || []).length,
     flowRows: (h.match(/flow-row/g) || []).length,

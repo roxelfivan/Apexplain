@@ -286,3 +286,13 @@ Chronological history from the first public cut to the current release. For a ne
 - Drop unused HyperFrames spike, canvas JPEG encoder, and canvas caption drawer.
 - Skip SoftIn layout QA for free-form HTML scenes; share compile preamble and Review/New HTML prompt helpers.
 - Drama voice APIs and `llmMaxOutputTokens` live in dedicated modules.
+
+---
+
+## 0.3.2 — 2026-12-18
+
+**Native HyperFrames + PPT layout pass**
+
+- Make writes native `compositions/<id>.html` + `index.native.html` beside the flattened capture index; clip contract (no `autoAlpha` on `.clip`); Autogenerate teaches the HyperFrames work loop while **`script.md` stays the VO source**.
+- **Apply layout** keeps the DOM — only size/position(/color) styles merge in; absolute bake stops flex/GSAP jumps on reload.
+- **New HTML** is a PPT move/resize pass (same words/images); viewer rebuilds from `new-html-scenes.json`; absolute slides skip density packing.

@@ -18,6 +18,7 @@ import {
   adoptNewHtmlIntoScenes,
   generateNewHtml,
   getNewHtmlAdoptStatus,
+  renderNewHtmlPageFromProject,
 } from '../new-html.js';
 import { ensurePhotoFirstImages } from '../llm/parse.js';
 import { initProject } from '../init.js';
@@ -907,25 +908,35 @@ async function handleApi(req, res, url) {
       }
     }
 
-    // Serve generated new-html.html (read-only artifact).
+    // Serve New HTML viewer — rebuild from new-html-scenes.json when present so
+    // image undistort + current presentation CSS apply without re-running the LLM.
     const newHtmlFile = url.pathname.match(/^\/api\/projects\/([^/]+)\/new-html(?:\.html)?$/);
     if (newHtmlFile && req.method === 'GET') {
       const dir = projectDir(decodeURIComponent(newHtmlFile[1]));
-      const file = path.join(dir, 'new-html.html');
-      if (!fs.existsSync(file)) {
-        return sendJson(res, 404, {
-          error: 'new-html.html not found',
-          hint: 'Run New HTML first.',
-          code: 'missing_file',
-        });
+      let body;
+      try {
+        body = renderNewHtmlPageFromProject(dir);
+      } catch {
+        body = null;
       }
-      const body = fs.readFileSync(file);
+      if (!body) {
+        const file = path.join(dir, 'new-html.html');
+        if (!fs.existsSync(file)) {
+          return sendJson(res, 404, {
+            error: 'new-html.html not found',
+            hint: 'Run New HTML first.',
+            code: 'missing_file',
+          });
+        }
+        body = fs.readFileSync(file, 'utf8');
+      }
+      const buf = Buffer.from(String(body), 'utf8');
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
-        'Content-Length': body.length,
+        'Content-Length': buf.length,
       });
-      res.end(body);
+      res.end(buf);
       return;
     }
 

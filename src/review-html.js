@@ -11,6 +11,7 @@ import {
   sanitizeSceneHtml,
   wrapFreeformBody,
 } from './hyperframes/freeform.js';
+import { mergeLayoutStylesIntoHtml } from './hyperframes/layout-edit.js';
 import {
   FREEFORM_CLASSES,
   freeformPatternGuidance,
@@ -465,19 +466,28 @@ export function applyHtmlPreviewLayout(
       { ...project, scenes },
       entry,
     );
-    const twCopied = materializeTwemojiHtmlAssets(projectRoot, htmlIn);
+    // Preview may include injectSceneImage — merge styles onto that tree, then
+    // persist. Only size/position(/color) inline styles change; structure stays.
+    const baseHtml = wrapFreeformBody(beforeHtml, {
+      sceneId: id,
+      image: scene.image,
+    });
+    const mergedHtml = sanitizeSceneHtml(
+      mergeLayoutStylesIntoHtml(baseHtml, htmlIn),
+    );
+    const twCopied = materializeTwemojiHtmlAssets(projectRoot, mergedHtml);
     if (twCopied) log(`review-html: copied ${twCopied} Twemoji SVG(s) into assets/`);
-    const changed = beforeHtml !== htmlIn;
+    const changed = beforeHtml !== mergedHtml;
     if (changed) {
       updated += 1;
       anyHtmlChanged = true;
     }
     scenes = {
       ...scenes,
-      [id]: { ...scene, html: htmlIn },
+      [id]: { ...scene, html: mergedHtml },
     };
     applied.push(id);
-    log(`review-html: "${id}" layout saved from editor`);
+    log(`review-html: "${id}" layout styles applied (size/position only)`);
   }
 
   const paths = projectPaths(projectRoot);

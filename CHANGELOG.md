@@ -4,12 +4,18 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.2 — 2026-12-18
+
 ### Added
 - Native HyperFrames compile artifacts under `build/hyperframes/`: `compositions/<id>.html` + `index.native.html` (clip hosts, scene-local timelines). Flattened `index.html` remains the Make/preview capture entry.
 - Autogenerate / skill: HyperFrames work loop, explainer craft, optional FAMILIAR→CLOSE spine when no storyboard. **`script.md` stays the editable VO/clone source.**
+- **Apply layout** merges only size/position(/color) inline styles onto the existing free-form tree (structure + authored layout CSS preserved); absolute bake so Apply → reload matches the editor.
+- **New HTML** PPT layout pass — move/resize existing words & images only (readable type); viewer rebuilds from `new-html-scenes.json` with image undistort.
 
 ### Changed
 - Flattened GSAP no longer tweens `autoAlpha` on `.clip` (HF contract); clip show/hide is CSS visibility for the UI iframe.
+- Density / fitZoom packing skips absolute-placed (PPT-baked) free-form slides so Make does not fight Apply layout.
+- Version bump to 0.3.2.
 
 ## 0.3.1 — 2026-12-18
 

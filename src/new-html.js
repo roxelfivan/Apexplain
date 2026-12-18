@@ -1,17 +1,22 @@
 /**
  * New HTML: separate LLM agent that reads current free-form scenes (Review deliverable)
- * and writes a rearranged multi-slide HTML file — same words/images, new size/position.
+ * and writes a PPT-style layout pass — same DOM / words / images, only move + resize.
  * Does not overwrite scenes.json.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApexError } from './errors.js';
 import { isFreeformScene, sanitizeSceneHtml } from './hyperframes/freeform.js';
+import { FREEFORM_CLASSES } from './hyperframes/creative-classes.js';
 import {
-  FREEFORM_CLASSES,
-  freeformPatternGuidance,
-} from './hyperframes/creative-classes.js';
-import { creativeCompositionCss } from './hyperframes/creative-css.js';
+  creativeCompositionCss,
+  resolveCreativeScale,
+} from './hyperframes/creative-css.js';
+import {
+  parseStyleAttribute,
+  serializeStyleMap,
+} from './hyperframes/layout-edit.js';
+import { parseHTML } from 'linkedom';
 import { llmMaxOutputTokens } from './llm/tokens.js';
 import { scenesPayloadForPrompt, useStubLlm } from './hyperframes/freeform-llm.js';
 import { completeChat, llmReady } from './llm/complete.js';
@@ -25,86 +30,343 @@ import {
   mergeReviewedScenes,
   visibleTextFingerprint,
 } from './review-html.js';
+import { frameSize, safeArea } from './theme.js';
 
-/** Instruction prompt for the New HTML rearrange agent (exported for tests / docs). */
-export function buildNewHtmlMessages({ title, lang, theme, size, scenes }) {
+/**
+ * Resolve slide canvas geometry for New HTML prompts (same as Make / preview).
+ * @param {{ size?: string, width?: number, height?: number }} opts
+ */
+export function resolveNewHtmlStage(opts = {}) {
+  const sizeLabel = opts.size === '9:16' ? '9:16' : '16:9';
+  const fromVideo = frameSize(sizeLabel);
+  const width = Number(opts.width) > 0 ? Math.round(Number(opts.width)) : fromVideo.width;
+  const height = Number(opts.height) > 0 ? Math.round(Number(opts.height)) : fromVideo.height;
+  const safe = safeArea(width, height);
+  const orient = width >= height ? 'landscape' : 'portrait';
+  const aspect =
+    sizeLabel === '9:16' ? '9:16' : width === 1920 && height === 1080 ? '16:9' : `${width}:${height}`;
+  return {
+    sizeLabel,
+    width,
+    height,
+    aspect,
+    orient,
+    safe,
+    /** Usable .scene-inner box after stage padding (px). */
+    innerWidth: safe.w,
+    innerHeight: safe.h,
+    margin: safe.margin,
+  };
+}
+
+/** Instruction prompt for the New HTML move/resize agent (exported for tests / docs). */
+export function buildNewHtmlMessages({ title, lang, theme, size, width, height, scenes }) {
   const payload = scenesPayloadForPrompt(scenes);
   const ids = Object.keys(payload);
   const classList = FREEFORM_CLASSES.join(', ');
-  const guidance = freeformPatternGuidance();
-  const stage =
-    size === '9:16'
-      ? '1080×1920 portrait stage (safe content area inside ~7% margin)'
-      : '1920×1080 landscape stage (safe content area inside ~7% margin)';
+  const stage = resolveNewHtmlStage({ size, width, height });
+  const type = resolveCreativeScale(stage.width, stage.height);
   return [
     {
       role: 'system',
       content:
-        'You are a separate layout agent for Apexplain HyperFrames free-form HTML. ' +
-        'You read the Review Free-form HTML deliverable and produce a NEW arrangement for every scene. ' +
-        'Same words and images; different size/position/composition. ' +
-        'Layouts must fit the fixed pixel stage, stay fully inside the safe area, and use high-contrast theme colours. ' +
-        'Return JSON only.',
+        'You are a presentation layout agent for Apexplain HyperFrames free-form HTML. ' +
+        'Your only job is to MOVE and RESIZE existing text and images into a clean PPT-style slide. ' +
+        'Keep the same DOM tree, words, images, classes, and nesting — change inline size/position only. ' +
+        `Fit the fixed ${stage.width}×${stage.height}px (${stage.aspect}) stage: full safe width, readable type, clearly visible photos. ` +
+        'Never mix CSS grid with absolute positioning on the same scene. Return JSON only.',
     },
     {
       role: 'user',
       content: [
         `Project: ${title || 'explainer'}`,
-        `lang=${lang || 'en'} theme=${theme || 'studio'} size=${size || '16:9'}`,
-        `Stage: ${stage}`,
+        `lang=${lang || 'en'} theme=${theme || 'studio'} size=${stage.sizeLabel}`,
         '',
-        '## Goal',
-        'For EVERY scene id below, rewrite html (+ tweens) into a completely separate new layout:',
+        '## Slide geometry (hard — design inside these pixels)',
+        `- Full frame (video canvas): ${stage.width}×${stage.height}px · aspect ${stage.aspect} · ${stage.orient}`,
+        `- Stage padding / safe margin: ${stage.margin}px on every side (~7% of the short edge)`,
+        `- Safe content box (.scene-inner): ${stage.innerWidth}×${stage.innerHeight}px — ALL markup lives here`,
+        `- Coordinate origin: top-left of .scene-inner (0,0). X grows right to ${stage.innerWidth}; Y grows down to ${stage.innerHeight}.`,
+        `- Absolute CSS px: left/top/width/height must keep every box inside ` +
+          `[0 … ${stage.innerWidth}] × [0 … ${stage.innerHeight}] ` +
+          `(left ≥ 0, top ≥ 0, left+width ≤ ${stage.innerWidth}, top+height ≤ ${stage.innerHeight}).`,
+        `- Percent sizes are % of the ${stage.innerWidth}×${stage.innerHeight} content box, not the outer ${stage.width}×${stage.height} frame.`,
+        '- Do not invent a different aspect ratio or taller/wider canvas.',
+        '',
+        '## Goal (PPT slide — move / resize only)',
+        'For EVERY scene id below, adjust layout so it reads like a proper presentation slide:',
         '- Identical visible text (every character / punctuation).',
         '- Identical <img> set and src values (no add / remove / reorder of images).',
-        '- Clearly different composition (not a 1–2% nudge or class rename).',
-        '- Prefer a different FREEFORM pattern when the same components still fit (card-row ↔ split ↔ gap-row ↔ flow-row, etc.).',
+        '- Keep the SAME element tree: same tags, classes, nesting, data-* hooks, and img nodes.',
+        '- ONLY change inline layout styles: position, left, top, width, height, max-width, max-height, ' +
+          'font-size, flex / align-self / gap / justify-content / align-items, ' +
+          'display (flex|grid|block), grid-template-*/grid-column/grid-row when using grid, z-index, text-align.',
+        '- Do NOT switch FREEFORM patterns, wrap/unwrap nodes, rename classes, or invent new markup.',
+        '- Aim for a polished PPT look: clear hierarchy, balanced gaps, aligned edges, generous readable type, images sized to support (not dominate or crush) the copy.',
+        '',
+        '## Layout model (one mode per scene — never mix)',
+        '- Prefer absolute PPT placement: position:absolute + left/top/width/height on blocks (origin = .scene-inner).',
+        '- OR keep flow via existing .split / .gap-row / .card-row / .flow-row (flex or grid) and size with width/flex/gap only.',
+        '- NEVER combine display:grid / grid-template-* with position:absolute on descendants — absolute children leave the grid, overlap, and look like missing images.',
+        '- If you use grid-column / grid-row: children stay position:relative or static; size them with % / fr / stretch — no left/top px on those nodes.',
+        '- Pick one mode and stay consistent for the whole scene.',
+        '',
+        '## Full-width slide use (hard)',
+        `- Top-level .split / .gap-row / .card-row / .flow-row / .photo-row must span the full safe width (~${stage.innerWidth}px or width:100%).`,
+        '- Do not cluster content into a narrow band that leaves a large empty stage side (rough guide: unused horizontal free space < ~20% of the safe width).',
+        '- Multi-column slides: columns share the full width (e.g. ~40/60 or 50/50). Photos fill their column or a full-width band — never a postage-stamp while empty stage remains.',
+        '',
+        '## Type / size floors (sufficient font size)',
+        `- Headline / title text: font-size ≥ ${type.headlineMin}px (prefer ~${type.headline}px).`,
+        `- Sub / body / card claims: font-size ≥ ${type.body}px.`,
+        `- Labels / chips / kickers: font-size ≥ ${type.label}px.`,
+        `- Big numbers / stats: font-size ≥ ${type.stat}px when those roles exist.`,
+        '- Prefer enlarging undersized type over shrinking. Never make body/title hard to read from a slide distance.',
+        '',
+        '## Images (visible + no distortion)',
+        '- Preserve each image’s natural aspect ratio — never stretch or squash the bitmap.',
+        '- Photos must stay clearly visible: a side column typically ≥ ~28% of safe width, or a full-width band ≥ ~220px tall.',
+        '- Preferred: width (or max-width) in px + height:auto + object-fit:contain.',
+        '- If you set both width AND height on a photo box, use object-fit:cover (crop) — never object-fit:fill / stretch.',
+        '- Emoji (.emoji): keep square — same px for width and height (or width only + height: auto); object-fit:contain.',
+        '- Shrink photos before shrinking title/body below the floors above — but do not shrink photos into near-invisible strips.',
         '',
         '## Hard bounds (must not violate)',
-        '1. Everything stays inside the safe stage — no overflow, no clipping off the frame.',
-        '2. If using absolute left/top/width/height (% or px): left/top ≥ 0; left+width ≤ 100%; top+height ≤ 100%; keep ~6–8% margin from edges.',
-        '3. Prefer flex/grid pattern rows (card-row / split / gap-row) sized to content over stacking so much that the column exceeds stage height.',
-        '4. Cap hero/card images so a row of photos + labels still fits (avoid huge intrinsic heights that push chips/footers off-stage).',
-        '5. Cards/panels/chips must fully contain their labels — no glyph hanging outside the component box.',
-        '6. Dense scenes: tighten gap, shrink non-hero type slightly, or switch to a wider multi-column pattern — do not spill past the bottom.',
+        `1. Everything stays inside the ${stage.innerWidth}×${stage.innerHeight}px safe content box — no overflow, no clipping off the frame.`,
+        `2. Absolute left/top/width/height in px: left+width ≤ ${stage.innerWidth}; top+height ≤ ${stage.innerHeight}; keep a little air from the edges.`,
+        '3. Spread or tighten spacing with left/top/width — do not rebuild the structure to "fix" overflow.',
+        '4. Cards/panels/chips must fully contain their labels — no glyph hanging outside the component box.',
+        '5. Dense scenes: reduce gaps / image size first; keep fonts at or above the floors.',
         '',
         '## Colour / contrast',
-        '7. Theme is "' +
+        '6. Theme is "' +
           (theme || 'studio') +
-          '". Use semantic classes only for colour (ink / muted / earth / sun / warn / badge / em).',
-        '8. Never use light/near-white text on the cream/studio stage, and never dark-on-dark for dark theme.',
-        '9. Do not set inline color/#hex that fights the theme. Headlines/body = readable ink; secondary = muted; accents via earth/sun/em/badge.',
-        '10. Static viewers show the final frame — assume no GSAP yet, so contrast must work with full opacity.',
+          '". Keep existing colour classes; do not fight the theme with new inline color/#hex.',
+        '7. Never introduce light/near-white text on the cream/studio stage, or dark-on-dark for dark theme.',
+        '8. Headlines/body stay readable ink; secondary stays muted.',
+        '9. Static viewers show the final frame — assume no GSAP yet, so contrast must work with full opacity.',
         '',
         '## Motion / markup hygiene',
-        '11. Do NOT bake opacity:0, visibility:hidden, or autoAlpha into inline style — put entrance states only in tweens.from / tweens.to.',
-        '12. Update tweens when selectors change; keep sentence-locked reveals ("sentence": N).',
-        '13. May use inline left/top/width/font-size for deliberate placement; prefer allowed classes for structure and colour.',
-        '14. Scene-inner markup only: div / span / h1 / h2 / p / img — no script/iframe/button/form.',
+        '10. Do NOT bake opacity:0, visibility:hidden, or autoAlpha into inline style — entrance states stay in tweens.from / tweens.to only.',
+        '11. Prefer keeping existing tweens unchanged (selectors stay the same when the tree is preserved).',
+        '12. Scene-inner markup only: reuse the given nodes — no script/iframe/button/form, no new decorative elements.',
         '',
         '## Forbidden',
         '- Changing, adding, or removing on-screen words',
         '- Changing image src values or dropping images',
-        '- Returning the same layout with only trivial class tweaks',
+        '- Changing tag structure, class names, or nesting (no pattern swap)',
+        '- Adding new text/image nodes that were not in the input',
+        '- Mixing display:grid with position:absolute on grid children / descendants',
+        '- Leaving large empty horizontal bands while content is clustered on one side',
+        '- Stretching/squashing images (object-fit:fill, or mismatched width×height without cover)',
+        '- Tiny / near-invisible photos when stage width is still free',
         '- Inline opacity:0 / visibility:hidden (tweens.from only)',
-        '- Elements overflowing or clipped by the stage edge',
-        '- Low-contrast text (e.g. light grey/white on cream, or ink washed to near-background)',
+        `- Elements overflowing or clipped beyond the ${stage.innerWidth}×${stage.innerHeight}px content box`,
+        `- Font sizes below the floors (headline < ${type.headlineMin}px, body < ${type.body}px, label < ${type.label}px)`,
+        '- Low-contrast text',
         '- Labels overflowing their card/panel/chip box',
         '',
-        'Allowed classes:',
+        'Existing classes you may see (do not rename):',
         classList,
-        '',
-        guidance,
         '',
         'Return JSON exactly:',
         '{ "scenes": { "<id>": { "html": "...", "tweens": [ ... ] } } }',
         `Only include these scene ids: ${ids.join(', ')}`,
         '',
-        'CURRENT free-form scenes (Review Free-form HTML deliverable — rearrange these):',
+        'CURRENT free-form scenes (move/resize these into PPT-style slides):',
         JSON.stringify({ scenes: payload }, null, 2),
       ].join('\n'),
     },
   ];
+}
+
+/**
+ * Fix stretched photos from LLM layouts.
+ * Keep the authored width×height box, but force object-fit:cover so the bitmap
+ * crops instead of stretching. Emoji stay square + contain.
+ */
+export function undistortImgStylesInHtml(html) {
+  return String(html || '').replace(/<img\b([^>]*)>/gi, (full, attrs) => {
+    const m = String(attrs || '').match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+    if (!m) return full;
+    const q = m[1];
+    const map = parseStyleAttribute(m[2]);
+    if (!Object.keys(map).length) return full;
+    const isEmoji = /\bclass\s*=\s*(["'][^"']*\bemoji\b|\bemoji\b)/i.test(String(attrs));
+    if (isEmoji) {
+      if (map.width && map.height && map.width !== map.height) map.height = map.width;
+      map['object-fit'] = 'contain';
+    } else {
+      // cover = fill the box without stretching (crop). fill/default stretches.
+      map['object-fit'] = 'cover';
+      map['object-position'] = map['object-position'] || 'center center';
+    }
+    const next = serializeStyleMap(map);
+    const cleanedAttrs = String(attrs).replace(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i, '');
+    return next ? `<img${cleanedAttrs} style=${q}${next}${q}>` : `<img${cleanedAttrs}>`;
+  });
+}
+
+function styleMapOf(el) {
+  return parseStyleAttribute(el?.getAttribute?.('style') || '');
+}
+
+function writeStyleMap(el, map) {
+  const next = serializeStyleMap(map);
+  if (next) el.setAttribute('style', next);
+  else el.removeAttribute('style');
+}
+
+function isDisplayGrid(map) {
+  return String(map?.display || '').toLowerCase() === 'grid';
+}
+
+function ancestorIsGrid(el, stopId) {
+  let p = el?.parentElement;
+  while (p && p.id !== stopId) {
+    if (isDisplayGrid(styleMapOf(p))) return true;
+    p = p.parentElement;
+  }
+  return false;
+}
+
+/**
+ * Later slides often bake display:grid + position:absolute together — absolute
+ * children leave the grid and overlap/clip. Keep the grid tracks; only drop the
+ * absolute offsets so nodes rejoin their grid cells. Do not flatten to equal
+ * flex columns (that wastes width and shrinks photos).
+ */
+export function relaxGridAbsoluteClash(html) {
+  const raw = String(html || '').trim();
+  if (!raw || !/display\s*:\s*grid/i.test(raw)) return raw;
+  const wrapped = parseHTML(`<div id="apexplain-grid-root">${raw}</div>`);
+  const root = wrapped.document.getElementById('apexplain-grid-root');
+  if (!root) return raw;
+
+  for (const el of Array.from(root.querySelectorAll('[style]'))) {
+    const map = styleMapOf(el);
+    let touched = false;
+    const tag = String(el.tagName || '').toLowerCase();
+    const inGrid = ancestorIsGrid(el, 'apexplain-grid-root');
+    const hasPlacement = !!(map['grid-column'] || map['grid-row'] || map['grid-area']);
+
+    // Full-stage wrapper widths fight .scene-inner; keep height for tall grids.
+    if (isDisplayGrid(map) && map.width && /px$/i.test(map.width)) {
+      const w = parseFloat(map.width);
+      if (Number.isFinite(w) && w >= 1600) {
+        map.width = '100%';
+        map['max-width'] = '100%';
+        map['box-sizing'] = 'border-box';
+        touched = true;
+      }
+    }
+
+    if (
+      (inGrid || hasPlacement) &&
+      String(map.position || '').toLowerCase() === 'absolute'
+    ) {
+      map.position = 'relative';
+      delete map.left;
+      delete map.top;
+      delete map.right;
+      delete map.bottom;
+      touched = true;
+      // Absolute-baked px boxes fight fr tracks — fill the grid cell instead.
+      if (map.width && /px$/i.test(map.width)) {
+        const w = parseFloat(map.width);
+        if (Number.isFinite(w) && w >= 180) {
+          map.width = '100%';
+          map['max-width'] = '100%';
+        }
+      }
+      if (map.height && /px$/i.test(map.height)) {
+        const h = parseFloat(map.height);
+        if (Number.isFinite(h) && h >= 180) {
+          map.height = '100%';
+          map['min-height'] = '0';
+          delete map['max-height'];
+        }
+      }
+      if (tag !== 'img') {
+        map.overflow = map.overflow || 'hidden';
+        map['min-width'] = map['min-width'] || '0';
+      }
+    }
+
+    if (tag === 'img' && (inGrid || hasPlacement)) {
+      map.display = 'block';
+      map.width = '100%';
+      map.height = '100%';
+      map['max-width'] = '100%';
+      map['max-height'] = 'none';
+      map['min-height'] = '0';
+      map['object-fit'] = 'cover';
+      map['object-position'] = map['object-position'] || 'center center';
+      delete map.position;
+      delete map.left;
+      delete map.top;
+      touched = true;
+    }
+
+    if (touched) writeStyleMap(el, map);
+  }
+
+  return root.innerHTML.trim();
+}
+
+/**
+ * Non-grid flex rows: stretch children across the full slide width and make
+ * nested photos fill their columns. Skips CSS Grid roots (preserve tracks) and
+ * absolute-pinned rows (slide-1 style).
+ */
+export function expandSlideFlexRows(html) {
+  const raw = String(html || '').trim();
+  if (!raw) return raw;
+  const wrapped = parseHTML(`<div id="apexplain-flex-root">${raw}</div>`);
+  const root = wrapped.document.getElementById('apexplain-flex-root');
+  if (!root) return raw;
+  const rows = root.querySelectorAll('.split, .gap-row, .flow-row, .card-row, .photo-row');
+  rows.forEach((row) => {
+    const rowMap = styleMapOf(row);
+    if (isDisplayGrid(rowMap)) return;
+    const kids = Array.from(row.children || []);
+    if (kids.length < 2) return;
+    if (
+      kids.some((k) => {
+        const s = k.getAttribute('style') || '';
+        return /position\s*:\s*absolute/i.test(s) || /grid-(?:column|row|area)\s*:/i.test(s);
+      })
+    ) {
+      return;
+    }
+    row.style.display = 'flex';
+    row.style.flexDirection = 'row';
+    row.style.flexWrap = 'nowrap';
+    row.style.alignItems = 'stretch';
+    row.style.justifyContent = 'space-between';
+    row.style.width = '100%';
+    row.style.maxWidth = '100%';
+    row.style.boxSizing = 'border-box';
+    row.style.gap = row.style.gap || '28px';
+    kids.forEach((ch) => {
+      ch.style.flex = '1 1 0';
+      ch.style.minWidth = '0';
+      ch.style.maxWidth = 'none';
+      ch.style.boxSizing = 'border-box';
+      ch.querySelectorAll('img').forEach((img) => {
+        if (/\bemoji\b/i.test(img.getAttribute('class') || '')) return;
+        img.style.display = 'block';
+        img.style.width = '100%';
+        img.style.maxWidth = '100%';
+        img.style.height = '100%';
+        img.style.minHeight = '240px';
+        img.style.maxHeight = 'none';
+        img.style.objectFit = 'cover';
+        img.style.objectPosition = 'center center';
+      });
+    });
+  });
+  return root.innerHTML.trim();
 }
 
 /**
@@ -116,6 +378,9 @@ export function prepareStaticSceneHtml(html, { assetBase = '' } = {}) {
   // Drop invisible tween-from leftovers so the static page is readable.
   s = s.replace(/\bopacity\s*:\s*0(?:\s*!important)?\s*;?/gi, '');
   s = s.replace(/\bvisibility\s*:\s*hidden(?:\s*!important)?\s*;?/gi, '');
+  s = relaxGridAbsoluteClash(s);
+  s = expandSlideFlexRows(s);
+  s = undistortImgStylesInHtml(s);
   s = s.replace(/style="\s*;+\s*"/gi, '');
   s = s.replace(/style='\s*;+\s*'/gi, '');
   s = s.replace(/style="\s*;*/gi, 'style="');
@@ -202,22 +467,27 @@ body.new-html-viewer > .meta {
   transform-origin: 0 0;
   /* scale() needs a unitless number — divisor must be px (cqw/n is invalid). */
   transform: scale(calc(100cqw / ${Number(width) || 1920}px));
-  /* Page chrome is light-on-dark; stage must re-establish ink on cream. */
+  /* html/body font rule is stripped for page chrome — re-apply presentation face. */
+  font-family: var(--font);
   color: var(--ink);
+  -webkit-font-smoothing: antialiased;
 }
 .slide-canvas .scene {
   position: absolute;
   inset: 0;
   visibility: visible !important;
   opacity: 1 !important;
+  font-family: var(--font);
   color: var(--ink);
 }
 .slide-canvas .scene-inner {
   /* Avoid center+clip (tall stacks lose top and bottom). */
   justify-content: flex-start !important;
-  gap: 22px !important;
   overflow: hidden;
+  font-family: var(--font);
   color: var(--ink);
+  /* Keep authored type scale — do not shrink via nested zoom for “fit”. */
+  zoom: 1 !important;
 }
 /* Ignore GSAP start-state opacity baked into markup. */
 .slide-canvas .scene-inner,
@@ -233,26 +503,38 @@ body.new-html-viewer > .meta {
 .slide-canvas .chip,
 .slide-canvas .panel,
 .slide-canvas .quote-text,
-.slide-canvas .quote-attr {
+.slide-canvas .quote-attr,
+.slide-canvas .claim,
+.slide-canvas .label,
+.slide-canvas .body,
+.slide-canvas .card,
+.slide-canvas .tl-title,
+.slide-canvas .tl-text {
+  font-family: var(--font);
   color: var(--ink);
   -webkit-text-fill-color: currentColor;
 }
 .slide-canvas .kicker,
 .slide-canvas .sub,
-.slide-canvas .quote-attr {
+.slide-canvas .quote-attr,
+.slide-canvas .label {
   color: var(--muted);
 }
 .slide-canvas .value,
 .slide-canvas .claim {
   color: var(--earth);
 }
-.slide-canvas .headline,
+.slide-canvas .headline {
+  /* Keep PPT title shape — don't shatter words for overflow. */
+  overflow-wrap: normal;
+  word-break: normal;
+  max-width: 100%;
+}
 .slide-canvas .sub,
-.slide-canvas .value,
-.slide-canvas .quote-text,
-.slide-canvas .kicker {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+.slide-canvas .claim,
+.slide-canvas .callout {
+  overflow-wrap: break-word;
+  word-break: normal;
   max-width: 100%;
 }
 .slide-canvas .card,
@@ -270,12 +552,56 @@ body.new-html-viewer > .meta {
   max-width: 100%;
   min-width: 0;
 }
-/* Cap heroes so card rows don't blow past the stage before fitZoom. */
+/* Rows fill the safe area; keep authored grid tracks when present. */
+.slide-canvas .split,
+.slide-canvas .gap-row,
+.slide-canvas .flow-row,
+.slide-canvas .card-row,
+.slide-canvas .photo-row {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+}
+.slide-canvas .hero-media {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.slide-canvas img,
 .slide-canvas .asset-img,
-.slide-canvas .hero-asset {
-  max-height: 240px;
-  width: 100%;
-  object-fit: cover;
+.slide-canvas .hero-asset,
+.slide-canvas .asset-feature {
+  /* Never stretch the bitmap; beat theme max-height that makes photos look gone. */
+  object-fit: cover !important;
+  object-position: center center !important;
+  max-width: 100%;
+  max-height: none !important;
+}
+/* Absolute-pinned photos (slide 1): keep authored box; don't force fill. */
+.slide-canvas img[style*="position: absolute"],
+.slide-canvas img[style*="position:absolute"] {
+  max-height: none !important;
+  min-height: 0 !important;
+}
+.slide-canvas .card .asset-img,
+.slide-canvas .card .hero-asset,
+.slide-canvas .panel .asset-img,
+.slide-canvas .panel .hero-asset,
+.slide-canvas .hero-media .asset-img,
+.slide-canvas .hero-media .hero-asset {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 240px !important;
+  max-height: none !important;
+  display: block !important;
+}
+.slide-canvas .emoji,
+.slide-canvas .hero-emoji {
+  object-fit: contain !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  width: auto !important;
 }
 `;
   return css;
@@ -324,14 +650,14 @@ export function buildNewHtmlDocument({
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(title || 'New HTML')} — rearranged free-form slides</title>
+  <title>${escapeHtml(title || 'New HTML')} — PPT layout pass</title>
   <style>
 ${creative}
   </style>
 </head>
 <body class="new-html-viewer">
   <h1>${escapeHtml(title || 'New HTML')}</h1>
-  <p class="meta">Rearranged free-form slides · ${ids.length} screen(s) · ${w}×${h} · same words &amp; images, new size/position · fixed stage scaled to fit</p>
+  <p class="meta">PPT layout pass · ${ids.length} screen(s) · ${w}×${h} · same words &amp; images — moved/resized only · fixed stage scaled to fit</p>
   ${slides}
   <script>
 (function () {
@@ -351,27 +677,6 @@ ${creative}
       x: Math.max(0, maxR - ir.right),
     };
   }
-  function fitInner(inner) {
-    if (!inner) return;
-    inner.style.zoom = '1';
-    var z = 1;
-    for (var step = 0; step < 10; step++) {
-      var o = overflowPx(inner);
-      var scrollPad = Math.max(0, inner.scrollHeight - inner.clientHeight);
-      var overY = Math.max(o.y, scrollPad);
-      if (overY <= 2 && o.x <= 2) break;
-      var have = Math.max(1, inner.clientHeight);
-      var need = have + overY;
-      var next = Math.max(0.45, Math.min(z * 0.98, (have * 0.88) / need));
-      if (Math.abs(next - z) < 0.003) {
-        z = Math.max(0.45, z * 0.96);
-        inner.style.zoom = String(Number(z.toFixed(3)));
-        break;
-      }
-      z = next;
-      inner.style.zoom = String(Number(z.toFixed(3)));
-    }
-  }
   function fitSlides() {
     document.querySelectorAll('.slide-frame').forEach(function (frame) {
       var canvas = frame.querySelector('.slide-canvas');
@@ -383,7 +688,8 @@ ${creative}
       if (!Number.isFinite(scale) || scale <= 0) scale = 1;
       canvas.style.transform = 'scale(' + scale + ')';
       frame.style.height = Math.round(sh * scale) + 'px';
-      fitInner(inner);
+      // Keep presentation type size — do not nest-zoom .scene-inner down to "fit".
+      if (inner) inner.style.zoom = '1';
     });
   }
   function whenImagesReady(cb) {
@@ -499,12 +805,19 @@ export async function generateNewHtml(
           });
         }
       }
-      log(`new-html: rearranging ${freeformIds.length} free-form scene(s)…`);
+      log(`new-html: PPT move/resize for ${freeformIds.length} free-form scene(s)…`);
+      const stage = resolveNewHtmlStage({ size: project.video?.size });
+      log(
+        `new-html: stage ${stage.width}×${stage.height}px (${stage.aspect}), ` +
+          `safe content ${stage.innerWidth}×${stage.innerHeight}px`,
+      );
       const messages = buildNewHtmlMessages({
         title: project.video?.title,
         lang: project.video?.lang,
         theme: project.video?.theme,
         size: project.video?.size,
+        width: stage.width,
+        height: stage.height,
         scenes: project.scenes,
       });
       const maxTokens = llmMaxOutputTokens(120, {
@@ -581,7 +894,12 @@ export async function generateNewHtml(
   const scenesOnly = {};
   for (const id of freeformIds) {
     const sc = merged.scenes[id];
-    if (sc && isFreeformScene(sc)) scenesOnly[id] = sc;
+    if (!sc || !isFreeformScene(sc)) continue;
+    // Persist undistorted image styles so Adopt / viewer don't reintroduce stretch.
+    scenesOnly[id] = {
+      ...sc,
+      html: undistortImgStylesInHtml(sanitizeSceneHtml(sc.html) || sc.html),
+    };
   }
 
   const scenesText = JSON.stringify(scenesOnly, null, 2) + '\n';
@@ -658,7 +976,7 @@ function readNewHtmlScenesFile(projectRoot) {
   return { path: newScenesPath, scenes: incoming };
 }
 
-/** Normalize New HTML scene map (strip opacity:0 leftovers). */
+/** Normalize New HTML scene map (strip opacity:0 leftovers + undistort images). */
 export function normalizeNewHtmlScenes(incoming) {
   const normalized = {};
   for (const [id, sc] of Object.entries(incoming || {})) {
@@ -672,6 +990,35 @@ export function normalizeNewHtmlScenes(incoming) {
     };
   }
   return normalized;
+}
+
+/**
+ * Rebuild the multi-slide viewer from new-html-scenes.json with current CSS.
+ * Returns null when the sidecar is missing.
+ */
+export function renderNewHtmlPageFromProject(projectRoot) {
+  const project = loadProject(projectRoot);
+  const { scenes: incoming } = readNewHtmlScenesFile(projectRoot);
+  if (!incoming) return null;
+  const normalized = normalizeNewHtmlScenes(incoming);
+  const ids = Object.keys(project.scenes || {}).filter((id) => normalized[id]);
+  if (!ids.length) {
+    const fallback = Object.keys(normalized);
+    if (!fallback.length) return null;
+    ids.push(...fallback);
+  }
+  const stage = resolveNewHtmlStage({ size: project.video?.size });
+  const projectName = path.basename(project.paths.root);
+  return buildNewHtmlDocument({
+    title: project.video?.title,
+    theme: project.video?.theme,
+    lang: project.video?.lang,
+    width: stage.width,
+    height: stage.height,
+    scenes: normalized,
+    order: ids,
+    assetBase: `/api/projects/${encodeURIComponent(projectName)}/assets/`,
+  });
 }
 
 /**

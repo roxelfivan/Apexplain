@@ -1,7 +1,11 @@
 /**
  * Interactive free-form layout edit helpers + iframe runtime script.
- * Persist position/size/color via CSS left/top/font-size/width/color (not GSAP transforms).
+ * Apply layout writes size/position (and color) CSS onto existing nodes only —
+ * never rewrites free-form structure. Export bakes moved boxes to absolute px
+ * so flex/GSAP cannot jump the layout on reload.
  */
+
+import { parseHTML } from 'linkedom';
 
 export const LAYOUT_SIZE_STEP = 0.1;
 export const LAYOUT_FONT_MIN = 12;
@@ -9,7 +13,8 @@ export const LAYOUT_FONT_MAX = 120;
 export const LAYOUT_WIDTH_MIN = 24;
 export const LAYOUT_WIDTH_MAX = 1600;
 
-const PERSIST_STYLE_KEYS = new Set([
+/** Inline style keys Apply layout may write onto existing free-form nodes. */
+export const APPLY_LAYOUT_STYLE_KEYS = new Set([
   'position',
   'left',
   'top',
@@ -29,13 +34,8 @@ const PERSIST_STYLE_KEYS = new Set([
   'object-fit',
   'aspect-ratio',
   'box-sizing',
-  'margin',
-  'margin-top',
-  'margin-right',
-  'margin-bottom',
-  'margin-left',
-  // Resize unlocks flex so width/height stick; must survive Apply layout or
-  // stylesheet flex:1 1 0 ignores the saved box and the scene jumps.
+  'overflow',
+  // Unlock flex so width/height/left/top stick under theme flex rules.
   'flex',
   'flex-grow',
   'flex-shrink',
@@ -43,6 +43,8 @@ const PERSIST_STYLE_KEYS = new Set([
   'align-self',
   'justify-self',
 ]);
+
+const PERSIST_STYLE_KEYS = new Set(APPLY_LAYOUT_STYLE_KEYS);
 
 /** Clamp font-size px. */
 export function clampFontSizePx(n) {
@@ -105,28 +107,173 @@ export function stepSizePx(kind, current, direction) {
 }
 
 /**
+ * Expand CSS `inset` into top/right/bottom/left.
+ * Chromium often serializes dragged absolute boxes as
+ * `inset: 647px auto auto 64px` in innerHTML — Apply merge only reads left/top,
+ * so without this the offset never lands in scenes.json and hard-refresh jumps.
+ * @param {Record<string, string>} map
+ * @returns {Record<string, string>}
+ */
+export function expandInsetInStyleMap(map) {
+  const out = { ...(map || {}) };
+  const raw = out.inset;
+  delete out.inset;
+  if (raw == null || !String(raw).trim()) return out;
+  const parts = String(raw).trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return out;
+  let top;
+  let right;
+  let bottom;
+  let left;
+  if (parts.length === 1) {
+    top = right = bottom = left = parts[0];
+  } else if (parts.length === 2) {
+    top = bottom = parts[0];
+    right = left = parts[1];
+  } else if (parts.length === 3) {
+    top = parts[0];
+    right = left = parts[1];
+    bottom = parts[2];
+  } else {
+    top = parts[0];
+    right = parts[1];
+    bottom = parts[2];
+    left = parts[3];
+  }
+  // Explicit longhands win; fill gaps from inset.
+  if (out.top == null || out.top === '') out.top = top;
+  if (out.right == null || out.right === '') out.right = right;
+  if (out.bottom == null || out.bottom === '') out.bottom = bottom;
+  if (out.left == null || out.left === '') out.left = left;
+  return out;
+}
+
+/**
  * Parse inline style into a map; keep only persistable layout keys.
  * @param {string} style
  * @returns {Record<string, string>}
  */
 export function filterPersistableStyle(style) {
+  const expanded = expandInsetInStyleMap(parseStyleAttribute(style));
   const out = {};
-  const raw = String(style || '');
-  for (const part of raw.split(';')) {
+  for (const [key, val] of Object.entries(expanded)) {
+    if (!PERSIST_STYLE_KEYS.has(key)) continue;
+    if (val == null || !String(val).trim()) continue;
+    out[key] = String(val).trim();
+  }
+  // Real edit signals — ignore bare position:relative from select-only.
+  const layoutTouched =
+    out.left ||
+    out.top ||
+    out.width ||
+    out.height ||
+    out['font-size'] ||
+    out.color ||
+    out['background-color'];
+  if (!layoutTouched) return {};
+  // left/top under flex/grid jump on reload unless the box is absolute.
+  if (out.left || out.top) {
+    const pos = String(out.position || '').toLowerCase();
+    if (pos !== 'fixed' && pos !== 'sticky') out.position = 'absolute';
+  }
+  // Move/resize/font need flex unlocked or theme flex:1 1 0 ignores the box.
+  if (!out.flex && out['flex-grow'] == null) {
+    out.flex = '0 0 auto';
+  }
+  if (!out['align-self']) out['align-self'] = 'flex-start';
+  if (!out['max-width']) out['max-width'] = 'none';
+  if (!out['max-height']) out['max-height'] = 'none';
+  return out;
+}
+
+/**
+ * Parse a style attribute into a loose key/value map (all declarations).
+ * @param {string} style
+ * @returns {Record<string, string>}
+ */
+export function parseStyleAttribute(style) {
+  const out = {};
+  for (const part of String(style || '').split(';')) {
     const idx = part.indexOf(':');
     if (idx < 0) continue;
     const key = part.slice(0, idx).trim().toLowerCase();
     const val = part.slice(idx + 1).trim();
     if (!key || !val) continue;
-    if (!PERSIST_STYLE_KEYS.has(key)) continue;
     out[key] = val;
   }
-  // Mirror exportSceneHtml: sized boxes need flex unlocked or Apply layout reflows them.
-  if ((out.width || out.height) && !out.flex && out['flex-grow'] == null) {
-    out.flex = '0 0 auto';
-    if (!out['align-self']) out['align-self'] = 'flex-start';
-  }
   return out;
+}
+
+/**
+ * Apply layout: copy only size/position(/color) inline styles from edited HTML
+ * onto the existing free-form tree. Structure, classes, text, and images stay
+ * from `baseHtml`. Node pairing is document-order children with matching tags.
+ *
+ * @param {string} baseHtml existing scene html (after wrap/inject as previewed)
+ * @param {string} editedHtml exported preview html
+ * @returns {string}
+ */
+export function mergeLayoutStylesIntoHtml(baseHtml, editedHtml) {
+  const base = String(baseHtml || '').trim();
+  const edited = String(editedHtml || '').trim();
+  if (!base) return sanitizeMergedHtml(edited);
+  if (!edited) return base;
+
+  const baseDoc = parseHTML(`<div id="apexplain-merge-root">${base}</div>`);
+  const editDoc = parseHTML(`<div id="apexplain-merge-root">${edited}</div>`);
+  const baseRoot = baseDoc.document.getElementById('apexplain-merge-root');
+  const editRoot = editDoc.document.getElementById('apexplain-merge-root');
+  if (!baseRoot || !editRoot) return base;
+
+  const mergeNode = (baseEl, editEl) => {
+    if (!baseEl || !editEl) return;
+    if (String(baseEl.tagName || '').toLowerCase() !== String(editEl.tagName || '').toLowerCase()) {
+      return;
+    }
+    const editLayout = filterPersistableStyle(editEl.getAttribute('style') || '');
+    if (Object.keys(editLayout).length) {
+      const map = parseStyleAttribute(baseEl.getAttribute('style') || '');
+      for (const [k, v] of Object.entries(editLayout)) {
+        if (!APPLY_LAYOUT_STYLE_KEYS.has(k)) continue;
+        map[k] = v;
+      }
+      const next = serializeStyleMap(map);
+      if (next) baseEl.setAttribute('style', next);
+      else baseEl.removeAttribute('style');
+    }
+    const baseKids = Array.from(baseEl.children || []);
+    const editKids = Array.from(editEl.children || []);
+    const n = Math.min(baseKids.length, editKids.length);
+    for (let i = 0; i < n; i++) mergeNode(baseKids[i], editKids[i]);
+  };
+
+  const baseKids = Array.from(baseRoot.children || []);
+  const editKids = Array.from(editRoot.children || []);
+  const n = Math.min(baseKids.length, editKids.length);
+  for (let i = 0; i < n; i++) mergeNode(baseKids[i], editKids[i]);
+
+  return sanitizeMergedHtml(baseRoot.innerHTML.trim());
+}
+
+/** Transient keys from the editor / GSAP that must not land in scenes.json. */
+const EDITOR_TRANSIENT_STYLE_KEYS = new Set([
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'opacity',
+  'visibility',
+  'filter',
+  'will-change',
+  'pointer-events',
+  'cursor',
+]);
+
+function sanitizeMergedHtml(html) {
+  // Keep authored layout (grid/flex/gap/margin/…) — only strip editor chrome.
+  // Filtering to APPLY_LAYOUT_STYLE_KEYS here used to wipe New HTML / free-form
+  // structure styles and made Apply jump back after a drag fix.
+  return stripEditorChromeFromHtml(html);
 }
 
 /** Serialize a style map back to an attribute value. */
@@ -138,8 +285,9 @@ export function serializeStyleMap(map) {
 }
 
 /**
- * Strip editor chrome attrs and non-persistable inline styles from HTML string.
- * Safe for Node (regex) — iframe uses DOM path at runtime.
+ * Strip editor chrome attrs/classes and transient GSAP/editor style noise.
+ * Does NOT drop authored layout styles (display/grid/flex/gap/margin/…).
+ * Apply merges size/position onto the existing tree — those base styles must stay.
  */
 export function stripEditorChromeFromHtml(html) {
   let s = String(html || '');
@@ -152,7 +300,9 @@ export function stripEditorChromeFromHtml(html) {
     return cleaned ? ` class="${cleaned}"` : '';
   });
   s = s.replace(/\sstyle="([^"]*)"/gi, (full, style) => {
-    const kept = serializeStyleMap(filterPersistableStyle(style));
+    const map = expandInsetInStyleMap(parseStyleAttribute(style));
+    for (const k of EDITOR_TRANSIENT_STYLE_KEYS) delete map[k];
+    const kept = serializeStyleMap(map);
     return kept ? ` style="${kept}"` : '';
   });
   return s.trim();
@@ -949,15 +1099,36 @@ export function layoutEditRuntimeScript() {
     if (!el) return;
     try {
       if (window.gsap) {
-        // Keep opacity/visibility — clearing autoAlpha made nodes vanish when the
+        // Keep opacity — clearing autoAlpha made nodes vanish when the
         // timeline / CSS entrance state no longer forced them visible.
+        // Do NOT bake visibility:visible on children: a hidden .scene.clip parent
+        // still shows descendants with visibility:visible (CSS punch-through),
+        // so Close components leaked into middle-* screens after a switch.
         window.gsap.killTweensOf(el);
         window.gsap.set(el, { clearProps: 'transform,x,y,z,scale,scaleX,scaleY,rotation' });
       }
     } catch (e) {}
     el.style.transform = '';
     el.style.opacity = '1';
-    el.style.visibility = 'visible';
+    el.style.removeProperty('visibility');
+  }
+
+  /**
+   * Hide a non-active scene for edit mode. Must clear descendant visibility:
+   * CSS lets visibility:visible children paint through a visibility:hidden parent.
+   */
+  function hideInactiveSceneClip(el) {
+    if (!el) return;
+    el.style.pointerEvents = 'none';
+    el.style.visibility = 'hidden';
+    el.style.opacity = '0';
+    try {
+      if (window.gsap) window.gsap.set(el, { autoAlpha: 0 });
+    } catch (e) {}
+    el.querySelectorAll('*').forEach(function (n) {
+      if (n.style && n.style.visibility) n.style.removeProperty('visibility');
+      n.style.pointerEvents = 'none';
+    });
   }
 
   function containingBlockScale(cb) {
@@ -977,28 +1148,23 @@ export function layoutEditRuntimeScript() {
     if (!scene) return null;
     EDIT.sceneId = scene.getAttribute('data-scene-id') || EDIT.sceneId;
     var inner = scene.querySelector('.scene-inner');
+    // Hide every other scene first (and scrub punch-through visibility on kids).
+    document.querySelectorAll('.scene.clip').forEach(function (el) {
+      if (el !== scene) hideInactiveSceneClip(el);
+    });
     try {
       if (window.gsap) {
         window.gsap.set(scene, { autoAlpha: 1 });
         if (inner) window.gsap.set(inner, { autoAlpha: 1, y: 0, x: 0 });
+        // Opacity only on descendants — never visibility:visible (see hideInactiveSceneClip).
         if (inner) {
-          window.gsap.set(inner.querySelectorAll('*'), {
-            autoAlpha: 1,
-            opacity: 1,
-            visibility: 'visible',
-          });
+          window.gsap.set(inner.querySelectorAll('*'), { opacity: 1 });
         }
       }
     } catch (e) {}
-    document.querySelectorAll('.scene.clip').forEach(function (el) {
-      if (el === scene) {
-        el.style.pointerEvents = 'auto';
-        el.style.visibility = 'visible';
-        el.style.opacity = '1';
-      } else {
-        el.style.pointerEvents = 'none';
-      }
-    });
+    scene.style.pointerEvents = 'auto';
+    scene.style.visibility = 'visible';
+    scene.style.opacity = '1';
     if (inner) {
       // Keep compile-time fitZoom when set — dense free-form (e.g. long .tl)
       // overflows the stage if we force zoom:1. Overlay math uses GBR/offsetWidth
@@ -1008,8 +1174,12 @@ export function layoutEditRuntimeScript() {
       inner.style.opacity = '1';
       inner.querySelectorAll('*').forEach(function (n) {
         n.style.pointerEvents = 'auto';
-        if (window.getComputedStyle(n).visibility === 'hidden') n.style.visibility = 'visible';
+        // Unhide entrance-hidden nodes via opacity only (not visibility).
+        if (n.style.visibility === 'hidden') n.style.removeProperty('visibility');
         if (Number(window.getComputedStyle(n).opacity) < 0.05) n.style.opacity = '1';
+        // Persisted box layout was authored with GSAP cleared; strip transforms on
+        // pinned/moved nodes so reload matches Apply without killing entrances.
+        if (hasBoxLayoutStyles(n)) clearGsapTransform(n);
       });
     }
     return inner;
@@ -1060,13 +1230,17 @@ export function layoutEditRuntimeScript() {
 
   function applyPinAbsolute(el, inner, er, opts) {
     if (!el || !inner) return;
-    if (el.getAttribute('data-apexplain-edit-pinned') === '1' && el.style.position === 'absolute') {
+    opts = opts || {};
+    if (
+      !opts.force &&
+      el.getAttribute('data-apexplain-edit-pinned') === '1' &&
+      el.style.position === 'absolute'
+    ) {
       el.style.opacity = '1';
       el.style.visibility = 'visible';
       return;
     }
     if (!er) er = el.getBoundingClientRect();
-    opts = opts || {};
     // Capture CB before position:absolute changes offsetParent.
     var parent = el.parentElement;
     var cbHint = opts.cb || null;
@@ -1097,6 +1271,12 @@ export function layoutEditRuntimeScript() {
     var top = Math.round((er.top - scale.rect.top - borderT) / scale.zy);
     var w = Math.round(er.width / scale.zx);
     var h = Math.round(er.height / scale.zy);
+    // scrollWidth/Height are layout CSS px (not zoomed). Prefer them so typed
+    // lines are not baked into a tiny clipped box (84px font → height 63px).
+    var scrollW = el.scrollWidth || 0;
+    var scrollH = el.scrollHeight || 0;
+    if (scrollW > w) w = scrollW;
+    if (scrollH > h) h = scrollH;
     if (w < 1) w = Math.max(8, el.offsetWidth || 0);
     if (h < 1) h = Math.max(8, el.offsetHeight || 0);
     el.style.left = left + 'px';
@@ -1106,10 +1286,59 @@ export function layoutEditRuntimeScript() {
     if (w > 0) el.style.width = w + 'px';
     if (h > 0) el.style.height = h + 'px';
     el.style.maxWidth = 'none';
+    el.style.maxHeight = 'none';
+    el.style.flex = '0 0 auto';
+    el.style.alignSelf = 'flex-start';
     el.style.boxSizing = 'border-box';
+    el.style.overflow = 'visible';
     el.style.opacity = '1';
     el.style.visibility = 'visible';
     el.setAttribute('data-apexplain-edit-pinned', '1');
+  }
+
+  /**
+   * Convert relative/static boxes that have left/top/width/height into absolute
+   * using the live visual rect. Do NOT remasure elements that are already
+   * position:absolute — remapping under documentElement.zoom rewrites left/top
+   * and causes a visible jump the moment Apply export runs.
+   */
+  function bakeEditedNodesAbsolute() {
+    var inner = activeInner();
+    if (!inner) return;
+    var snaps = [];
+    inner.querySelectorAll('*').forEach(function (el) {
+      if (el === inner) return;
+      if (!hasBoxLayoutStyles(el) && el.getAttribute('data-apexplain-edit-pinned') !== '1') return;
+      clearGsapTransform(el);
+      var pos = String(el.style.position || window.getComputedStyle(el).position || '').toLowerCase();
+      // Already absolute with an authored box — keep left/top/width/height as dragged.
+      if (pos === 'absolute' || pos === 'fixed') {
+        el.style.flex = '0 0 auto';
+        el.style.alignSelf = el.style.alignSelf || 'flex-start';
+        el.style.maxWidth = 'none';
+        el.style.maxHeight = 'none';
+        el.style.boxSizing = 'border-box';
+        return;
+      }
+      var cb = el.parentElement;
+      while (cb && cb !== inner && window.getComputedStyle(cb).position === 'static') {
+        cb = cb.parentElement;
+      }
+      if (!cb || !inner.contains(cb)) cb = inner;
+      if (cb !== inner && window.getComputedStyle(cb).position === 'static') {
+        cb.style.position = 'relative';
+      }
+      snaps.push({
+        el: el,
+        er: el.getBoundingClientRect(),
+        cb: cb,
+        cbRect: cb.getBoundingClientRect(),
+      });
+    });
+    snaps.forEach(function (s) {
+      s.el.removeAttribute('data-apexplain-edit-pinned');
+      applyPinAbsolute(s.el, inner, s.er, { cb: s.cb, cbRect: s.cbRect, force: true });
+    });
   }
 
   function pinAbsolute(el, inner) {
@@ -1148,9 +1377,16 @@ export function layoutEditRuntimeScript() {
         }
         var nextW = Math.min(1600, Math.max(24, Math.round(w * (1 + 0.1 * direction))));
         ensureMovable(el);
-        resizeTo(el, nextW, null, 0, 0);
-        el.style.height = 'auto';
+        unlockBoxSize(el);
+        // Keep aspect from current visual box; persist height in px (not auto)
+        // so theme .emoji/.asset-img fixed height cannot fight Apply layout.
+        var rImg = el.getBoundingClientRect();
+        var sImg = scaleOf(el);
+        var ratio = rImg.width > 0 ? rImg.height / rImg.width : 1;
+        var nextH = Math.max(8, Math.round(nextW * ratio));
+        resizeTo(el, nextW, nextH, 0, 0);
         el.style.maxWidth = 'none';
+        el.style.maxHeight = 'none';
       } else {
         var fs = parseFloat(el.style.fontSize) || parseFloat(cs.fontSize) || 24;
         var nextFs = Math.min(120, Math.max(12, Math.round(fs * (1 + 0.1 * direction) * 10) / 10));
@@ -1176,13 +1412,31 @@ export function layoutEditRuntimeScript() {
     emitSelection();
   }
 
+  function expandInset(map) {
+    var raw = map.inset;
+    delete map.inset;
+    if (!raw) return map;
+    var parts = String(raw).trim().split(/\\s+/).filter(Boolean);
+    if (!parts.length) return map;
+    var t, r, b, l;
+    if (parts.length === 1) t = r = b = l = parts[0];
+    else if (parts.length === 2) { t = b = parts[0]; r = l = parts[1]; }
+    else if (parts.length === 3) { t = parts[0]; r = l = parts[1]; b = parts[2]; }
+    else { t = parts[0]; r = parts[1]; b = parts[2]; l = parts[3]; }
+    if (!map.top) map.top = t;
+    if (!map.right) map.right = r;
+    if (!map.bottom) map.bottom = b;
+    if (!map.left) map.left = l;
+    return map;
+  }
+
   function persistableStyle(styleText) {
     var keep = {
       position: 1, left: 1, top: 1, right: 1, bottom: 1,
       width: 1, height: 1, 'max-width': 1, 'min-width': 1,
       'font-size': 1, color: 1, 'background-color': 1, 'z-index': 1,
       'text-align': 1, 'object-fit': 1, 'aspect-ratio': 1, 'box-sizing': 1,
-      'max-height': 1, 'min-height': 1,
+      'max-height': 1, 'min-height': 1, overflow: 1,
       margin: 1, 'margin-top': 1, 'margin-right': 1, 'margin-bottom': 1, 'margin-left': 1,
       flex: 1, 'flex-grow': 1, 'flex-shrink': 1, 'flex-basis': 1,
       'align-self': 1, 'justify-self': 1,
@@ -1193,26 +1447,50 @@ export function layoutEditRuntimeScript() {
       if (i < 0) return;
       var k = part.slice(0, i).trim().toLowerCase();
       var v = part.slice(i + 1).trim();
-      if (keep[k] && v) map[k] = v;
+      if ((keep[k] || k === 'inset') && v) map[k] = v;
     });
-    // Width/height without unlocked flex are ignored by .split > * { flex:1 1 0 }.
-    if ((map.width || map.height) && !map.flex && map['flex-grow'] == null) {
-      map.flex = '0 0 auto';
-      map['align-self'] = map['align-self'] || 'flex-start';
+    expandInset(map);
+    // Real edit only — drop bare position:relative from select-without-move.
+    var layoutTouched =
+      map.left || map.top || map.width || map.height || map['font-size'] ||
+      map.color || map['background-color'];
+    if (!layoutTouched) return '';
+    if (map.left || map.top) {
+      var pos = String(map.position || '').toLowerCase();
+      if (pos !== 'fixed' && pos !== 'sticky') map.position = 'absolute';
     }
+    if (!map.flex && map['flex-grow'] == null) map.flex = '0 0 auto';
+    map['align-self'] = map['align-self'] || 'flex-start';
+    if (!map['max-width']) map['max-width'] = 'none';
+    if (!map['max-height']) map['max-height'] = 'none';
     var out = [];
     Object.keys(map).forEach(function (k) {
+      if (!keep[k]) return;
       out.push(k + ': ' + map[k]);
     });
     return out.join('; ');
   }
 
+  /** Box layout inline styles (move/resize) — used to clear GSAP on reload. */
+  function hasBoxLayoutStyles(el) {
+    if (!el || !el.style) return false;
+    var st = el.style;
+    return !!(st.left || st.top || st.width || st.height);
+  }
+
+  /**
+   * Export size/position(/color) inline styles on the existing tree.
+   * Bake moved/resized boxes to absolute px first so Apply → reload keeps the
+   * on-screen layout (flex/GSAP relative offsets jump). Structure stays intact;
+   * server merge still copies only style params onto the free-form HTML.
+   */
   function exportSceneHtml() {
     var inner = activeInner();
     if (!inner) {
       post('apexplain-export-html', { sceneId: EDIT.sceneId, html: '', ok: false });
       return;
     }
+    bakeEditedNodesAbsolute();
     var clone = inner.cloneNode(true);
     clone.querySelectorAll('[data-apexplain-edit-selected]').forEach(function (n) {
       n.removeAttribute('data-apexplain-edit-selected');
@@ -1374,14 +1652,25 @@ export function layoutEditRuntimeScript() {
     if (!EDIT.on) return;
     if (EDIT.resize) return;
 
-    var inner = innerFromTarget(ev.target) || activeInner();
+    // Stay on the active edit scene. Ghost hits from another scene (Close kids with
+    // leftover pointer-events/visibility) must not switch EDIT.sceneId or reveal Close.
+    var inner = activeInner();
     if (!inner) return;
+    var fromInner = innerFromTarget(ev.target);
+    if (fromInner && fromInner !== inner) {
+      // Press landed on an inactive scene leftover — ignore / treat as empty stage.
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
 
     var scene = inner.closest('.scene');
     if (scene) {
       EDIT.sceneId = scene.getAttribute('data-scene-id') || EDIT.sceneId;
       revealSceneForEdit(EDIT.sceneId);
-      inner.classList.add('is-editing');
+      document.querySelectorAll('.scene-inner').forEach(function (n) {
+        n.classList.toggle('is-editing', n === inner);
+      });
     }
 
     if (EDIT.marq) {
@@ -1601,6 +1890,9 @@ export function layoutEditRuntimeScript() {
     } catch (e) {}
     if (moved) {
       end('move', (EDIT.drag && EDIT.drag.els) || []);
+      // Snap visual box → absolute left/top/width/height immediately so Apply
+      // cannot round-trip relative offsets under flex/GSAP.
+      bakeEditedNodesAbsolute();
     }
     EDIT.drag = null;
 
@@ -1705,23 +1997,31 @@ export function layoutEditRuntimeScript() {
     if (data.type === 'apexplain-scene') {
       if (data.sceneId) EDIT.sceneId = data.sceneId;
       clearHistory();
-      // After seek lands, force content clickable (GSAP may leave autoAlpha:0).
-      // Optional data.html restores a stashed layout from another screen visit.
+      // Restore cached HTML immediately (before reveal) so the first paint is not
+      // the stale compile — that flash looked like a jump on switch-back.
+      if (typeof data.html === 'string' && data.html) {
+        var sceneEl = sceneById(EDIT.sceneId);
+        var injectInner = sceneEl && sceneEl.querySelector('.scene-inner');
+        if (injectInner) {
+          injectInner.innerHTML = data.html;
+          EDIT.dirty = !data.saved;
+          post('apexplain-layout-dirty', {
+            sceneId: EDIT.sceneId,
+            dirty: EDIT.dirty,
+          });
+        }
+      }
+      // After seek lands, force content clickable and clear GSAP on baked boxes.
       setTimeout(function () {
         clearSelection();
-        if (typeof data.html === 'string' && data.html) {
-          var inner = activeInner();
-          if (inner) {
-            inner.innerHTML = data.html;
-            EDIT.dirty = true;
-            post('apexplain-layout-dirty', {
-              sceneId: EDIT.sceneId || data.sceneId,
-              dirty: true,
-            });
-          }
-        }
         setEditMode(true, EDIT.sceneId || data.sceneId);
-      }, 40);
+        var live = activeInner();
+        if (live) {
+          live.querySelectorAll('*').forEach(function (n) {
+            if (hasBoxLayoutStyles(n)) clearGsapTransform(n);
+          });
+        }
+      }, 60);
       return;
     }
     if (data.type === 'apexplain-size-step') {
@@ -1806,10 +2106,22 @@ export function layoutEditRuntimeScript() {
   var style = document.createElement('style');
   style.setAttribute('data-apexplain-edit', '1');
   style.textContent =
-    'html.apexplain-layout-edit .scene.clip { pointer-events: none; }' +
-    'html.apexplain-layout-edit .scene.clip:has(.scene-inner.is-editing) { pointer-events: auto; }' +
-    'html.apexplain-layout-edit .scene-inner.is-editing, ' +
-    'html.apexplain-layout-edit .scene-inner.is-editing * { pointer-events: auto !important; cursor: grab; }' +
+    /* Inactive scenes: hide + block hits on the clip AND every descendant.
+       Inline visibility/pointer-events:auto on kids otherwise punches through
+       (Close components appearing when clicking middle-* controls). */
+    'html.apexplain-layout-edit .scene.clip:not(:has(.scene-inner.is-editing)),' +
+    'html.apexplain-layout-edit .scene.clip:not(:has(.scene-inner.is-editing)) * {' +
+    'visibility: hidden !important; pointer-events: none !important; }' +
+    'html.apexplain-layout-edit .scene.clip:not(:has(.scene-inner.is-editing)) {' +
+    'opacity: 0 !important; }' +
+    'html.apexplain-layout-edit .scene.clip:has(.scene-inner.is-editing) {' +
+    'visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }' +
+    'html.apexplain-layout-edit .scene-inner.is-editing,' +
+    'html.apexplain-layout-edit .scene-inner.is-editing * {' +
+    'pointer-events: auto !important; cursor: grab; }' +
+    'html.apexplain-layout-edit .scene-inner.is-editing,' +
+    'html.apexplain-layout-edit .scene-inner.is-editing * {' +
+    'visibility: visible !important; }' +
     'html.apexplain-layout-edit [data-apexplain-edit-selected] { cursor: grabbing !important; }' +
     // Keep overflow visible while editing: .scene/.split/.panel overflow:hidden was
     // clipping moved panels so GBR (selection) stayed tall while the cream paint +
