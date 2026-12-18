@@ -39,7 +39,7 @@ Apexplain turns \`script.md\` + scene content into a kinetic HyperFrames MP4 (GS
 2. \`apexplain init videos/<name> --title "..." --lang en|zh-HK|zh-CN\`
 3. Edit \`script.md\` (45–90s) and \`scenes.json\` (visual beat content / layout kinds).
 4. Once: \`npm run setup:hyperframes\` (Chrome for Testing; offline after).
-5. \`apexplain make videos/<name> --dry-run\` then \`apexplain make videos/<name>\` (creative HyperFrames HTML → local Chrome → MP4, mux VO+SFX). Use \`"visual":"slides"\` in \`video.json\` for SoftIn cards.
+5. \`apexplain make videos/<name> --dry-run\` then \`apexplain make videos/<name>\` (creative HyperFrames HTML → local Chrome → MP4, mux VO+SFX). Make also writes native \`compositions/\` next to flattened \`index.html\`. Edit **\`script.md\`** for VO and voice clones. Use \`"visual":"slides"\` in \`video.json\` for SoftIn cards.
 6. Or open the UI: \`apexplain ui --port 3847\`. Settings (gear) chooses **Local Gemma** or a **MiniMax API key** for Autogenerate.
 
 Requires Node \`>=22.19\`. Default TTS: \`en\` → Kokoro; \`zh-HK\` → Vocello; \`zh-CN\` → Drama 3 MLX. Settings can select Drama for en/zh-HK, plus a Drama **voice clone** (e.g. MTR Cantonese / 林雪 — local \`ref_audio\`). Drama: \`npm run setup:drama\` + mlx-audio (Python 3.12) on Apple Silicon; optional \`npm run drama:serve\`.

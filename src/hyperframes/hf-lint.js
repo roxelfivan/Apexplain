@@ -4,6 +4,7 @@
  * Hard-fail only on structural blockers that break seek/render.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { lintHyperframeHtml } from '@hyperframes/lint';
 import { ApexError } from '../errors.js';
 
@@ -102,4 +103,29 @@ export async function lintCompiledHyperframe(
 export async function lintCompiledHyperframeFile(htmlPath, opts = {}) {
   const html = fs.readFileSync(htmlPath, 'utf8');
   return lintCompiledHyperframe(html, { ...opts, filePath: htmlPath });
+}
+
+/**
+ * Lint flattened index.html plus native index.native.html and compositions/*.html.
+ */
+export async function lintCompiledHyperframeTree(dir, opts = {}) {
+  const log = opts.log || (() => {});
+  const names = [];
+  const root = String(dir || '');
+  for (const name of ['index.html', 'index.native.html']) {
+    const p = path.join(root, name);
+    if (fs.existsSync(p)) names.push(p);
+  }
+  const comps = path.join(root, 'compositions');
+  if (fs.existsSync(comps)) {
+    for (const f of fs.readdirSync(comps).filter((n) => n.endsWith('.html')).sort()) {
+      names.push(path.join(comps, f));
+    }
+  }
+  let last = { ok: true, findings: [], errorCount: 0, warningCount: 0 };
+  for (const filePath of names) {
+    last = await lintCompiledHyperframeFile(filePath, opts);
+  }
+  if (names.length > 1) log(`hyperframes lint: ${names.length} file(s)`);
+  return last;
 }

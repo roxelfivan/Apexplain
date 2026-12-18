@@ -63,13 +63,15 @@ function creativeSkillExcerpt(sections) {
     'Lock reveals with tween `"sentence":N` (prefer over SoftIn cue). Middles: 5–12 tweens; transforms/opacity only (autoAlpha, x, y, scale, scaleX, rotation) — absolute `"at"` / sentence times on the timeline.',
     'Craft: ≥1 entrance tween per spoken sentence + 2–4 mid-scene flourishes (pulse/kick with finite repeat — never `repeat:-1`).',
     'Titles/hero text land then hold — no continuous yoyo on `.headline` / `.big-num` / `.quote-text`.',
-    'Vary eases across a scene (`power3.out`, `expo.out`, `power2.out`, `back.out` …) — never one ease for every tween.',
+    'Ease by role: arrivals `expo.out`/`power4.out`; exits `power3.in` (shorter); overlap 30–50%. Vary eases — never one ease for every tween.',
     'Prefer a declared motion treatment per beat (hero settle / list stagger / bar grow) — avoid “slideshow tell” where every element is the same fade+slide-up.',
     'Reading floor: each sentence-locked reveal holds ≥ `max(0.7s, 0.3s × units)` until the next reveal/exit (cut on-screen words if short).',
   ].join('\n');
   const parts = [
     '# Apexplain (Creative free-form)',
-    'Author `"html"` + `"tweens"` for kinetic HyperFrames. SoftIn slide layouts are OFF.',
+    'HyperFrames loop: story (one idea, grounded open) → html+tweens clips → script.md as VO clock → lint/Make. SoftIn OFF.',
+    'script.md is the editable VO (clones, pauses, speaker ids). scenes.json holds on-screen html — never bind spoken lines to data-var-text.',
+    'Author `"html"` + `"tweens"` for kinetic HyperFrames.',
     take('Answer-first copy'),
     take('Spoken craft'),
     motionLean,
@@ -261,7 +263,7 @@ export function buildAutogenerateSystemPrompt({
     '## Autogenerate output contract',
     ...visualContract,
     'Return ONLY JSON: { "script": string, "scenes": object, "exactSpeech": string }.',
-    'script = script.md narration on visual reveals. exactSpeech = Export WAV text (or "").',
+    'script = script.md narration on visual reveals (humans edit this for VO/clones). exactSpeech = Export WAV text (or "").',
     boardActive
       ? 'HARD Exact Speech: preserve storyboard wording in exactSpeech; same ## scene ids; light [pause]/Drama cues when Drama; {speaker=}/@id: when casting applies. Empty storyboard spoken lines → exactSpeech "".'
       : 'exactSpeech may be "" without a storyboard; else mirror script with light pauses.',
@@ -288,7 +290,7 @@ export function buildAutogenerateSystemPrompt({
       : 'Checklist: html+tweens (≥5 middles); no script/button; sentence-locked reveals; motion; reading floor; script narrates visuals.',
     boardActive
       ? 'Storyboard is authoritative for beat order/ids; still invent visuals per scene. If payload.instruction exists, obey those casting/director notes. Never put ## instruction in script.md.'
-      : 'No storyboard: invent the full ## scene arc from the title (topic-specific ids/headings — no canned 值得記住/常見誤解 TOC); invent distinct visuals per scene.',
+      : 'No storyboard: invent the full ## scene arc from the title (topic-specific ids/headings — no canned 值得記住/常見誤解 TOC). Prefer spine FAMILIAR → DIG → MECHANISM → THESIS → CLOSE; vary pattern id + motion treatment; no two consecutive middles share the same pattern.',
   ].join('\n');
 
   return [

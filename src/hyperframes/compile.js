@@ -9,7 +9,7 @@ import { chromeGeometry, resolveChapters } from '../chrome.js';
 import { resolveMotion } from '../motion.js';
 import { createFrameContext } from '../engine.js';
 import { isEmojiImageRef, resolveTwemojiRef } from '../twemoji.js';
-import { gsapVendorPath } from './paths.js';
+import { gsapVendorPath, REPO_ROOT } from './paths.js';
 import { collectSoftTargets, renderLayoutHtml } from './html-layouts.js';
 import { renderCreativeScene } from './creative-layouts.js';
 import { planCreativeSceneAnims } from './creative-anim.js';
@@ -26,6 +26,7 @@ import { loadHyperuiUtilitiesCss } from '../hyperui.js';
 import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
 import { layoutEditRuntimeScript } from './layout-edit.js';
+import { writeNativeHyperframesProject } from './native-project.js';
 
 function prepareComposition(project, timeline, { log = () => {} } = {}) {
   const { width, height, theme, safe, type } = createFrameContext(project.video);
@@ -222,13 +223,20 @@ function copyTwemojiAssets(outAssets, scenes, log = () => {}) {
   }
   const copied = [];
   const failed = [];
+  const npmSvg = (key) => path.join(REPO_ROOT, 'node_modules', '@twemoji', 'svg', `${key}.svg`);
   for (const ref of emojiRefs) {
     try {
       const r = resolveTwemojiRef(ref);
       const dest = path.join(outAssets, `${r.key}.svg`);
-      if (copyIfExists(r.abs, dest)) copied.push({ ref, key: r.key });
+      if (copyIfExists(r.abs, dest) || copyIfExists(npmSvg(r.key), dest)) copied.push({ ref, key: r.key });
       else failed.push({ ref, reason: 'missing_src' });
     } catch (e) {
+      const hex = String(ref || '').replace(/^emoji:/i, '').toLowerCase();
+      const dest = path.join(outAssets, `${hex}.svg`);
+      if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/.test(hex) && copyIfExists(npmSvg(hex), dest)) {
+        copied.push({ ref, key: hex });
+        continue;
+      }
       failed.push({ ref, reason: e.message || String(e) });
       log(`twemoji skip ${ref}: ${e.message || e}`);
     }
@@ -281,6 +289,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
   const sceneHtml = [];
   const animPlan = [];
   const captionCues = [];
+  const nativeScenes = [];
 
   let freeformCount = 0;
   let templateCount = 0;
@@ -313,6 +322,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
   <div class="scene-inner"${zoomAttr}>${body}</div>
 </section>`,
     );
+    nativeScenes.push({ sc, sceneDomId, compositionId: sceneDomId, body, layout });
 
     if (burnCaptions) {
       const multi = sceneSpeakerIds(sc).length >= 2;
@@ -417,19 +427,22 @@ document.querySelectorAll('#stars .star').forEach((el, i) => {
   );
 });
 
+function showClipsAt(t) {
+  // HyperFrames: never tween autoAlpha/visibility on .clip — engine + this seek
+  // helper toggle CSS visibility so the UI iframe (no HF player) can still show screens.
+  document.querySelectorAll('.scene.clip').forEach((el) => {
+    const start = Number(el.dataset.start) || 0;
+    const dur = Number(el.dataset.duration) || 0;
+    const on = t >= start - 1e-6 && t < start + dur - 1e-6;
+    el.style.visibility = on ? 'visible' : 'hidden';
+    el.style.opacity = on ? '1' : '0';
+  });
+}
 document.querySelectorAll('.scene.clip').forEach((el) => {
   const start = Number(el.dataset.start) || 0;
   const dur = Number(el.dataset.duration) || 0;
   const inner = el.querySelector('.scene-inner');
   if (!inner) return;
-  // CSS defaults .scene to visibility:hidden (HF capture toggles clips). Drive .scene
-  // autoAlpha here too so UI html-preview (no HF player) can actually show screens.
-  tl.set(el, { autoAlpha: 0 }, 0);
-  tl.set(el, { autoAlpha: 1 }, start);
-  if (start + dur < DURATION - 1e-6) {
-    tl.set(el, { autoAlpha: 0 }, start + dur);
-  }
-  // HyperFrames: prefer fromTo on .scene-inner for seek-safe endpoints.
   tl.fromTo(inner, { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: 0.01, ease: 'none' }, start);
   if (start + dur < DURATION - 1e-6) {
     tl.fromTo(
@@ -440,6 +453,7 @@ document.querySelectorAll('.scene.clip').forEach((el) => {
     );
   }
 });
+tl.eventCallback('onUpdate', function () { showClipsAt(this.time()); });
 
 // First scene: keep hero visible at t=0 for social thumbnail
 (function firstFrame() {
@@ -449,7 +463,8 @@ document.querySelectorAll('.scene.clip').forEach((el) => {
   if (start > 0.05) return;
   const hero = first.querySelector('[data-anim="hero"]');
   const inner = first.querySelector('.scene-inner');
-  gsap.set(first, { autoAlpha: 1 });
+  first.style.visibility = 'visible';
+  first.style.opacity = '1';
   if (inner) gsap.set(inner, { autoAlpha: 1, y: 0 });
   if (hero) gsap.set(hero, { autoAlpha: 1, y: 0 });
 })();
@@ -589,6 +604,7 @@ if (pill && CAPTIONS.length) {
 window.__timelines = window.__timelines || {};
 window.__timelines.apexplain = tl;
 tl.seek(0);
+showClipsAt(0);
 
 // UI html-preview: parent can seek via postMessage.
 // { type:'apexplain-seek', t } | { type:'apexplain-scene', start, dur } (settled = near scene end)
@@ -599,6 +615,7 @@ window.addEventListener('message', (ev) => {
   if (!timeline) return;
   if (data.type === 'apexplain-seek' && Number.isFinite(Number(data.t))) {
     timeline.seek(Math.max(0, Number(data.t)));
+    showClipsAt(timeline.time());
     return;
   }
   if (data.type === 'apexplain-scene' && Number.isFinite(Number(data.start))) {
@@ -607,6 +624,7 @@ window.addEventListener('message', (ev) => {
     // Land just before the exit fade so every entrance tween has completed (all elements visible).
     const settle = start + Math.max(0.35, dur - 0.45);
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
+    showClipsAt(timeline.time());
   }
 });
 ${layoutEdit ? layoutEditRuntimeScript() : ''}
@@ -641,6 +659,17 @@ ${captionsHtml}
 
   const htmlPath = path.join(outDir, 'index.html');
   fs.writeFileSync(htmlPath, html);
+  const native = writeNativeHyperframesProject(outDir, {
+    lang,
+    width,
+    height,
+    duration,
+    scenes: nativeScenes,
+    animPlan,
+    chromeHtml,
+    captionsHtml,
+    log,
+  });
   log(
     `hyperframes: creative compile ${timeline.scenes.length} scenes → ${htmlPath} (${width}x${height}, ${duration.toFixed(2)}s)`,
   );
@@ -649,6 +678,8 @@ ${captionsHtml}
     dir: outDir,
     entryFile: 'index.html',
     htmlPath,
+    nativeRoot: native.nativeRoot,
+    compositionFiles: native.compositionFiles,
     duration,
     width,
     height,
@@ -680,6 +711,7 @@ function compileSlides(project, timeline, { log, layoutEdit = false }) {
   const sceneHtml = [];
   const animPlan = [];
   const captionCues = [];
+  const nativeScenes = [];
 
   for (const sc of timeline.scenes) {
     const layout = project.scenes[sc.id];
@@ -692,10 +724,11 @@ function compileSlides(project, timeline, { log, layoutEdit = false }) {
     });
     const sceneDomId = `scene-${slugDomId(sc.id)}`;
     sceneHtml.push(
-      `<section class="scene" id="${escAttr(sceneDomId)}" data-scene-id="${escAttr(sc.id)}" data-start="${sc.start}" data-duration="${sc.dur}" data-track-index="0">
+      `<section class="clip scene" id="${escAttr(sceneDomId)}" data-scene-id="${escAttr(sc.id)}" data-start="${sc.start}" data-duration="${sc.dur}" data-track-index="0" data-track-kind="graphics">
 ${body}
 </section>`,
     );
+    nativeScenes.push({ sc, sceneDomId, compositionId: sceneDomId, body, layout });
 
     for (const t of collectSoftTargets(layout, sc, motion)) {
       animPlan.push({
@@ -765,15 +798,16 @@ const ANIMS = ${JSON.stringify(animPlan)};
 
 const tl = gsap.timeline({ paused: true });
 
-document.querySelectorAll('.scene').forEach((el) => {
-  const start = Number(el.dataset.start) || 0;
-  const dur = Number(el.dataset.duration) || 0;
-  tl.set(el, { autoAlpha: 0 }, 0);
-  tl.set(el, { autoAlpha: 1 }, start);
-  if (start + dur < DURATION - 1e-6) {
-    tl.set(el, { autoAlpha: 0 }, start + dur);
-  }
-});
+function showClipsAt(t) {
+  document.querySelectorAll('.scene.clip').forEach((el) => {
+    const start = Number(el.dataset.start) || 0;
+    const dur = Number(el.dataset.duration) || 0;
+    const on = t >= start - 1e-6 && t < start + dur - 1e-6;
+    el.style.visibility = on ? 'visible' : 'hidden';
+    el.style.opacity = on ? '1' : '0';
+  });
+}
+tl.eventCallback('onUpdate', function () { showClipsAt(this.time()); });
 
 for (const a of ANIMS) {
   const els = document.querySelectorAll(a.sel);
@@ -819,6 +853,7 @@ if (pill && CAPTIONS.length) {
 window.__timelines = window.__timelines || {};
 window.__timelines.apexplain = tl;
 tl.seek(0);
+showClipsAt(0);
 
 window.addEventListener('message', (ev) => {
   const data = ev && ev.data;
@@ -827,6 +862,7 @@ window.addEventListener('message', (ev) => {
   if (!timeline) return;
   if (data.type === 'apexplain-seek' && Number.isFinite(Number(data.t))) {
     timeline.seek(Math.max(0, Number(data.t)));
+    showClipsAt(timeline.time());
     return;
   }
   if (data.type === 'apexplain-scene' && Number.isFinite(Number(data.start))) {
@@ -834,6 +870,7 @@ window.addEventListener('message', (ev) => {
     const dur = Number.isFinite(Number(data.dur)) ? Math.max(0.2, Number(data.dur)) : 1;
     const settle = start + Math.max(0.35, dur - 0.45);
     timeline.seek(Math.min(settle, Math.max(0, DURATION - 0.05)));
+    showClipsAt(timeline.time());
   }
 });
 ${layoutEdit ? layoutEditRuntimeScript() : ''}
@@ -866,6 +903,17 @@ ${captionsHtml}
 
   const htmlPath = path.join(outDir, 'index.html');
   fs.writeFileSync(htmlPath, html);
+  const native = writeNativeHyperframesProject(outDir, {
+    lang,
+    width,
+    height,
+    duration,
+    scenes: nativeScenes,
+    animPlan,
+    chromeHtml,
+    captionsHtml,
+    log,
+  });
   log(
     `hyperframes: slides compile ${timeline.scenes.length} scenes → ${htmlPath} (${width}x${height}, ${duration.toFixed(2)}s)`,
   );
@@ -874,6 +922,8 @@ ${captionsHtml}
     dir: outDir,
     entryFile: 'index.html',
     htmlPath,
+    nativeRoot: native.nativeRoot,
+    compositionFiles: native.compositionFiles,
     duration,
     width,
     height,
