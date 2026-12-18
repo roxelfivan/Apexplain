@@ -7,7 +7,7 @@ import { toSrt } from './captions.js';
 import { throwIfAborted } from './errors.js';
 import { runFfmpeg } from './ffmpeg.js';
 import { compileHyperframesComposition } from './hyperframes/compile.js';
-import { lintCompiledHyperframeFile } from './hyperframes/hf-lint.js';
+import { lintCompiledHyperframeTree } from './hyperframes/hf-lint.js';
 import { resolveVisualMode } from './hyperframes/visual.js';
 import { renderHyperframesProject } from './hyperframes/producer.js';
 import { buildSoundtrack } from './soundtrack.js';
@@ -38,8 +38,8 @@ export async function renderVideo(
   throwIfAborted(signal);
 
   // Light @hyperframes/lint gate (non-fatal warnings; hard-fail only structural blockers).
-  if (compiled?.htmlPath) {
-    await lintCompiledHyperframeFile(compiled.htmlPath, { log });
+  if (compiled?.dir) {
+    await lintCompiledHyperframeTree(compiled.dir, { log });
   }
   throwIfAborted(signal);
 

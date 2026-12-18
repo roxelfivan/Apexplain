@@ -4,6 +4,13 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+### Added
+- Native HyperFrames compile artifacts under `build/hyperframes/`: `compositions/<id>.html` + `index.native.html` (clip hosts, scene-local timelines). Flattened `index.html` remains the Make/preview capture entry.
+- Autogenerate / skill: HyperFrames work loop, explainer craft, optional FAMILIAR→CLOSE spine when no storyboard. **`script.md` stays the editable VO/clone source.**
+
+### Changed
+- Flattened GSAP no longer tweens `autoAlpha` on `.clip` (HF contract); clip show/hide is CSS visibility for the UI iframe.
+
 ## 0.3.1 — 2026-12-18
 
 ### Removed

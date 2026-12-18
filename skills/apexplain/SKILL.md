@@ -185,7 +185,16 @@ When `storyboard.md` is active, honor its beat order and scene ids; still apply 
 
 ## HyperFrames free-form (Creative default)
 
-HyperFrames compositions are free-form HTML clips + GSAP. **Autogenerate / Creative should author `"html"` + `"tweens"`** — not SoftIn layout names.
+Follow the HyperFrames production loop, compiled by Apexplain (do **not** `npx hyperframes init` inside an Apexplain project):
+
+1. **Story** — one idea the viewer must understand; ground the open in a situation they know; one concrete example through the film.
+2. **Visuals** — author `"html"` + `"tweens"` (not SoftIn layout names). Make compiles each scene as a HyperFrames clip (`data-start` / `data-duration`) plus `compositions/<id>.html`.
+3. **Voice clock** — **`script.md` is the editable VO source** (Script tab, `[pause]`, `{speaker=}` / `@id:`, custom Drama/Kokoro clones). On-screen copy lives in `scenes.json`. Do not put spoken lines in HTML `data-var-text`.
+4. **Lint → preview → Make** — `apexplain make --dry-run` then Make. Voice is muxed from `script.md` after capture so clones stay on Apexplain TTS.
+
+HyperFrames compositions are free-form HTML clips + GSAP. **Autogenerate / Creative should author `"html"` + `"tweens"`**.
+
+**Explainer craft:** open on a person/place/question, not a naked diagram; grow one picture a beat at a time; narration explains (does not read the slide verbatim); titles land then hold. Ease by role (`expo.out` / `power4.out` arrivals, `power3.in` exits, overlap 30–50%). No slideshow-tell (same fade+slide-up on every element). Without a storyboard, prefer FAMILIAR → DIG → MECHANISM → THESIS → CLOSE and vary pattern + motion treatment across middles.
 
 ```json
 {

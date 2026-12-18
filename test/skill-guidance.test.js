@@ -21,6 +21,8 @@ describe('skill-guidance', () => {
     assert.doesNotMatch(body, /Stage the slide/);
     assert.doesNotMatch(body, /put `motion` on scenes/);
     assert.match(body, /## HyperFrames free-form/);
+    assert.match(body, /script.md is the editable VO|script.md as VO clock|editable VO source/);
+    assert.match(body, /HyperFrames production loop|HyperFrames loop/);
     assert.match(body, /contract pick-list/);
     assert.match(body, /## Answer-first copy/);
     assert.match(body, /## Spoken craft/);
@@ -72,6 +74,8 @@ describe('skill-guidance', () => {
     assert.match(slides, /layoutHints/);
     assert.doesNotMatch(slides, /DEFAULT visual system: apexplain pattern/);
     assert.match(p, /HARD craft|Reading floor|reading floor/i);
+    assert.match(p, /FAMILIAR/);
+    assert.match(p, /script.md narration|editable VO/);
     assert.match(p, /Checklist:/);
     const withLen = buildAutogenerateSystemPrompt({ lang: 'en', targetSeconds: 75 });
     assert.match(withLen, /about 75 seconds/);

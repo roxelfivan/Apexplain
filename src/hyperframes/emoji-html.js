@@ -11,11 +11,17 @@ import { escAttr } from './escape.js';
  */
 export function emojiImgHtml(ref, { cls = 'emoji', prefix = './assets' } = {}) {
   if (!isEmojiImageRef(ref)) return '';
+  const srcForKey = (key) => `${prefix.replace(/\/$/, '')}/${key}.svg`;
   try {
     const r = resolveTwemojiRef(ref);
-    const src = `${prefix.replace(/\/$/, '')}/${r.key}.svg`;
-    return `<img class="${escAttr(cls)}" src="${escAttr(src)}" alt="" />`;
+    return `<img class="${escAttr(cls)}" src="${escAttr(srcForKey(r.key))}" alt="" />`;
   } catch {
+    const hex = String(ref || '')
+      .replace(/^emoji:/i, '')
+      .toLowerCase();
+    if (/^[0-9a-f]+(?:-[0-9a-f]+)*$/.test(hex)) {
+      return `<img class="${escAttr(cls)}" src="${escAttr(srcForKey(hex))}" alt="" />`;
+    }
     return '';
   }
 }
