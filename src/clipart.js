@@ -23,7 +23,7 @@ export const CLIPART_NAMES = [
 ];
 
 /** Common LLM / Lucide mix-ups → real clipart keys. */
-export const CLIPART_ALIASES = {
+const CLIPART_ALIASES = {
   map: 'globe-wire',
   globe: 'globe-wire',
   earth: 'globe-wire',

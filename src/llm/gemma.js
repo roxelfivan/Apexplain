@@ -151,7 +151,3 @@ export async function completeGemma(messages, _settings, { log = () => {}, signa
   }
   return text;
 }
-
-export function resetGemmaPipelineForTests() {
-  pipelinePromise = null;
-}

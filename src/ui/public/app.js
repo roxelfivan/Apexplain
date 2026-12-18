@@ -3703,26 +3703,6 @@ function setSettingsTab(tabId) {
   });
 }
 
-async function refreshDramaVoices() {
-  const data = await api('/api/tts/voices');
-  if (settingsCache) settingsCache.tts = data.tts;
-  fillDramaVoiceSelect(data.tts);
-  renderDramaVoiceLibrary(data.tts);
-  return data;
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const i = result.indexOf(',');
-      resolve(i >= 0 ? result.slice(i + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error || new Error('read failed'));
-    reader.readAsDataURL(file);
-  });
-}
 
 async function importDramaVoiceFromForm() {
   const status = $('dramaVoiceImportStatus');
@@ -3734,7 +3714,7 @@ async function importDramaVoiceFromForm() {
   if (!file) throw new Error('Choose a reference audio file');
   if (!refText) throw new Error('Exact transcript is required');
   if (status) status.textContent = 'Importing…';
-  const data = await fileToBase64(file);
+  const data = await readFileAsBase64(file);
   const body = {
     name,
     label: name,

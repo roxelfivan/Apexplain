@@ -26,14 +26,6 @@ import {
   resolveDramaVoiceClone,
 } from './drama-voices.js';
 
-export { DEFAULT_DRAMA_BASE_URL, normalizeDramaBaseUrl };
-export {
-  DRAMA_VOICE_PRESETS,
-  ensureDramaVoicePreset,
-  resolveDramaSpeaker,
-  resolveDramaVoiceClone,
-} from './drama-voices.js';
-
 export const DRAMA_ENGINE = 'drama';
 export const DRAMA_MODEL = 'mlx-community/fish-audio-drama-3-4bit';
 export const DRAMA_SIZE_LABEL = '~22 GB';

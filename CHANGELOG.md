@@ -4,6 +4,16 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+### Removed
+- Unused HyperFrames spike (`scripts/hf_spike_render.mjs`), canvas JPEG `frameEncoder`, canvas `drawCaption`, and unused helper exports (`errors.fail`, `packageUrl`, Vocello wrappers, Gemma test reset, Twemoji cache reset, unused Drama/LLM constants).
+
+### Changed
+- Canvas layout QA and CLI `preview` skip free-form HTML scenes; SoftIn slides still get geometric checks and still PNGs.
+- Shared HyperFrames compile preamble (GSAP/assets/chrome) and a single Chrome-for-Testing build id.
+- Review / New HTML share prompt payload helpers; img `src` harvest lives in `assets.js`.
+- Drama voice APIs are imported from `tts/drama-voices.js` / `tts/config.js` (no re-export from `drama.js`).
+- `llmMaxOutputTokens` moved to `src/llm/tokens.js` so Review/New HTML do not load all of Autogenerate.
+
 ## 0.3.0 — 2026-12-18
 
 ### Added

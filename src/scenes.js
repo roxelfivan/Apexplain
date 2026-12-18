@@ -74,10 +74,6 @@ export function coerceImageRef(value) {
   return null;
 }
 
-export function isValidImageRef(value) {
-  return coerceImageRef(value) != null;
-}
-
 /** SoftIn / slides template kinds (kept for SoftIn mode + legacy scenes). */
 export const LAYOUTS = new Set([
   'title',

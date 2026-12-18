@@ -14,11 +14,10 @@ const {
   createDramaWorker,
   EXPECTED_DRAMA_BYTES,
   getDramaDownloadStats,
-  normalizeDramaBaseUrl,
   probeDrama,
 } = await import('../src/tts/drama.js');
 const { loadSpeechEngine } = await import('../src/tts/index.js');
-const { resolveTtsEngine, saveTtsSettings } = await import('../src/tts/config.js');
+const { normalizeDramaBaseUrl, resolveTtsEngine, saveTtsSettings } = await import('../src/tts/config.js');
 const { readWavBuffer } = await import('../src/wav.js');
 
 describe('drama TTS', () => {

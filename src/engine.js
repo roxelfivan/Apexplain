@@ -8,6 +8,7 @@ import { hasIcon } from './icons.js';
 import { preloadProjectImages } from './images.js';
 import { renderLayout } from './layouts.js';
 import { resolveMotion } from './motion.js';
+import { isFreeformScene } from './hyperframes/freeform.js';
 import { drawBackdrop, frameSize, getTheme, safeArea, typeScale } from './theme.js';
 
 export function createFrameContext(video) {
@@ -66,7 +67,7 @@ function assertClipart(sceneId, layout) {
 /**
  * Draw one scene frame onto a canvas (reused across video frames).
  */
-export function drawSceneFrame(ctx, {
+function drawSceneFrame(ctx, {
   video,
   sceneId,
   layout,
@@ -242,12 +243,17 @@ export function checkProjectLayouts(project, timeline = null) {
   if (projectRoot) preloadProjectImages(projectRoot, scenes);
   const reports = [];
   for (const sc of script.scenes) {
+    const layout = scenes[sc.id];
+    if (isFreeformScene(layout)) {
+      reports.push({ ok: true, sceneId: sc.id, elements: 0, skipped: 'freeform' });
+      continue;
+    }
     const sceneTimeline = timeline?.scenes?.find((s) => s.id === sc.id) || null;
     const t = sceneTimeline ? sceneTimeline.dur : Infinity;
     const frame = renderSceneFrame({
       video,
       sceneId: sc.id,
-      layout: scenes[sc.id],
+      layout,
       sceneTimeline,
       t,
       projectRoot,

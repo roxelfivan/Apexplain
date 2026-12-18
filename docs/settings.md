@@ -152,6 +152,6 @@ Load/save use **absolute paths on this machine** (localhost Node UI). The browse
 | `APEXPLAIN_CONFIG` | Override the config directory (default `~/.config/apexplain`) |
 | `APEXPLAIN_VIDEOS` | Override the UI project root (default `<package>/videos`) |
 | `APEXPLAIN_FONT` | Absolute path to a CJK-capable `.ttf` / `.otf` / `.ttc` font |
-| `APEXPLAIN_OFFLINE=1` | Report offline-only posture in `doctor` |
+| `APEXPLAIN_OFFLINE=1` | Annotate `doctor` output as offline-only (does not disable Autogenerate network calls) |
 | `APEXPLAIN_DRAMA_REFERENCE_ID` | Override the active Drama clone reference id |
 | `MINIMAX_API_KEY` | Alias for `APEXPLAIN_MINIMAX_API_KEY` |

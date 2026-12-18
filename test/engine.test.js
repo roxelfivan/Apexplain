@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { ApexError } from '../src/errors.js';
-import { checkLayout, renderSceneFrame } from '../src/engine.js';
+import { checkLayout, checkProjectLayouts, renderSceneFrame } from '../src/engine.js';
 import { previewProject } from '../src/preview.js';
 import { safeArea, typeScale } from '../src/theme.js';
 
@@ -270,6 +270,25 @@ describe('checkLayout', () => {
       { safe, type, sceneId: 'x' },
     );
     assert.equal(report.ok, true);
+  });
+});
+
+describe('checkProjectLayouts', () => {
+  it('skips free-form HTML scenes and still checks SoftIn layouts', () => {
+    const reports = checkProjectLayouts({
+      video: { size: '16:9', theme: 'studio' },
+      script: { scenes: [{ id: 'html' }, { id: 'title' }] },
+      scenes: {
+        html: { html: '<div class="headline">Hi</div>', tweens: [] },
+        title: { layout: 'title', title: 'Hello', subtitle: 'World' },
+      },
+      paths: { root: null },
+    });
+    assert.equal(reports.length, 2);
+    assert.equal(reports[0].skipped, 'freeform');
+    assert.equal(reports[0].ok, true);
+    assert.equal(reports[1].ok, true);
+    assert.ok(reports[1].elements > 0);
   });
 });
 
