@@ -1,6 +1,6 @@
 # Apexplain: phased token-cheap MVP
 
-> **Historical plan (Phases 1–6).** Pixels now render via **HyperFrames** (default `"visual": "creative"` kinetic GSAP + VO + SFX). Canvas remains for layout QA / `preview` stills only. For current authoring rules see [`skills/apexplain/SKILL.md`](../skills/apexplain/SKILL.md).
+> **Historical plan (Phases 1–6).** Pixels now render via **HyperFrames** (default `"visual": "creative"` kinetic GSAP + VO + SFX). Canvas remains for SoftIn (`visual:"slides"`) layout QA / `preview` stills only. For current authoring rules see [`skills/apexplain/SKILL.md`](../skills/apexplain/SKILL.md).
 
 Agent-run explainer videos in the spirit of [explainroo](https://github.com/vincentsch/explainroo), designed so coding agents spend far fewer tokens: one ~2KB skill, declarative `scenes.json`, and a single `apexplain make` command.
 

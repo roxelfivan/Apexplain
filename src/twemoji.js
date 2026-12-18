@@ -305,10 +305,6 @@ export function loadTwemojiCatalog() {
   return catalogCache;
 }
 
-export function clearTwemojiCatalogCache() {
-  catalogCache = null;
-}
-
 /**
  * Map a shortcode to a Twemoji hex key.
  * Order: exact slug → aliases → `${slug}_…` / `…_${slug}` fuzzy → keyword → soft fallback.

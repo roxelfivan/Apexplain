@@ -16,7 +16,6 @@ import { readWav, resampleMono } from '../wav.js';
 import { DEFAULT_VOCELLO_BRIEF, loadTtsSettings } from './config.js';
 
 export const VOCELLO_ENGINE = 'vocello';
-export const VOCELLO_VOICE = 'vocello';
 export const VOCELLO_DESIGN_MODEL = 'pro_design_speed';
 
 const DEFAULT_BRIEF = DEFAULT_VOCELLO_BRIEF;
@@ -191,10 +190,6 @@ export function probeVocello() {
     version,
     modelDir: vocelloDesignModelDir(),
   };
-}
-
-export function vocelloBinPath() {
-  return whichVocello();
 }
 
 /** Directory that holds Vocello Voice Design weights. */

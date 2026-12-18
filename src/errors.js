@@ -24,10 +24,6 @@ export class ApexError extends Error {
   }
 }
 
-export function fail(message, opts) {
-  throw new ApexError(message, opts);
-}
-
 /** User/client cancelled Make (or another long job). */
 export function cancelledError(message = 'Make stopped.') {
   return new ApexError(message, {

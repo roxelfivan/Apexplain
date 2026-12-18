@@ -55,13 +55,6 @@ export const LLM_PROVIDERS = [
 
 const PROVIDER_IDS = new Set(LLM_PROVIDERS.map((p) => p.id));
 
-export const DEFAULT_LLM = {
-  provider: 'local-gemma',
-  apiEndpoint: LLM_PROVIDERS[0].defaultEndpoint,
-  model: LLM_PROVIDERS[0].defaultModel,
-  apiKey: '',
-};
-
 export function getLlmProvider(id) {
   return LLM_PROVIDERS.find((p) => p.id === id) || LLM_PROVIDERS[0];
 }

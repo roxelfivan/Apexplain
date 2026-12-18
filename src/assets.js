@@ -250,13 +250,25 @@ export function normalizeAssetSrc(src) {
   return `assets/${filename}`;
 }
 
+/** Collect every img/src value (order-preserving). */
+export function harvestHtmlSrcs(html) {
+  const out = [];
+  const re = /\bsrc\s*=\s*(['"])([^'"]*)\1/gi;
+  let m;
+  const s = String(html || '');
+  while ((m = re.exec(s))) {
+    const src = String(m[2] || '').trim().replace(/\\/g, '/');
+    if (!src) continue;
+    out.push(src);
+  }
+  return out;
+}
+
 /** Harvest local `assets/…` / `./assets/…` paths from free-form scene html. */
 export function harvestAssetSrcsFromHtml(html) {
   const out = [];
-  const re = /\bsrc\s*=\s*(['"])(\.?\/?assets\/[^'"?#]+)\1/gi;
-  let m;
-  while ((m = re.exec(String(html || '')))) {
-    const rel = normalizeAssetSrc(m[2]);
+  for (const src of harvestHtmlSrcs(html)) {
+    const rel = normalizeAssetSrc(src);
     if (rel) out.push(rel);
   }
   return [...new Set(out)];

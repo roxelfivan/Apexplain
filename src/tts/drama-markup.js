@@ -45,7 +45,6 @@ export function applyDramaEmotion(text, emotionId) {
 }
 
 const PAIRED_ALT = DRAMA_PAIRED_TAGS.join('|');
-export const DRAMA_TAG_RE = new RegExp(`</?(?:${PAIRED_ALT})>`, 'i');
 export const DRAMA_TAG_GLOBAL_RE = new RegExp(`</?(?:${PAIRED_ALT})>`, 'gi');
 
 /** Match a Drama paired tag at the start of `s`. */

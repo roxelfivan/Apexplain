@@ -12,7 +12,8 @@ import {
   freeformPatternGuidance,
 } from './hyperframes/creative-classes.js';
 import { creativeCompositionCss } from './hyperframes/creative-css.js';
-import { llmMaxOutputTokens } from './generate.js';
+import { llmMaxOutputTokens } from './llm/tokens.js';
+import { scenesPayloadForPrompt, useStubLlm } from './hyperframes/freeform-llm.js';
 import { completeChat, llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
 import { extractJsonObject, extractReasoning, logModelThinking } from './llm/parse.js';
@@ -24,24 +25,6 @@ import {
   mergeReviewedScenes,
   visibleTextFingerprint,
 } from './review-html.js';
-
-function useStubLlm() {
-  return process.env.APEXPLAIN_LLM === 'mock';
-}
-
-function scenesPayloadForPrompt(scenes) {
-  const out = {};
-  for (const [id, scene] of Object.entries(scenes || {})) {
-    if (!isFreeformScene(scene)) continue;
-    out[id] = {
-      html: scene.html,
-      tweens: Array.isArray(scene.tweens) ? scene.tweens : [],
-      ...(scene.image ? { image: scene.image } : {}),
-      ...(scene.motion && typeof scene.motion === 'object' ? { motion: scene.motion } : {}),
-    };
-  }
-  return out;
-}
 
 /** Instruction prompt for the New HTML rearrange agent (exported for tests / docs). */
 export function buildNewHtmlMessages({ title, lang, theme, size, scenes }) {

@@ -21,9 +21,7 @@ export const DRAMA_VOICE_JIA_LAN = 'jia-lan';
 export const DRAMA_VOICE_CHIHAYA_ANON = 'chihaya-anon';
 export const MAX_USER_DRAMA_VOICES = 12;
 export const MAX_REF_AUDIO_BYTES = 25 * 1024 * 1024;
-/** Soft guidance / hard cap for reference duration (seconds). */
-export const REF_AUDIO_SOFT_MIN_S = 2;
-export const REF_AUDIO_SOFT_MAX_S = 30;
+/** Hard cap for reference duration (seconds). */
 export const REF_AUDIO_HARD_MAX_S = 60;
 
 export const DRAMA_VOICE_PRESETS = {

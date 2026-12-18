@@ -201,13 +201,6 @@ export function planFreeformAnims(sc, scene, sceneDomId, opts = {}) {
   return plan;
 }
 
-/** Optional title/kicker for chrome when freeform has no SoftIn fields. */
-export function freeformSceneLabel(scene, sceneId) {
-  if (scene?.title) return String(scene.title);
-  if (scene?.kicker) return String(scene.kicker);
-  return sceneId || 'scene';
-}
-
 export function freeformHtmlHasImg(html) {
   return /<img\b/i.test(String(html || ''));
 }

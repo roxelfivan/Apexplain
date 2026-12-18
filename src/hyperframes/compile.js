@@ -27,7 +27,52 @@ import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
 import { layoutEditRuntimeScript } from './layout-edit.js';
 
-export { resolveVisualMode } from './visual.js';
+function prepareComposition(project, timeline, { log = () => {} } = {}) {
+  const { width, height, theme, safe, type } = createFrameContext(project.video);
+  const fps = timeline.fps || project.video.fps || 30;
+  const duration = timeline.duration;
+  const lang = project.video.lang || 'en';
+  const outDir = path.join(project.paths.build, 'hyperframes');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const gsapSrc = gsapVendorPath();
+  if (!fs.existsSync(gsapSrc)) {
+    throw new Error(`gsap.min.js not found at ${gsapSrc} — run npm install`);
+  }
+  fs.copyFileSync(gsapSrc, path.join(outDir, 'gsap.min.js'));
+  const assetsDir = path.join(outDir, 'assets');
+  copyProjectAssets(project.paths.root, assetsDir, project.scenes);
+  copyTwemojiAssets(assetsDir, project.scenes, log);
+  const chapters = resolveChapters({
+    video: project.video,
+    timeline,
+    storyboard: project.storyboard || '',
+  });
+  const geo = chromeGeometry({ width, height, safe, type });
+  const burnCaptions =
+    project.video.size === '9:16' ||
+    project.video.captions === true ||
+    project.video.captions === 'on' ||
+    (project.video.captions === 'auto' && project.video.size === '9:16');
+  const captionBottom = chapters.enabled
+    ? Math.round(geo.inset || safe.margin * 0.85)
+    : Math.round(safe.margin * 0.15);
+  return {
+    width,
+    height,
+    theme,
+    safe,
+    type,
+    fps,
+    duration,
+    lang,
+    outDir,
+    chapters,
+    geo,
+    burnCaptions,
+    captionBottom,
+  };
+}
 
 /** Estimate free-form content height vs safe area for density + fitZoom. */
 function estimateFreeformFit(sceneId, html, { width, height, safe }) {
@@ -217,39 +262,21 @@ export function compileHyperframesComposition(
 }
 
 function compileCreative(project, timeline, { log, layoutEdit = false }) {
-  const frameCtx = createFrameContext(project.video);
-  const { width, height, theme, safe, type } = frameCtx;
-  const fps = timeline.fps || project.video.fps || 30;
-  const duration = timeline.duration;
-  const lang = project.video.lang || 'en';
-
-  const outDir = path.join(project.paths.build, 'hyperframes');
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.mkdirSync(outDir, { recursive: true });
-
-  const gsapSrc = gsapVendorPath();
-  if (!fs.existsSync(gsapSrc)) {
-    throw new Error(`gsap.min.js not found at ${gsapSrc} — run npm install`);
-  }
-  fs.copyFileSync(gsapSrc, path.join(outDir, 'gsap.min.js'));
-  const assetsDir = path.join(outDir, 'assets');
-  copyProjectAssets(project.paths.root, assetsDir, project.scenes);
-  copyTwemojiAssets(assetsDir, project.scenes, log);
-
-  const chapters = resolveChapters({
-    video: project.video,
-    timeline,
-    storyboard: project.storyboard || '',
-  });
-  const geo = chromeGeometry({ width, height, safe, type });
-  const burnCaptions =
-    project.video.size === '9:16' ||
-    project.video.captions === true ||
-    project.video.captions === 'on' ||
-    (project.video.captions === 'auto' && project.video.size === '9:16');
-  const captionBottom = chapters.enabled
-    ? Math.round(geo.inset || safe.margin * 0.85)
-    : Math.round(safe.margin * 0.15);
+  const {
+    width,
+    height,
+    theme,
+    safe,
+    type,
+    fps,
+    duration,
+    lang,
+    outDir,
+    chapters,
+    geo,
+    burnCaptions,
+    captionBottom,
+  } = prepareComposition(project, timeline, { log });
 
   const sceneHtml = [];
   const animPlan = [];
@@ -634,39 +661,21 @@ ${captionsHtml}
 
 /** Legacy SoftIn slide layouts (opt-in via video.visual="slides"). */
 function compileSlides(project, timeline, { log, layoutEdit = false }) {
-  const frameCtx = createFrameContext(project.video);
-  const { width, height, theme, safe, type } = frameCtx;
-  const fps = timeline.fps || project.video.fps || 30;
-  const duration = timeline.duration;
-  const lang = project.video.lang || 'en';
-
-  const outDir = path.join(project.paths.build, 'hyperframes');
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.mkdirSync(outDir, { recursive: true });
-
-  const gsapSrc = gsapVendorPath();
-  if (!fs.existsSync(gsapSrc)) {
-    throw new Error(`gsap.min.js not found at ${gsapSrc} — run npm install`);
-  }
-  fs.copyFileSync(gsapSrc, path.join(outDir, 'gsap.min.js'));
-  const assetsDir = path.join(outDir, 'assets');
-  copyProjectAssets(project.paths.root, assetsDir, project.scenes);
-  copyTwemojiAssets(assetsDir, project.scenes, log);
-
-  const chapters = resolveChapters({
-    video: project.video,
-    timeline,
-    storyboard: project.storyboard || '',
-  });
-  const geo = chromeGeometry({ width, height, safe, type });
-  const burnCaptions =
-    project.video.size === '9:16' ||
-    project.video.captions === true ||
-    project.video.captions === 'on' ||
-    (project.video.captions === 'auto' && project.video.size === '9:16');
-  const captionBottom = chapters.enabled
-    ? Math.round(geo.inset || safe.margin * 0.85)
-    : Math.round(safe.margin * 0.15);
+  const {
+    width,
+    height,
+    theme,
+    safe,
+    type,
+    fps,
+    duration,
+    lang,
+    outDir,
+    chapters,
+    geo,
+    burnCaptions,
+    captionBottom,
+  } = prepareComposition(project, timeline, { log });
 
   const sceneHtml = [];
   const animPlan = [];

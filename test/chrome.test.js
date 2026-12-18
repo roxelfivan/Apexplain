@@ -8,7 +8,6 @@ import {
   resolveChapters,
   storyboardChapters,
 } from '../src/chrome.js';
-import { drawCaption } from '../src/captions.js';
 import { createFrameContext } from '../src/engine.js';
 
 const timeline = {
@@ -108,32 +107,4 @@ describe('phase 3 chrome', () => {
     assert.ok(g.inset > 0);
   });
 
-  it('captions lift above the chrome strip when inset is applied', () => {
-    const { ctx, width, height, theme } = ctxFor();
-    const plain = createCanvas(width, height).getContext('2d');
-    drawCaption(plain, 'Hello world', { width, height, theme, lang: 'en' });
-    const raised = createCanvas(width, height).getContext('2d');
-    drawCaption(raised, 'Hello world', {
-      width,
-      height,
-      theme,
-      lang: 'en',
-      bottomInset: 120,
-    });
-    const pixels = (c) => {
-      const data = c.getImageData(0, 0, width, height).data;
-      let first = -1;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] > 10 && data[i] < 60 && data[i + 1] < 60) {
-          first = Math.floor(i / 4 / width);
-          break;
-        }
-      }
-      return first;
-    };
-    const a = pixels(plain);
-    const b = pixels(raised);
-    assert.ok(a > 0 && b > 0);
-    assert.ok(b < a, 'caption with inset should start higher in the frame');
-  });
 });

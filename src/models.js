@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { ROOT } from './paths.js';
 
 export const TTS_MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
@@ -151,7 +150,3 @@ function mockTTS() {
   };
 }
 
-/** Resolve package entry for diagnostics. */
-export function packageUrl(name) {
-  return pathToFileURL(path.join(process.cwd(), 'node_modules', name, 'package.json')).href;
-}

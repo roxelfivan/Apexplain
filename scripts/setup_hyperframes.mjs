@@ -9,10 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { CHROME_BUILD_ID } from '../src/hyperframes/paths.js';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BUILD_ID = process.env.APEXPLAIN_CHROME_BUILD || '155.0.8059.39';
+const BUILD_ID = process.env.APEXPLAIN_CHROME_BUILD || CHROME_BUILD_ID;
 
 function platformSpec() {
   const p = process.platform;

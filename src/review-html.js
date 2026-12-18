@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { materializeTwemojiHtmlAssets } from './assets.js';
+import { harvestHtmlSrcs, materializeTwemojiHtmlAssets } from './assets.js';
 import { ApexError } from './errors.js';
 import {
   isFreeformScene,
@@ -16,7 +16,8 @@ import {
   freeformPatternGuidance,
 } from './hyperframes/creative-classes.js';
 import { compileHyperframesComposition } from './hyperframes/compile.js';
-import { llmMaxOutputTokens } from './generate.js';
+import { llmMaxOutputTokens } from './llm/tokens.js';
+import { scenesPayloadForPrompt, useStubLlm } from './hyperframes/freeform-llm.js';
 import { completeChat, llmReady } from './llm/complete.js';
 import { loadLlmSettings } from './llm/config.js';
 import { extractJsonObject, extractReasoning, logModelThinking } from './llm/parse.js';
@@ -43,36 +44,9 @@ export function visibleTextFingerprint(html) {
     .toLowerCase();
 }
 
-/** Collect local ./assets/… and assets/… src values (order-preserving). */
+/** Collect img src values (order-preserving). */
 export function harvestImgSrcs(html) {
-  const out = [];
-  const re = /\bsrc\s*=\s*(['"])([^'"]*)\1/gi;
-  let m;
-  const s = String(html || '');
-  while ((m = re.exec(s))) {
-    const src = String(m[2] || '').trim().replace(/\\/g, '/');
-    if (!src) continue;
-    out.push(src);
-  }
-  return out;
-}
-
-function useStubLlm() {
-  return process.env.APEXPLAIN_LLM === 'mock';
-}
-
-function scenesPayloadForPrompt(scenes) {
-  const out = {};
-  for (const [id, scene] of Object.entries(scenes || {})) {
-    if (!isFreeformScene(scene)) continue;
-    out[id] = {
-      html: scene.html,
-      tweens: Array.isArray(scene.tweens) ? scene.tweens : [],
-      ...(scene.image ? { image: scene.image } : {}),
-      ...(scene.motion && typeof scene.motion === 'object' ? { motion: scene.motion } : {}),
-    };
-  }
-  return out;
+  return harvestHtmlSrcs(html);
 }
 
 /**
