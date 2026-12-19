@@ -4,6 +4,18 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.3 — 2026-12-19
+
+### Added
+- **Offline HyperFrames registry** under `templates/registry/` (Apache-2.0): transitions (`dissolve` / `blur` / `zoom`), caption skins (`pill` / `kinetic` / `editorial` / `karaoke`), lower-third overlays (`lt-clean-bar` / `lt-bold-block`), and chart HTML snippets — wired via `video.json` `transition` / `captionSkin` / `overlays`.
+- `apexplain docs registry` topic; skill + compile hooks so Make stays local (no Studio / live catalog).
+
+### Fixed
+- Review **Apply layout**: freeze flex/grid peers before absolute bake; only bake nodes that were actually moved/resized (ignore authored `left:auto` / `width:100%`) so sibling cards do not vanish or leave empty overflow ghosts.
+
+### Changed
+- Version bump to 0.3.3.
+
 ## 0.3.2 — 2026-12-18
 
 ### Added

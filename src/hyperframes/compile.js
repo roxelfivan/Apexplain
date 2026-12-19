@@ -27,6 +27,11 @@ import { esc, escAttr } from './escape.js';
 import { resolveVisualMode } from './visual.js';
 import { layoutEditRuntimeScript } from './layout-edit.js';
 import { writeNativeHyperframesProject } from './native-project.js';
+import {
+  buildOverlaysLayer,
+  registryCaptionSkinCss,
+  sceneTransitionRuntime,
+} from './registry.js';
 
 function prepareComposition(project, timeline, { log = () => {} } = {}) {
   const { width, height, theme, safe, type } = createFrameContext(project.video);
@@ -50,14 +55,21 @@ function prepareComposition(project, timeline, { log = () => {} } = {}) {
     storyboard: project.storyboard || '',
   });
   const geo = chromeGeometry({ width, height, safe, type });
+  const captionSkin = project.video.captionSkin || 'pill';
   const burnCaptions =
     project.video.size === '9:16' ||
     project.video.captions === true ||
     project.video.captions === 'on' ||
-    (project.video.captions === 'auto' && project.video.size === '9:16');
+    (project.video.captions === 'auto' && project.video.size === '9:16') ||
+    (captionSkin !== 'pill' &&
+      project.video.captions !== false &&
+      project.video.captions !== 'off');
   const captionBottom = chapters.enabled
     ? Math.round(geo.inset || safe.margin * 0.85)
     : Math.round(safe.margin * 0.15);
+  const transitionId = project.video.transition || null;
+  const overlays = project.video.overlays || null;
+  const overlayLayer = buildOverlaysLayer(overlays);
   return {
     width,
     height,
@@ -72,8 +84,30 @@ function prepareComposition(project, timeline, { log = () => {} } = {}) {
     geo,
     burnCaptions,
     captionBottom,
+    captionSkin,
+    transitionId,
+    overlayLayer,
   };
 }
+
+/** Default scene enter/exit (y-slide). Overridden when transitionId is set. */
+const DEFAULT_SCENE_TRANSITION_RUNTIME = `
+document.querySelectorAll('.scene.clip').forEach((el) => {
+  const start = Number(el.dataset.start) || 0;
+  const dur = Number(el.dataset.duration) || 0;
+  const inner = el.querySelector('.scene-inner');
+  if (!inner) return;
+  tl.fromTo(inner, { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: 0.01, ease: 'none' }, start);
+  if (start + dur < DURATION - 1e-6) {
+    tl.fromTo(
+      inner,
+      { autoAlpha: 1, y: 0 },
+      { autoAlpha: 0, y: -16, duration: 0.32, ease: 'power2.in' },
+      start + dur - 0.32,
+    );
+  }
+});
+`;
 
 /** True when scene HTML is mostly absolute-placed (Review / New HTML PPT bake). */
 function isAbsolutePlacedHtml(html) {
@@ -305,6 +339,9 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     geo,
     burnCaptions,
     captionBottom,
+    captionSkin,
+    transitionId,
+    overlayLayer,
   } = prepareComposition(project, timeline, { log });
 
   const sceneHtml = [];
@@ -389,7 +426,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     : '';
 
   const captionsHtml = burnCaptions
-    ? `<div id="captions" class="clip" data-track-kind="captions" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
+    ? `<div id="captions" class="clip" data-track-kind="captions" data-caption-skin="${escAttr(captionSkin)}" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
     : '';
 
   const hyperuiCss = loadHyperuiUtilitiesCss();
@@ -400,14 +437,22 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     theme,
     safeMargin: safe.margin,
   });
+  const skinCss = burnCaptions ? registryCaptionSkinCss(captionSkin) : '';
   const css =
     creativeCss +
+    (overlayLayer.css || '') +
+    skinCss +
     (hyperuiCss
       ? `\n/* HyperUI Tailwind utilities (offline ~/.cache/apexplain/hyperui) */\n${hyperuiCss}\n`
       : '');
   const chapterBands = chapters.enabled
     ? chapters.items.map((c, i) => ({ i, start: c.start, end: c.end }))
     : [];
+  const sceneXformRuntime =
+    sceneTransitionRuntime(transitionId) || DEFAULT_SCENE_TRANSITION_RUNTIME;
+  if (transitionId) log(`hyperframes: transition=${transitionId}`);
+  if (overlayLayer.html) log(`hyperframes: overlays=${project.video.overlays.length}`);
+  if (burnCaptions && captionSkin !== 'pill') log(`hyperframes: captionSkin=${captionSkin}`);
 
   const runtime = `
 const DURATION = ${JSON.stringify(duration)};
@@ -459,21 +504,7 @@ function showClipsAt(t) {
     el.style.opacity = on ? '1' : '0';
   });
 }
-document.querySelectorAll('.scene.clip').forEach((el) => {
-  const start = Number(el.dataset.start) || 0;
-  const dur = Number(el.dataset.duration) || 0;
-  const inner = el.querySelector('.scene-inner');
-  if (!inner) return;
-  tl.fromTo(inner, { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: 0.01, ease: 'none' }, start);
-  if (start + dur < DURATION - 1e-6) {
-    tl.fromTo(
-      inner,
-      { autoAlpha: 1, y: 0 },
-      { autoAlpha: 0, y: -16, duration: 0.32, ease: 'power2.in' },
-      start + dur - 0.32,
-    );
-  }
-});
+${sceneXformRuntime}
 tl.eventCallback('onUpdate', function () { showClipsAt(this.time()); });
 
 // First scene: keep hero visible at t=0 for social thumbnail
@@ -614,6 +645,7 @@ if (CHAPTERS.length && labels.length) {
   }
 }
 
+${overlayLayer.runtime || ''}
 const pill = document.getElementById('caption-pill');
 if (pill && CAPTIONS.length) {
   for (const c of CAPTIONS) {
@@ -651,6 +683,7 @@ window.addEventListener('message', (ev) => {
 ${layoutEdit ? layoutEditRuntimeScript() : ''}
 `
 
+  const overlaysHtml = overlayLayer.html || '';
   const html = `<!DOCTYPE html>
 <html lang="${escAttr(lang)}" data-resolution="${width >= height ? 'landscape' : 'portrait'}">
 <head>
@@ -671,6 +704,7 @@ ${layoutEdit ? layoutEditRuntimeScript() : ''}
 ${sceneHtml.join('\n')}
 ${chromeHtml}
 ${captionsHtml}
+${overlaysHtml}
   </div>
   <script src="./gsap.min.js"><\/script>
   <script>${runtime}<\/script>
@@ -707,6 +741,8 @@ ${captionsHtml}
     fps,
     chapters,
     burnCaptions,
+    captionSkin,
+    transitionId,
     visual: 'creative',
   };
 }
@@ -727,6 +763,9 @@ function compileSlides(project, timeline, { log, layoutEdit = false }) {
     geo,
     burnCaptions,
     captionBottom,
+    captionSkin,
+    transitionId,
+    overlayLayer,
   } = prepareComposition(project, timeline, { log });
 
   const sceneHtml = [];
@@ -796,16 +835,18 @@ ${body}
     : '';
 
   const captionsHtml = burnCaptions
-    ? `<div id="captions" class="clip" data-track-kind="captions" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
+    ? `<div id="captions" class="clip" data-track-kind="captions" data-caption-skin="${escAttr(captionSkin)}" data-start="0" data-duration="${duration}" data-track-index="1" style="bottom:${captionBottom + (chapters.enabled ? Math.round(safe.margin * 0.7) : 0)}px"><div class="caption-pill" id="caption-pill"></div></div>`
     : '';
 
-  const css = compositionCss(theme, {
+  const baseCss = compositionCss(theme, {
     width,
     height,
     safeMargin: safe.margin,
     type: project.video.size || '16:9',
     lang,
   });
+  const skinCss = burnCaptions ? registryCaptionSkinCss(captionSkin) : '';
+  const css = baseCss + (overlayLayer.css || '') + skinCss;
 
   const chapterBands = chapters.enabled
     ? chapters.items.map((c, i) => ({ i, start: c.start, end: c.end }))
@@ -863,6 +904,7 @@ if (CHAPTERS.length && labels.length) {
   }
 }
 
+${overlayLayer.runtime || ''}
 const pill = document.getElementById('caption-pill');
 if (pill && CAPTIONS.length) {
   for (const c of CAPTIONS) {
@@ -897,6 +939,7 @@ window.addEventListener('message', (ev) => {
 ${layoutEdit ? layoutEditRuntimeScript() : ''}
 `;
 
+  const overlaysHtml = overlayLayer.html || '';
   const html = `<!DOCTYPE html>
 <html lang="${escAttr(lang)}">
 <head>
@@ -915,6 +958,7 @@ ${layoutEdit ? layoutEditRuntimeScript() : ''}
 ${sceneHtml.join('\n')}
 ${chromeHtml}
 ${captionsHtml}
+${overlaysHtml}
   </div>
   <script src="./gsap.min.js"><\/script>
   <script>${runtime}<\/script>

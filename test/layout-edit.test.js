@@ -268,8 +268,16 @@ describe('layout-edit helpers', () => {
     assert.match(src, /scrollHeight/);
     assert.match(src, /end\('move'/);
     assert.match(src, /function hasBoxLayoutStyles\(/);
+    assert.match(src, /function needsAbsoluteBake\(/);
+    assert.match(src, /function meaningfulInset\(/);
+    assert.match(src, /function isPixelLength\(/);
+    assert.match(src, /needsAbsoluteBake\(el\)/);
+    assert.match(src, /width:100%/);
     assert.match(src, /hasBoxLayoutStyles\(n\)\) clearGsapTransform\(n\)/);
     assert.match(src, /Structure stays intact/);
+    // Dragging a grid/flex card must freeze siblings first (bottom row must not reflow away).
+    assert.match(src, /freezeFlexGridPeers\(el, inner\)/);
+    assert.match(src, /Freeze flex\/grid siblings BEFORE this node leaves flow/);
     // Scene switch must hide inactive clips and scrub child visibility (no Close leak).
     assert.match(src, /function hideInactiveSceneClip\(/);
     assert.match(src, /removeProperty\('visibility'\)/);

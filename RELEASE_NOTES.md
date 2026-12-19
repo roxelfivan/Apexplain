@@ -296,3 +296,12 @@ Chronological history from the first public cut to the current release. For a ne
 - Make writes native `compositions/<id>.html` + `index.native.html` beside the flattened capture index; clip contract (no `autoAlpha` on `.clip`); Autogenerate teaches the HyperFrames work loop while **`script.md` stays the VO source**.
 - **Apply layout** keeps the DOM — only size/position(/color) styles merge in; absolute bake stops flex/GSAP jumps on reload.
 - **New HTML** is a PPT move/resize pass (same words/images); viewer rebuilds from `new-html-scenes.json`; absolute slides skip density packing.
+
+---
+
+## 0.3.3 — 2026-12-19
+
+**Offline registry + safer Apply bake**
+
+- Vendored HyperFrames registry pack: scene transitions, caption skins, lower-thirds, and chart snippets — configure in `video.json`; docs via `apexplain docs registry`. Free and local (no Studio credits).
+- **Apply layout** freezes flex/grid siblings and only absolute-bakes moved/resized nodes, so card rows stay intact after drag.

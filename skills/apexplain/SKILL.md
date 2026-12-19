@@ -37,11 +37,32 @@ In a checkout: `node bin/apexplain.js …`.
 
 ## Files
 
-- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below), optional **`music`** `{ "file":"assets/bed.mp3", "volume":0.6, "loop":true, "duck":0.35 }` (UI **Music** tab; loops under VO). Creative pop/whoosh SFX are off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable)
+- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below), optional **`music`** `{ "file":"assets/bed.mp3", "volume":0.6, "loop":true, "duck":0.35 }` (UI **Music** tab; loops under VO). Optional offline registry: **`transition`** `dissolve`|`blur`|`zoom`, **`captionSkin`** `pill`|`kinetic`|`editorial`|`karaoke`, **`overlays`** lower-thirds (see Registry). Creative pop/whoosh SFX are off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable)
 - `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. Optional `## instruction` block (before `## open`) holds casting/director notes for the Autogenerate AI only — not a scene and never copied into `script.md` / `scenes.json`. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them). Used by **Make video**.
 - `exact-speech.md` — optional; same format as `script.md`. Autogenerate fills from storyboard exact wording + emotions/pauses. **Export WAV** can adopt this instead of `script.md`.
 - `scenes.json` — **visual beat content** keyed by scene id. Creative HyperFrames authors free-form `"html"` + declarative `"tweens"` (Make compiles to clips + GSAP). SoftIn `"layout"` remains for `"visual":"slides"` only. UI **Review Free-form HTML** previews every screen: drag blocks to move, +/- to resize, **Apply layout** writes inline `left`/`top`/`font-size`/`width` into scene `html`; optional LLM comments also rewrite formatting into `scenes.json` (Make uses the updated HTML).
+
+## Registry (offline HyperFrames pack)
+
+Vendored under `templates/registry/` (Apache-2.0 HyperFrames source). **Free, local, unlimited** — no Studio account or credits. Make never hits the live catalog.
+
+```json
+"transition": "dissolve",
+"captionSkin": "kinetic",
+"captions": true,
+"overlays": [
+  { "id": "lt-clean-bar", "name": "Apexplain", "role": "Local explainer", "start": 0.4, "dur": 3.2 }
+]
+```
+
+| Field | Values | Notes |
+| --- | --- | --- |
+| `transition` | `dissolve` \| `blur` \| `zoom` \| omit | Scene enter/exit for **creative** visual; omit keeps default y-slide |
+| `captionSkin` | `pill` (default) \| `kinetic` \| `editorial` \| `karaoke` | Styles burned-in captions from **TTS sentence cues**. Non-`pill` enables burn when captions are not explicitly off |
+| `overlays` | `lt-clean-bar` \| `lt-bold-block` | Timed lower-thirds; `start`/`dur` in seconds |
+
+Chart HTML snippets (`animated-bar-chart`, `data-chart`) live in `templates/registry/charts/` — paste into scene `html` when needed. Docs: `apexplain docs registry`. **Do not** route Autogenerate through HyperFrames Studio or OpenCut.
 
 ## Chrome (optional)
 

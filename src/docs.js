@@ -3,7 +3,54 @@ import path from 'node:path';
 import { ApexError } from './errors.js';
 import { freeformPatternsDocBody } from './hyperframes/creative-classes.js';
 import { hyperuiDocsBody } from './hyperui.js';
+import { listRegistryIds, loadRegistryManifest } from './hyperframes/registry.js';
 import { DOCS_DIR, ROOT } from './paths.js';
+
+function registryDocsBody() {
+  const m = loadRegistryManifest();
+  const byKind = (kind) => listRegistryIds({ kind }).join(', ') || '(none)';
+  return `# Offline HyperFrames registry
+
+Apexplain vendors a curated subset of the HyperFrames registry (Apache-2.0) under \`templates/registry/\`.
+Render stays **local and unlimited** — no Studio, credits, or live catalog.
+
+## video.json
+
+\`\`\`json
+{
+  "transition": "dissolve",
+  "captionSkin": "kinetic",
+  "captions": true,
+  "overlays": [
+    { "id": "lt-clean-bar", "name": "Title", "role": "Role", "start": 0.5, "dur": 3 }
+  ]
+}
+\`\`\`
+
+| Field | Values |
+| --- | --- |
+| \`transition\` | \`dissolve\`, \`blur\`, \`zoom\` (creative scene enter/exit) |
+| \`captionSkin\` | \`pill\`, \`kinetic\`, \`editorial\`, \`karaoke\` (TTS-timed burn captions) |
+| \`overlays[].id\` | ${byKind('overlay')} |
+
+## Pack contents (manifest v${m.version || 1})
+
+| Kind | Ids |
+| --- | --- |
+| overlay | ${byKind('overlay')} |
+| caption | ${byKind('caption')} |
+| transition | ${byKind('transition')} |
+| chart | ${byKind('chart')} |
+
+Chart files are paste-into-\`html\` snippets under \`templates/registry/charts/\`.
+Source attribution: \`templates/registry/NOTICE.md\`.
+
+## Out of scope
+
+- HyperFrames Studio / Pro / credits / HeyGen generate
+- OpenCut timeline NLE (separate CapCut-style editor — do not merge)
+`;
+}
 
 const TOPICS = {
   plan: {
@@ -26,6 +73,13 @@ const TOPICS = {
     summary: 'Offline HyperUI library (full Tailwind component catalog)',
     get inline() {
       return hyperuiDocsBody();
+    },
+  },
+  registry: {
+    file: null,
+    summary: 'Offline HyperFrames registry: overlays, transitions, caption skins, charts',
+    get inline() {
+      return registryDocsBody();
     },
   },
   overview: {

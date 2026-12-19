@@ -10,6 +10,7 @@ import { projectPaths } from './paths.js';
 import { parseScript } from './script.js';
 import { crossCheck, ensureScenesMatchScript, validateScenes } from './scenes.js';
 import { defaultVoiceForLang, KOKORO_VOICES } from './tts/config.js';
+import { validateRegistryVideoFields } from './hyperframes/registry.js';
 
 const SIZES = new Set(['16:9', '9:16']);
 const THEMES = new Set(['studio', 'dark']);
@@ -192,6 +193,7 @@ function validateVideo(video) {
     if (!Object.keys(speakers).length) speakers = null;
   }
   const music = validateMusic(video.music);
+  const registry = validateRegistryVideoFields(video);
   return {
     title: typeof video.title === 'string' ? video.title : null,
     lang,
@@ -211,6 +213,12 @@ function validateVideo(video) {
     paragraphGap: Number.isFinite(video.paragraphGap) ? video.paragraphGap : 0.55,
     targetSeconds,
     captions: video.captions ?? 'auto',
+    /** Offline registry caption look: pill | kinetic | editorial | karaoke */
+    captionSkin: registry.captionSkin,
+    /** Offline registry scene transition id, or null */
+    transition: registry.transition,
+    /** Lower-third overlays from templates/registry */
+    overlays: registry.overlays,
     /** Phase 3 chrome: opt-in progress strip + chapter labels. */
     progress: video.progress === true,
     chapters,

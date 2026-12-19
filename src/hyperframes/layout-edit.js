@@ -970,6 +970,10 @@ export function layoutEditRuntimeScript() {
   /** Clear GSAP transform then compensate with relative left/top so the visual box stays put. */
   function prepareForTransformEdit(el) {
     if (!el) return;
+    // Freeze flex/grid siblings BEFORE this node leaves flow — otherwise the
+    // row reflows and cards "below" vanish the moment we go absolute.
+    var inner = activeInner();
+    if (inner) freezeFlexGridPeers(el, inner);
     var before = visRect(el);
     clearGsapTransform(el);
     ensureMovable(el);
@@ -1297,10 +1301,12 @@ export function layoutEditRuntimeScript() {
   }
 
   /**
-   * Convert relative/static boxes that have left/top/width/height into absolute
+   * Convert relative/static boxes that were actually moved/resized into absolute
    * using the live visual rect. Do NOT remasure elements that are already
    * position:absolute — remapping under documentElement.zoom rewrites left/top
    * and causes a visible jump the moment Apply export runs.
+   * Do NOT bake every authored width:100% / left:auto child — that detached
+   * in-flow text from parent cards and left empty boxes with overflow ghosts.
    */
   function bakeEditedNodesAbsolute() {
     var inner = activeInner();
@@ -1308,7 +1314,7 @@ export function layoutEditRuntimeScript() {
     var snaps = [];
     inner.querySelectorAll('*').forEach(function (el) {
       if (el === inner) return;
-      if (!hasBoxLayoutStyles(el) && el.getAttribute('data-apexplain-edit-pinned') !== '1') return;
+      if (!needsAbsoluteBake(el)) return;
       clearGsapTransform(el);
       var pos = String(el.style.position || window.getComputedStyle(el).position || '').toLowerCase();
       // Already absolute with an authored box — keep left/top/width/height as dragged.
@@ -1320,6 +1326,8 @@ export function layoutEditRuntimeScript() {
         el.style.boxSizing = 'border-box';
         return;
       }
+      // About to leave flex/grid flow — freeze peers so the rest of the row stays put.
+      freezeFlexGridPeers(el, inner);
       var cb = el.parentElement;
       while (cb && cb !== inner && window.getComputedStyle(cb).position === 'static') {
         cb = cb.parentElement;
@@ -1471,11 +1479,38 @@ export function layoutEditRuntimeScript() {
     return out.join('; ');
   }
 
-  /** Box layout inline styles (move/resize) — used to clear GSAP on reload. */
+  /** True for non-auto inset values written by a drag (not authored left:auto). */
+  function meaningfulInset(v) {
+    v = String(v || '').trim().toLowerCase();
+    return !!v && v !== 'auto' && v !== 'initial' && v !== 'inherit' && v !== 'unset';
+  }
+
+  /** True for explicit px sizes from resize (ignores width:100% / height:auto). */
+  function isPixelLength(v) {
+    return /^\\d+(\\.\\d+)?px$/i.test(String(v || '').trim());
+  }
+
+  /**
+   * Box layout that was actually moved/resized — used to clear GSAP on reload.
+   * Authored left:auto / width:100% / height:auto must NOT match (those are
+   * structural free-form defaults, not editor offsets).
+   */
   function hasBoxLayoutStyles(el) {
     if (!el || !el.style) return false;
     var st = el.style;
-    return !!(st.left || st.top || st.width || st.height);
+    return (
+      meaningfulInset(st.left) ||
+      meaningfulInset(st.top) ||
+      isPixelLength(st.width) ||
+      isPixelLength(st.height)
+    );
+  }
+
+  /** Pin/moved/resized nodes that should bake to absolute on Apply / drag-end. */
+  function needsAbsoluteBake(el) {
+    if (!el) return false;
+    if (el.getAttribute('data-apexplain-edit-pinned') === '1') return true;
+    return hasBoxLayoutStyles(el);
   }
 
   /**

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "source": "heygen-com/hyperframes registry (Apache-2.0)",
+  "items": {
+    "lt-clean-bar": {
+      "kind": "overlay",
+      "title": "Lower Third — Clean Bar",
+      "path": "overlays/lt-clean-bar.html",
+      "meta": "overlays/lt-clean-bar.json"
+    },
+    "lt-bold-block": {
+      "kind": "overlay",
+      "title": "Lower Third — Bold Block",
+      "path": "overlays/lt-bold-block.html",
+      "meta": "overlays/lt-bold-block.json"
+    },
+    "caption-pill-karaoke": {
+      "kind": "caption",
+      "title": "Pill Karaoke",
+      "skin": "karaoke",
+      "path": "captions/caption-pill-karaoke.html",
+      "meta": "captions/caption-pill-karaoke.json"
+    },
+    "caption-editorial-emphasis": {
+      "kind": "caption",
+      "title": "Editorial Emphasis",
+      "skin": "editorial",
+      "path": "captions/caption-editorial-emphasis.html",
+      "meta": "captions/caption-editorial-emphasis.json"
+    },
+    "caption-kinetic-slam": {
+      "kind": "caption",
+      "title": "Kinetic Slam",
+      "skin": "kinetic",
+      "path": "captions/caption-kinetic-slam.html",
+      "meta": "captions/caption-kinetic-slam.json"
+    },
+    "transitions-dissolve": {
+      "kind": "transition",
+      "title": "Dissolve",
+      "alias": "dissolve",
+      "path": "transitions/transitions-dissolve.html",
+      "meta": "transitions/transitions-dissolve.json"
+    },
+    "transitions-blur": {
+      "kind": "transition",
+      "title": "Blur",
+      "alias": "blur",
+      "path": "transitions/transitions-blur.html",
+      "meta": "transitions/transitions-blur.json"
+    },
+    "cinematic-zoom": {
+      "kind": "transition",
+      "title": "Cinematic Zoom",
+      "alias": "zoom",
+      "path": "transitions/cinematic-zoom.html",
+      "meta": "transitions/cinematic-zoom.json"
+    },
+    "data-chart": {
+      "kind": "chart",
+      "title": "Data Chart",
+      "path": "charts/data-chart.html",
+      "meta": "charts/data-chart.json"
+    },
+    "animated-bar-chart": {
+      "kind": "chart",
+      "title": "Animated Bar Chart",
+      "path": "charts/animated-bar-chart.html",
+      "meta": "charts/animated-bar-chart.json"
+    }
+  }
+}
