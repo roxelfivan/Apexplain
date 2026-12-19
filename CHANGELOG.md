@@ -4,6 +4,16 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.7 — 2026-12-19
+
+### Fixed
+- **Quote text no longer clips stacked lines.** `.quote-text` / `.quote-attr` stay `overflow: visible` on Make, so a packed 100px quote box no longer slices the second line in half.
+- **New HTML** no longer forces `overflow: hidden` on quote blocks.
+- **Review layout editor** freezes every sibling before a move, corner resize, or +/- step (block containers included), so untouched objects do not jump. Font +/- drops the stale fixed height so the box grows with the type size.
+
+### Changed
+- Version bump to 0.3.7.
+
 ## 0.3.6 — 2026-12-19
 
 ### Fixed

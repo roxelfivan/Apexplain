@@ -332,3 +332,12 @@ Chronological history from the first public cut to the current release. For a ne
 
 - Scene rows and cards no longer clip their own text — only the stage clips, so a packed or edited headline is not sliced in half on Make.
 - Absolute boxes are clamped inside their containing block / safe area, and **New HTML** packs rows to their authored content height.
+
+---
+
+## 0.3.7 — 2026-12-19
+
+**Quote unclip + stable layout edits**
+
+- Packed quote boxes no longer slice stacked lines on Make; **New HTML** leaves quote overflow visible.
+- Review move / resize / +/- freezes sibling objects so only the selected box changes.

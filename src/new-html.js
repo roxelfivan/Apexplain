@@ -725,6 +725,9 @@ export function packPptLayoutHtml(html, stageInput = {}) {
       map.gap = map.gap || '16px';
     }
     if (hasClass(el, 'flow-row')) map.overflow = 'visible';
+    // Quote blocks hold several stacked lines; a 100px guess used to clip the
+    // second line in half on Make.
+    if (hasClass(el, 'quote-text') || hasClass(el, 'quote-attr')) map.overflow = 'visible';
     writeStyleMap(el, map);
 
     if (hasClass(el, 'chip-row')) {

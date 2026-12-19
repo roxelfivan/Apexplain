@@ -2,7 +2,7 @@
 
 Agent-run explainer videos with a tiny skill and declarative scenes. Coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.3.6** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Master catalog Autogenerate, offline registry transitions/captions/overlays, **video.json** caption styling, safe free-form layout (no clipped scene text), Music, multi-scene Review layout editing, packed New HTML PPT layout, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
+**v0.3.7** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Master catalog Autogenerate, offline registry transitions/captions/overlays, **video.json** caption styling, unclipped quote text, stable Review layout edits, Music, packed New HTML PPT layout, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
 
 | Doc | Link |
 |-----|------|

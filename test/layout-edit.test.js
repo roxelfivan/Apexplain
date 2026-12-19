@@ -277,7 +277,15 @@ describe('layout-edit helpers', () => {
     assert.match(src, /Structure stays intact/);
     // Dragging a grid/flex card must freeze siblings first (bottom row must not reflow away).
     assert.match(src, /freezeFlexGridPeers\(el, inner\)/);
-    assert.match(src, /Freeze flex\/grid siblings BEFORE this node leaves flow/);
+    assert.match(src, /Freeze every sibling BEFORE this node moves\/resizes/);
+    // Freeze applies to block containers too, not just flex/grid (no display gate).
+    assert.match(src, /Applies to flex, grid AND block containers/);
+    // Corner resize fixes every other object at start, before unlockBoxSize can reflow.
+    assert.match(src, /Temporarily fix every other object before this box is unlocked\/moved/);
+    // +/- steps freeze everything first; the font branch then drops fixed height so
+    // the box reflows with its type size while peers stay pinned.
+    assert.match(src, /Temporarily fix every object \(peers AND this node at its current box\)/);
+    assert.match(src, /el\.style\.removeProperty\('height'\)/);
     // Scene switch must hide inactive clips and scrub child visibility (no Close leak).
     assert.match(src, /function hideInactiveSceneClip\(/);
     assert.match(src, /removeProperty\('visibility'\)/);

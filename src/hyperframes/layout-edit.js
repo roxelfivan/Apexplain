@@ -970,8 +970,8 @@ export function layoutEditRuntimeScript() {
   /** Clear GSAP transform then compensate with relative left/top so the visual box stays put. */
   function prepareForTransformEdit(el) {
     if (!el) return;
-    // Freeze flex/grid siblings BEFORE this node leaves flow — otherwise the
-    // row reflows and cards "below" vanish the moment we go absolute.
+    // Freeze every sibling BEFORE this node moves/resizes — otherwise the row
+    // reflows and cards "below" vanish or jump the moment we go absolute.
     var inner = activeInner();
     if (inner) freezeFlexGridPeers(el, inner);
     var before = visRect(el);
@@ -1190,17 +1190,17 @@ export function layoutEditRuntimeScript() {
   }
 
   /**
-   * Before taking one flex/grid child out of flow, freeze every sibling at its
-   * current visual box — otherwise selecting one card makes the row reflow/resize.
-   * Also lock the parent size: absolute children no longer contribute to flex height,
-   * so an unlocked parent collapses to 0 and clips/hides the selection.
+   * Before one node moves/resizes, freeze every sibling at its current visual box —
+   * otherwise the container reflows and objects the user did not touch jump in
+   * size/position. Applies to flex, grid AND block containers: any sibling reflow
+   * would shift other objects. Also lock the parent size: absolute children no
+   * longer contribute to flow height, so an unlocked parent collapses to 0 and
+   * clips/hides the selection.
    */
   function freezeFlexGridPeers(el, inner) {
     var parent = el && el.parentElement;
     if (!parent || !inner || !inner.contains(parent)) return;
     if (parent.getAttribute('data-apexplain-edit-frozen') === '1') return;
-    var disp = window.getComputedStyle(parent).display || '';
-    if (disp.indexOf('flex') < 0 && disp.indexOf('grid') < 0) return;
     parent.setAttribute('data-apexplain-edit-frozen', '1');
     var pcs = window.getComputedStyle(parent);
     if (pcs.position === 'static') parent.style.position = 'relative';
@@ -1371,6 +1371,11 @@ export function layoutEditRuntimeScript() {
     if (!el || EDIT.sel.length !== 1) {
       return;
     }
+    // Temporarily fix every object (peers AND this node at its current box) so a
+    // +/- step changes only this one — nothing else jumps. The font branch drops
+    // the fixed height afterwards so the box can still reflow with its type size.
+    var inner = activeInner();
+    if (inner) freezeFlexGridPeers(el, inner);
     op('size', function () {
       var tag = (el.tagName || '').toLowerCase();
       var isImg = tag === 'img' || el.classList.contains('asset-img') || el.classList.contains('emoji');
@@ -1399,6 +1404,9 @@ export function layoutEditRuntimeScript() {
         var fs = parseFloat(el.style.fontSize) || parseFloat(cs.fontSize) || 24;
         var nextFs = Math.min(120, Math.max(12, Math.round(fs * (1 + 0.1 * direction) * 10) / 10));
         el.style.fontSize = nextFs + 'px';
+        // Height follows the new type size (width stays) so the box grows down
+        // instead of clipping — peers above/below stay pinned.
+        el.style.removeProperty('height');
       }
     }, [el]);
     emitSelection();
@@ -1584,6 +1592,9 @@ export function layoutEditRuntimeScript() {
     var el = primaryEl();
     var inner = activeInner();
     if (!el || EDIT.sel.length !== 1 || !inner) return;
+    // Temporarily fix every other object before this box is unlocked/moved:
+    // resizing one object must not reflow or shift any sibling.
+    freezeFlexGridPeers(el, inner);
     ensureMovable(el);
     unlockBoxSize(el);
     var r = visRect(el);

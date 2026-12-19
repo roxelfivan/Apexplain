@@ -368,7 +368,10 @@ html, body {
 .scene-inner .panel,
 .scene-inner .panel > *,
 .scene-inner .card,
-.scene-inner .card > * { overflow: visible !important; }
+.scene-inner .card > *,
+.scene-inner .quote-text,
+.scene-inner .quote-text > *,
+.scene-inner .quote-attr { overflow: visible !important; }
 .step-col {
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
   gap: ${s.gap}px; max-width: ${s.stepColMax}px;
@@ -428,6 +431,7 @@ html, body {
 .quote-text {
   font-size: clamp(${s.quoteMin}px, ${s.quote}px, ${s.quoteMax}px);
   font-weight: 700; line-height: 1.25; max-width: ${s.quoteMaxW}px; width: 100%; margin: 0 auto;
+  overflow: visible;
 }
 .quote-attr { margin-top: ${s.gap}px; font-size: ${s.quoteAttr}px; color: var(--muted); }
 .tl {

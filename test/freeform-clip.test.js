@@ -14,6 +14,7 @@ describe('free-form scene clipping', () => {
     const css = creativeCompositionCss({ width: 1920, height: 1080, theme: 'studio' });
     assert.match(css, /\.scene-inner \.split,[^}]*overflow: visible !important;/s);
     assert.match(css, /\.scene-inner \.panel,[^}]*overflow: visible !important;/s);
+    assert.match(css, /\.scene-inner \.quote-text,[^}]*overflow: visible !important;/s);
     // The theme must not reintroduce a clip on rows.
     assert.doesNotMatch(css, /\.split \{[^}]*overflow: hidden;/s);
     assert.doesNotMatch(css, /\.split > \* \{[^}]*overflow: hidden;/s);
