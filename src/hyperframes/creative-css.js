@@ -322,7 +322,7 @@ html, body {
 .split {
   display: flex; gap: ${s.gapLg}px; justify-content: space-between; align-items: flex-start;
   flex-wrap: nowrap; width: 100%; max-width: 100%; text-align: left;
-  min-height: 0; min-width: 0; overflow: hidden;
+  min-height: 0; min-width: 0; overflow: visible;
 }
 /* Anonymous split columns from Autogenerate (<div class="split"><div>…</div><div>…</div>). */
 .split > * {
@@ -333,7 +333,7 @@ html, body {
   flex-direction: column;
   gap: ${s.gap}px;
   align-items: stretch;
-  overflow: hidden;
+  overflow: visible;
 }
 .split-col {
   flex: 1 1 0; min-width: ${s.splitMin}px; max-width: ${s.splitMax}px;
@@ -347,6 +347,28 @@ html, body {
   overflow-wrap: anywhere;
 }
 .split-col p { font-size: ${s.body}px; font-weight: 600; line-height: 1.35; }
+/* Scene content boxes must never hide their own content.
+   The New HTML PPT pack and Apply layout write absolute px boxes with
+   overflow:hidden; when a child (headline, step, badge) is taller or wider
+   than that stale box the text is sliced away — Make showed a half-cut
+   headline while the Review preview looked fine (edit mode forces
+   overflow:visible). Only the stage (.scene / .scene-inner) clips.
+   !important so the inline overflow:hidden of a packed box cannot win. */
+.scene-inner .split,
+.scene-inner .split > *,
+.scene-inner .card-row,
+.scene-inner .card-row > *,
+.scene-inner .flow-row,
+.scene-inner .flow-row > *,
+.scene-inner .gap-row,
+.scene-inner .gap-row > *,
+.scene-inner .chip-row,
+.scene-inner .step-col,
+.scene-inner .step-col > *,
+.scene-inner .panel,
+.scene-inner .panel > *,
+.scene-inner .card,
+.scene-inner .card > * { overflow: visible !important; }
 .step-col {
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
   gap: ${s.gap}px; max-width: ${s.stepColMax}px;

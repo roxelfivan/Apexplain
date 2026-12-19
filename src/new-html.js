@@ -277,6 +277,26 @@ function layoutRank(el) {
   return 4;
 }
 
+/**
+ * Tallest authored child box of a row/card container.
+ * Autogenerate authors panels/cards/steps with explicit px heights, so the
+ * fixed guesses below (208px for .split) are far too small: the packed box
+ * clipped the row and sliced the headline in half on Make.
+ */
+function authoredChildHeight(el) {
+  let max = 0;
+  for (const kid of Array.from(el?.children || [])) {
+    const map = styleMapOf(kid);
+    for (const key of ['height', 'min-height']) {
+      const m = /^(-?\d+(?:\.\d+)?)px$/i.exec(String(map[key] || '').trim());
+      if (!m) continue;
+      const v = Number(m[1]);
+      if (Number.isFinite(v) && v > max) max = v;
+    }
+  }
+  return max;
+}
+
 function estimateBlockHeight(el, type) {
   if (isTopLevelMedia(el)) return 148;
   if (hasClass(el, 'kicker')) return 48;
@@ -287,24 +307,24 @@ function estimateBlockHeight(el, type) {
     const n = el.querySelectorAll('.chip, .badge').length || 1;
     return n > 4 ? 128 : 92;
   }
-  if (hasClass(el, 'card-row')) return 188;
-  if (hasClass(el, 'gap-row')) return 112;
+  if (hasClass(el, 'card-row')) return Math.max(188, authoredChildHeight(el));
+  if (hasClass(el, 'gap-row')) return Math.max(112, authoredChildHeight(el));
   if (hasClass(el, 'step-col')) {
     const n = Math.max(1, el.querySelectorAll('.step-item').length);
-    return n * 112 + 8;
+    return Math.max(n * 112 + 8, authoredChildHeight(el));
   }
   if (hasClass(el, 'tl')) {
     const n = Math.max(1, el.querySelectorAll('.tl-item').length);
     return n * 112 + 8;
   }
-  if (hasClass(el, 'split')) return 208;
+  if (hasClass(el, 'split')) return Math.max(208, authoredChildHeight(el));
   if (hasClass(el, 'flow-row')) {
     return flowRowContentHeight(el);
   }
   if (hasClass(el, 'panel')) {
     if (el.querySelector('.quote-attr')) return 196;
     if (hasClass(el, 'quote-text') || el.querySelector('.quote-text')) return 168;
-    return 120;
+    return Math.max(120, authoredChildHeight(el));
   }
   if (hasClass(el, 'callout') || hasClass(el, 'warn') || hasClass(el, 'alert')) return 76;
   if (hasClass(el, 'quote-text')) return 100;
@@ -319,14 +339,20 @@ function minBlockHeight(el) {
   if (hasClass(el, 'headline') || hasClass(el, 'big-num')) return 88;
   if (hasClass(el, 'sub')) return 52;
   if (hasClass(el, 'step-col')) {
-    return Math.max(1, el.querySelectorAll('.step-item').length) * 104;
+    return Math.max(
+      Math.max(1, el.querySelectorAll('.step-item').length) * 104,
+      authoredChildHeight(el),
+    );
   }
   if (hasClass(el, 'tl')) {
     return Math.max(1, el.querySelectorAll('.tl-item').length) * 100;
   }
   if (hasClass(el, 'flow-row')) return Math.max(220, flowRowContentHeight(el) - 40);
-  if (hasClass(el, 'card-row') || hasClass(el, 'split')) return 140;
-  if (hasClass(el, 'chip-row') || hasClass(el, 'gap-row')) return 72;
+  if (hasClass(el, 'card-row') || hasClass(el, 'split')) {
+    return Math.max(140, authoredChildHeight(el));
+  }
+  if (hasClass(el, 'chip-row')) return 72;
+  if (hasClass(el, 'gap-row')) return Math.max(72, authoredChildHeight(el));
   if (hasClass(el, 'panel') && el.querySelector('.quote-text, .quote-attr')) return 140;
   if (hasClass(el, 'callout') || hasClass(el, 'warn') || hasClass(el, 'alert') || hasClass(el, 'panel')) {
     return 64;
@@ -680,6 +706,9 @@ export function packPptLayoutHtml(html, stageInput = {}) {
       map['justify-content'] =
         map['justify-content'] || (hasClass(el, 'chip-row') ? 'center' : 'space-between');
       map.gap = map.gap || (hasClass(el, 'chip-row') ? '16px' : '28px');
+      // Rows hold cards/panels with their own boxes — clipping the row cuts
+      // whole cards (and their text) instead of trimming one box.
+      map.overflow = 'visible';
     }
     if (hasClass(el, 'step-col') || hasClass(el, 'tl')) {
       map.display = map.display || 'flex';
@@ -695,6 +724,7 @@ export function packPptLayoutHtml(html, stageInput = {}) {
       map['align-items'] = 'stretch';
       map.gap = map.gap || '16px';
     }
+    if (hasClass(el, 'flow-row')) map.overflow = 'visible';
     writeStyleMap(el, map);
 
     if (hasClass(el, 'chip-row')) {

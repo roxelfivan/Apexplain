@@ -358,7 +358,11 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     let fitZoom = 1;
     if (isFreeformScene(layout)) {
       freeformCount += 1;
-      body = wrapFreeformBody(layout.html, { sceneId: sc.id, image: layout.image });
+      body = wrapFreeformBody(layout.html, {
+        sceneId: sc.id,
+        image: layout.image,
+        safeWidth: safe.w,
+      });
       const fit = estimateFreeformFit(sc.id, body, { width, height, safe });
       density = fit.density || 'normal';
       fitZoom = Number.isFinite(fit.fitZoom) ? fit.fitZoom : 1;

@@ -2,8 +2,10 @@
  * Free-form HyperFrames scene HTML + declarative GSAP tweens.
  * Autogenerate authors markup + from/to tweens; Make never evals LLM JavaScript.
  */
+import { parseHTML } from 'linkedom';
 import { escAttr } from './escape.js';
 import { emojiImgHtml } from './emoji-html.js';
+import { parseStyleAttribute } from './layout-edit.js';
 import { resolveMotion } from '../motion.js';
 import { isEmojiImageRef } from '../twemoji.js';
 
@@ -258,12 +260,115 @@ export function upgradeAssetImgToHero(html, image) {
   });
 }
 
-export function wrapFreeformBody(html, { sceneId, image } = {}) {
+const PX_LEN_RE = /^(-?\d+(?:\.\d+)?)px$/;
+
+function pxOf(value) {
+  const m = PX_LEN_RE.exec(String(value ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
+function isPositioned(map) {
+  const pos = String(map.position || '').trim().toLowerCase();
+  return pos === 'absolute' || pos === 'fixed' || pos === 'relative';
+}
+
+/** Set one px property inside an inline style string, keeping the rest intact. */
+function setStylePx(style, key, value) {
+  const re = new RegExp(`(^|;)\\s*${key}\\s*:\\s*[^;]*`, 'i');
+  if (re.test(style)) return style.replace(re, `$1${key}: ${value}`);
+  const trimmed = String(style || '').trim();
+  return trimmed ? `${trimmed}; ${key}: ${value}` : `${key}: ${value}`;
+}
+
+/**
+ * Keep absolutely positioned boxes inside their containing block.
+ *
+ * The New HTML PPT pack and Apply layout write absolute px boxes. A box whose
+ * left+width runs past its parent — or past the safe area — is cut by the
+ * stage clip, so the right edge of the line disappears in the video (the
+ * Review preview looked fine because it never clipped at the stage edge).
+ * Shift the box back inside when it still fits; shrink only when it cannot.
+ * A stage-level box that starts above the safe area is pulled back to the top
+ * edge so its first line is not sliced off.
+ *
+ * @param {string} html scene html
+ * @param {{ safeWidth?: number }} [opts] safe-area width in px (scene-inner)
+ * @returns {string} html with clamped boxes (unchanged string when nothing moves)
+ */
+export function clampFreeformBoxes(html, { safeWidth = 0 } = {}) {
+  const raw = String(html || '').trim();
+  if (!raw) return raw;
+  const { document } = parseHTML(`<div id="apexplain-clamp-root">${raw}</div>`);
+  const root = document.getElementById('apexplain-clamp-root');
+  if (!root) return raw;
+
+  // Box that positions this element: the nearest positioned ancestor, or the
+  // stage (scene-inner) when the scene has none.
+  const containingBox = (el) => {
+    let node = el.parentElement;
+    while (node && node !== root) {
+      const map = parseStyleAttribute(node.getAttribute('style') || '');
+      if (isPositioned(map)) return { width: pxOf(map.width), stageLevel: false };
+      node = node.parentElement;
+    }
+    return {
+      width: Number(safeWidth) > 0 ? Number(safeWidth) : null,
+      stageLevel: true,
+    };
+  };
+
+  let changed = false;
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    const style = el.getAttribute('style') || '';
+    const map = parseStyleAttribute(style);
+    const pos = String(map.position || '').trim().toLowerCase();
+    if (pos !== 'absolute' && pos !== 'fixed') continue;
+    if (String(map.inset || '').trim()) continue; // anchored on all sides — leave alone
+    const right = String(map.right || '').trim();
+    const bottom = String(map.bottom || '').trim();
+    if ((right && right !== 'auto') || (bottom && bottom !== 'auto')) continue;
+    const left = pxOf(map.left);
+    const top = pxOf(map.top);
+    const width = pxOf(map.width);
+    if (left == null || width == null) continue;
+    const box = containingBox(el);
+    const cbWidth = box.width;
+    if (!cbWidth || cbWidth <= 0) continue;
+
+    let nextLeft = Math.max(0, left);
+    let nextWidth = width;
+    if (nextLeft + nextWidth > cbWidth) {
+      // Leave a 1px inset so fractional widths never graze the clip edge.
+      const limit = Math.max(1, cbWidth - 1);
+      if (nextWidth <= limit) nextLeft = limit - nextWidth;
+      else {
+        nextLeft = 0;
+        nextWidth = limit;
+      }
+    }
+    // A stage-level box that starts above the safe area loses its first line
+    // to the stage clip — pull it back to the top edge. Nested boxes may bleed
+    // above their card on purpose, so leave those alone.
+    const nextTop = box.stageLevel && top != null && top < 0 ? 0 : top;
+    if (nextLeft === left && nextWidth === width && nextTop === top) continue;
+
+    let next = setStylePx(style, 'left', `${round3(nextLeft)}px`);
+    next = setStylePx(next, 'width', `${round3(nextWidth)}px`);
+    if (nextTop !== top) next = setStylePx(next, 'top', `${round3(nextTop)}px`);
+    el.setAttribute('style', next);
+    changed = true;
+  }
+
+  if (!changed) return raw;
+  return root.innerHTML.trim();
+}
+
+export function wrapFreeformBody(html, { sceneId, image, safeWidth } = {}) {
   const injected = injectSceneImage(html, image);
   const upgraded = upgradeAssetImgToHero(injected, image);
   const clean = sanitizeSceneHtml(upgraded);
   if (!clean) {
     return `<h1 class="headline" data-anim="hero">${escAttr(sceneId || 'Scene')}</h1>`;
   }
-  return clean;
+  return Number(safeWidth) > 0 ? clampFreeformBoxes(clean, { safeWidth }) : clean;
 }

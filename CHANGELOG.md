@@ -4,6 +4,16 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.6 — 2026-12-19
+
+### Fixed
+- **Make video no longer hides scene text.** Free-form rows/panels (`.split`, `.card-row`, `.flow-row`, `.gap-row`, `.step-col`, `.panel`, `.card`) no longer clip their own content — only the stage clips. A packed or layout-edited row with a stale fixed height used to slice the headline in half (the Review preview looked fine because edit mode forces `overflow: visible`).
+- Absolute free-form boxes are clamped to their containing block / safe area, so a line that ran past the stage edge is no longer cut off on the right.
+- **New HTML PPT pack** sizes `.split` / `.card-row` / `.gap-row` / `.step-col` / `.panel` rows from their authored content height instead of a fixed guess (208px for `.split`), and no longer forces `overflow: hidden` on rows.
+
+### Changed
+- Version bump to 0.3.6.
+
 ## 0.3.5 — 2026-12-19
 
 ### Added

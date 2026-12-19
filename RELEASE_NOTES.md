@@ -323,3 +323,12 @@ Chronological history from the first public cut to the current release. For a ne
 
 - UI **video.json** tab holds project settings, SoftIn/chrome, subtitle look with a live Preview, and the raw file. Make saves and uses the latest values.
 - Optional **`captionStyle`** overrides burned-in caption colour, font, size, and align; explicit captions-off wins; Autogenerate keeps existing caption choices.
+
+---
+
+## 0.3.6 — 2026-12-19
+
+**Free-form clipping fixes**
+
+- Scene rows and cards no longer clip their own text — only the stage clips, so a packed or edited headline is not sliced in half on Make.
+- Absolute boxes are clamped inside their containing block / safe area, and **New HTML** packs rows to their authored content height.
