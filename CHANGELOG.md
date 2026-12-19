@@ -4,6 +4,15 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.8 — 2026-12-20
+
+### Added
+- **New HTML preview in a modal** — the PPT layout opens inside the UI preview modal (with a scene list) instead of a new browser tab.
+- New HTML viewer accepts an `apexplain-scene` postMessage so the modal can jump to a slide and highlight it.
+
+### Changed
+- Version bump to 0.3.8.
+
 ## 0.3.7 — 2026-12-19
 
 ### Fixed

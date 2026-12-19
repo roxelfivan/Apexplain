@@ -341,3 +341,12 @@ Chronological history from the first public cut to the current release. For a ne
 
 - Packed quote boxes no longer slice stacked lines on Make; **New HTML** leaves quote overflow visible.
 - Review move / resize / +/- freezes sibling objects so only the selected box changes.
+
+---
+
+## 0.3.8 — 2026-12-20
+
+**New HTML preview modal**
+
+- The PPT layout pass now opens inside the UI preview modal with a scene list, instead of a separate browser tab.
+- The viewer scrolls to the requested slide and highlights it.

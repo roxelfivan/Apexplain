@@ -1142,6 +1142,10 @@ body.new-html-viewer > .meta {
   border-radius: 12px;
   background: #1a1a1a;
 }
+.slide.apexplain-active-slide {
+  border-color: #d89612;
+  box-shadow: 0 0 0 2px rgba(216, 150, 18, 0.3);
+}
 .slide-label {
   font-size: 0.75rem;
   letter-spacing: 0.06em;
@@ -1465,6 +1469,25 @@ ${creative}
     whenImagesReady(fitSlides);
   }
   window.addEventListener('load', fitSlides);
+
+  // PostMessage protocol for preview modal integration.
+  window.addEventListener('message', function (ev) {
+    var data = ev.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'apexplain-scene') {
+      var sceneId = data.sceneId;
+      if (!sceneId) return;
+      var slide = document.querySelector('.slide[data-scene-id="' + sceneId + '"]');
+      if (slide) {
+        slide.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // Highlight the active slide for visual feedback.
+        document.querySelectorAll('.slide').forEach(function (s) {
+          s.classList.remove('apexplain-active-slide');
+        });
+        slide.classList.add('apexplain-active-slide');
+      }
+    }
+  });
 })();
   </script>
 </body>
@@ -1739,6 +1762,13 @@ export async function generateNewHtml(
     }
   }
 
+  // Build timeline scenes for the preview modal (id/start/dur format).
+  const timelineScenes = freeformIds.map((id, i) => ({
+    id,
+    start: i * 10, // Each scene gets 10 seconds for preview navigation
+    dur: 10,
+  }));
+
   return {
     ok: true,
     source,
@@ -1751,6 +1781,9 @@ export async function generateNewHtml(
     newScenesPath,
     newScenesFile: 'new-html-scenes.json',
     scenes: scenesText,
+    timelineScenes,
+    width: size.width,
+    height: size.height,
   };
 }
 

@@ -3129,12 +3129,18 @@ async function newHtmlUi() {
     );
     if (data.newHtmlFile) {
       const href = `/api/projects/${encodeURIComponent(current)}/new-html`;
-      log(`Open PPT layout: ${href}`, '');
-      try {
-        window.open(href, '_blank', 'noopener');
-      } catch {
-        /* ignore */
-      }
+      log(`Opening PPT layout preview: ${href}`, '');
+      // Build timeline scenes from the generated new-html-scenes.json for the preview modal.
+      const timelineScenes = Array.isArray(data.timelineScenes)
+        ? data.timelineScenes
+        : [];
+      const previewData = {
+        previewUrl: href,
+        timelineScenes,
+        width: data.width || 1920,
+        height: data.height || 1080,
+      };
+      openHtmlPreviewModal(previewData);
     }
     await syncAdoptNewHtmlStatus();
     revealOutput();
