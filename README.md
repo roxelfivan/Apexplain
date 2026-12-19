@@ -2,7 +2,7 @@
 
 Agent-run explainer videos with a tiny skill and declarative scenes. Coding agents spend fewer tokens than a full studio like [explainroo](https://github.com/vincentsch/explainroo).
 
-**v0.3.4** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Master catalog Autogenerate, offline registry transitions/captions/overlays, Music, multi-scene Review layout editing, packed New HTML PPT layout, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
+**v0.3.5** — `script.md` + free-form HTML visual beats → kinetic **HyperFrames** `make` → `out/video.mp4`, with Master catalog Autogenerate, offline registry transitions/captions/overlays, **video.json** caption styling, Music, multi-scene Review layout editing, packed New HTML PPT layout, Live voice, Exact Speech, Export WAV, and multi-speaker casting.
 
 | Doc | Link |
 |-----|------|
@@ -27,7 +27,7 @@ assets/ + music ─────────────────────�
 3. Once: `npm run setup:hyperframes` (Chrome for Testing; offline after).
 4. **Make** — validate → voice (reuse on disk unless `--force`) → layout check → HyperFrames MP4 → mux VO (+ optional music / SFX).
 
-Default look is **creative HyperFrames**: each scene is free-form `"html"` + declarative `"tweens"`. SoftIn card layouts stay available via Project → **SoftIn slide layouts** (`"visual":"slides"`).
+Default look is **creative HyperFrames**: each scene is free-form `"html"` + declarative `"tweens"`. SoftIn card layouts stay available via **video.json** → **Visual** → slides (`"visual":"slides"`).
 
 ## Project layout
 
@@ -46,7 +46,7 @@ videos/<name>/
 
 | File | Role |
 |------|------|
-| `video.json` | `lang` `en` \| `zh-HK` \| `zh-CN`, size `16:9` \| `9:16`, theme, **`visual`** `creative` (default) \| `slides`, optional `targetSeconds`, `motion`, `music`, `speakers`, `progress` / `chapters`, `"sfx":true` for pop/whoosh |
+| `video.json` | `lang` `en` \| `zh-HK` \| `zh-CN`, size `16:9` \| `9:16`, theme, **`visual`** `creative` (default) \| `slides`, optional `targetSeconds`, `motion`, `music`, `speakers`, `progress` / `chapters`, `"sfx":true` for pop/whoosh, `captions` / `captionSkin` / `captionStyle` |
 | `storyboard.md` | Outline for Autogenerate. Optional `## instruction` (casting/director notes) — never a scene |
 | `script.md` | Scenes, markers, pauses; Drama performance tags when engine is Drama |
 | `scenes.json` | Keys match script scene ids. Creative: `"html"` + `"tweens"` (+ optional `"image"`). SoftIn: `"layout"` kinds |
@@ -67,7 +67,7 @@ Projects live under `videos/` (override with `APEXPLAIN_VIDEOS`).
 
 | Tab | What you edit |
 |-----|----------------|
-| **Project** | `video.json` — title, lang, size, HyperFrames look (creative / SoftIn slides), target length, chrome |
+| **video.json** | Project settings, SoftIn/chrome, subtitle look + Preview, and the raw file — Make uses the latest saved values |
 | **Storyboard** | Outline + optional `## instruction` for Autogenerate |
 | **Script** | `script.md` for Make video |
 | **Speakers** | Multi-voice cast → `video.json` `speakers` (`## scene {speaker=id}` / `@id:`) |

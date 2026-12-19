@@ -314,3 +314,12 @@ Chronological history from the first public cut to the current release. For a ne
 
 - Autogenerate injects a live Master skill catalog (Speakers confinement, patterns, registry) and Creative runs always write `registry` into `video.json` with local defaults.
 - **New HTML** recomputes a packed PPT layout; **Adopt New HTML** restores dropped images so a good layout can land in `scenes.json`.
+
+---
+
+## 0.3.5 — 2026-12-19
+
+**video.json tab + captionStyle**
+
+- UI **video.json** tab holds project settings, SoftIn/chrome, subtitle look with a live Preview, and the raw file. Make saves and uses the latest values.
+- Optional **`captionStyle`** overrides burned-in caption colour, font, size, and align; explicit captions-off wins; Autogenerate keeps existing caption choices.

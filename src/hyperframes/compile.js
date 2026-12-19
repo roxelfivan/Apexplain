@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { captionStyleOverrideCss, shouldBurnCaptions } from '../caption-style.js';
 import { formatCaptionText, sceneSpeakerIds } from '../captions.js';
 import { chromeGeometry, resolveChapters } from '../chrome.js';
 import { resolveMotion } from '../motion.js';
@@ -56,14 +57,8 @@ function prepareComposition(project, timeline, { log = () => {} } = {}) {
   });
   const geo = chromeGeometry({ width, height, safe, type });
   const captionSkin = project.video.captionSkin || 'pill';
-  const burnCaptions =
-    project.video.size === '9:16' ||
-    project.video.captions === true ||
-    project.video.captions === 'on' ||
-    (project.video.captions === 'auto' && project.video.size === '9:16') ||
-    (captionSkin !== 'pill' &&
-      project.video.captions !== false &&
-      project.video.captions !== 'off');
+  const captionStyle = project.video.captionStyle || null;
+  const burnCaptions = shouldBurnCaptions(project.video, captionSkin);
   const captionBottom = chapters.enabled
     ? Math.round(geo.inset || safe.margin * 0.85)
     : Math.round(safe.margin * 0.15);
@@ -85,6 +80,7 @@ function prepareComposition(project, timeline, { log = () => {} } = {}) {
     burnCaptions,
     captionBottom,
     captionSkin,
+    captionStyle,
     transitionId,
     overlayLayer,
   };
@@ -340,6 +336,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     burnCaptions,
     captionBottom,
     captionSkin,
+    captionStyle,
     transitionId,
     overlayLayer,
   } = prepareComposition(project, timeline, { log });
@@ -438,10 +435,12 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
     safeMargin: safe.margin,
   });
   const skinCss = burnCaptions ? registryCaptionSkinCss(captionSkin) : '';
+  const styleCss = burnCaptions ? captionStyleOverrideCss(captionStyle) : '';
   const css =
     creativeCss +
     (overlayLayer.css || '') +
     skinCss +
+    styleCss +
     (hyperuiCss
       ? `\n/* HyperUI Tailwind utilities (offline ~/.cache/apexplain/hyperui) */\n${hyperuiCss}\n`
       : '');
@@ -453,6 +452,7 @@ function compileCreative(project, timeline, { log, layoutEdit = false }) {
   if (transitionId) log(`hyperframes: transition=${transitionId}`);
   if (overlayLayer.html) log(`hyperframes: overlays=${project.video.overlays.length}`);
   if (burnCaptions && captionSkin !== 'pill') log(`hyperframes: captionSkin=${captionSkin}`);
+  if (burnCaptions && captionStyle) log('hyperframes: captionStyle overrides');
 
   const runtime = `
 const DURATION = ${JSON.stringify(duration)};
@@ -742,6 +742,7 @@ ${overlaysHtml}
     chapters,
     burnCaptions,
     captionSkin,
+    captionStyle,
     transitionId,
     visual: 'creative',
   };
@@ -764,6 +765,7 @@ function compileSlides(project, timeline, { log, layoutEdit = false }) {
     burnCaptions,
     captionBottom,
     captionSkin,
+    captionStyle,
     transitionId,
     overlayLayer,
   } = prepareComposition(project, timeline, { log });
@@ -846,7 +848,8 @@ ${body}
     lang,
   });
   const skinCss = burnCaptions ? registryCaptionSkinCss(captionSkin) : '';
-  const css = baseCss + (overlayLayer.css || '') + skinCss;
+  const styleCss = burnCaptions ? captionStyleOverrideCss(captionStyle) : '';
+  const css = baseCss + (overlayLayer.css || '') + skinCss + styleCss;
 
   const chapterBands = chapters.enabled
     ? chapters.items.map((c, i) => ({ i, start: c.start, end: c.end }))

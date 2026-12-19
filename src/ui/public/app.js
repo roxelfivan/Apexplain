@@ -103,11 +103,11 @@ function syncTargetSecondsFromEditor() {
   }
 }
 
-/** Pull Phase 3 chrome flags + SoftIn slides opt-in from video.json. */
+/** Pull Phase 3 chrome flags + visual mode from video.json. */
 function syncChromeFromEditor() {
   const chapters = $('chapters');
   const progress = $('progressChrome');
-  const slides = $('slidesLayouts');
+  const visual = $('vjVisual');
   try {
     const video = parseVideoEditor();
     if (chapters) {
@@ -117,21 +117,20 @@ function syncChromeFromEditor() {
       chapters.value = list.join(', ');
     }
     if (progress) progress.checked = video.progress === true;
-    if (slides) {
+    if (visual) {
       const mode = String(video.visual || video.style || 'creative').toLowerCase();
-      // Default No: free-form HTML (creative) unless SoftIn slides is explicitly on.
-      slides.checked = mode === 'slides' || mode === 'slide' || mode === 'classic';
+      visual.value = mode === 'slides' || mode === 'slide' || mode === 'classic' ? 'slides' : 'creative';
     }
   } catch {
     /* leave inputs as-is while JSON is mid-edit */
   }
 }
 
-/** Write chrome flags + SoftIn slides opt-in from the UI into video.json. */
+/** Write chrome flags + visual mode from the UI into video.json. */
 function syncChromeToEditor() {
   const chapters = $('chapters');
   const progress = $('progressChrome');
-  const slides = $('slidesLayouts');
+  const visual = $('vjVisual');
   let video;
   try {
     video = parseVideoEditor();
@@ -145,14 +144,263 @@ function syncChromeToEditor() {
   if (list.length) video.chapters = list;
   else delete video.chapters;
   video.progress = Boolean(progress?.checked);
-  // Unchecked (default) → creative HyperFrames; checked → SoftIn slides.
-  video.visual = slides?.checked ? 'slides' : 'creative';
+  if (visual) video.visual = visual.value === 'slides' ? 'slides' : 'creative';
   delete video.style;
   $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+  syncVideoJsonFormFromEditor();
+  syncSubtitleFromEditor();
 }
 
 /** @type {{ kokoro: string[], drama: {id:string,label:string}[] }} */
 let speakerVoiceOptions = { kokoro: [], drama: [] };
+
+/** True after the user edits Subtitle style controls (so Save does not invent defaults). */
+let captionStyleDirty = false;
+let videoFormSyncing = false;
+
+function writeVideoEditor(video) {
+  $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+}
+
+function captionsMode(video) {
+  const c = video?.captions;
+  if (c === false || c === 'off') return 'off';
+  if (c === true || c === 'on') return 'on';
+  return 'auto';
+}
+
+function applyCaptionsMode(video, mode) {
+  if (mode === 'on') video.captions = true;
+  else if (mode === 'off') video.captions = false;
+  else video.captions = 'auto';
+}
+
+function hexForColorInput(raw, fallback = '#ffffff') {
+  const s = String(raw || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s;
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  return fallback;
+}
+
+function captionStyleFromPrefix(prefix) {
+  const style = {};
+  const color = String($(`${prefix}CaptionColorHex`)?.value || '').trim();
+  const font = String($(`${prefix}CaptionFont`)?.value || '').trim();
+  const weight = String($(`${prefix}CaptionWeight`)?.value || '').trim();
+  const sizeRaw = String($(`${prefix}CaptionSize`)?.value || '').trim();
+  const align = String($(`${prefix}CaptionAlign`)?.value || '').trim();
+  const italic = $(`${prefix}CaptionItalic`);
+  if (color) style.color = color;
+  if (font) style.font = font;
+  if (weight) style.weight = Number(weight);
+  if (italic?.checked) style.italic = true;
+  if (sizeRaw) {
+    const size = Number(sizeRaw);
+    if (Number.isFinite(size)) style.size = Math.round(Math.min(120, Math.max(12, size)));
+  }
+  if (align) style.align = align;
+  if (prefix === 'sub') {
+    const bg = $('subCaptionBackground');
+    const bgHex = String($('subCaptionBgColorHex')?.value || '').trim();
+    if (bg && !bg.checked) style.background = false;
+    if (bgHex) style.backgroundColor = bgHex;
+  }
+  return Object.keys(style).length ? style : null;
+}
+
+function fillCaptionControls(prefix, video) {
+  const style = video.captionStyle && typeof video.captionStyle === 'object' ? video.captionStyle : {};
+  const captions = $(`${prefix}Captions`);
+  const skin = $(`${prefix}CaptionSkin`);
+  if (captions) captions.value = captionsMode(video);
+  if (skin) skin.value = video.captionSkin || 'pill';
+  const colorHex = $(`${prefix}CaptionColorHex`);
+  const color = $(`${prefix}CaptionColor`);
+  if (colorHex) colorHex.value = style.color || '';
+  if (color) color.value = hexForColorInput(style.color, '#ffffff');
+  if ($(`${prefix}CaptionFont`)) $(`${prefix}CaptionFont`).value = style.font || '';
+  if ($(`${prefix}CaptionWeight`)) $(`${prefix}CaptionWeight`).value = style.weight != null ? String(style.weight) : '';
+  if ($(`${prefix}CaptionItalic`)) $(`${prefix}CaptionItalic`).checked = style.italic === true;
+  if ($(`${prefix}CaptionSize`)) $(`${prefix}CaptionSize`).value = style.size != null ? String(style.size) : '';
+  if ($(`${prefix}CaptionAlign`)) $(`${prefix}CaptionAlign`).value = style.align || '';
+  if (prefix === 'sub') {
+    if ($('subCaptionBackground')) $('subCaptionBackground').checked = style.background !== false;
+    if ($('subCaptionBgColorHex')) $('subCaptionBgColorHex').value = style.backgroundColor || '';
+    if ($('subCaptionBgColor')) $('subCaptionBgColor').value = hexForColorInput(style.backgroundColor, '#111111');
+    updateSubtitlePreview();
+  }
+}
+
+const SUBTITLE_PREVIEW_FONTS = {
+  sans: '"DM Sans","Noto Sans TC","PingFang TC",sans-serif',
+  serif: '"Fraunces","Noto Serif TC","Iowan Old Style",Georgia,serif',
+  mono: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+};
+
+function subtitlePreviewSample(lang) {
+  if (lang === 'zh-HK') return '這是字幕預覽。';
+  if (lang === 'zh-CN') return '这是字幕预览。';
+  return 'This is a subtitle preview.';
+}
+
+function updateSubtitlePreview() {
+  const stage = $('subCaptionPreviewStage');
+  const pill = $('subCaptionPreviewPill');
+  if (!stage || !pill) return;
+  let video = {};
+  try {
+    video = parseVideoEditor();
+  } catch {
+    video = {};
+  }
+  const lang = video.lang || 'en';
+  const theme = video.theme === 'dark' ? 'dark' : 'studio';
+  const size = video.size === '9:16' ? '9:16' : '16:9';
+  const skin = $('subCaptionSkin')?.value || video.captionSkin || 'pill';
+  const mode = $('subCaptions')?.value || captionsMode(video);
+  const align = $('subCaptionAlign')?.value || (skin === 'editorial' ? 'left' : 'center');
+  const color = String($('subCaptionColorHex')?.value || '').trim();
+  const font = String($('subCaptionFont')?.value || '').trim();
+  const weight = String($('subCaptionWeight')?.value || '').trim();
+  const sizeRaw = String($('subCaptionSize')?.value || '').trim();
+  const italic = Boolean($('subCaptionItalic')?.checked);
+  const backgroundOn = $('subCaptionBackground') ? $('subCaptionBackground').checked : true;
+  const bgColor = String($('subCaptionBgColorHex')?.value || '').trim();
+
+  stage.dataset.skin = skin;
+  stage.dataset.theme = theme;
+  stage.dataset.size = size;
+  stage.dataset.align = align;
+  stage.dataset.captions = mode === 'off' ? 'off' : 'on';
+  pill.textContent = subtitlePreviewSample(lang);
+
+  pill.style.color = color || '';
+  pill.style.fontFamily = font && SUBTITLE_PREVIEW_FONTS[font] ? SUBTITLE_PREVIEW_FONTS[font] : '';
+  pill.style.fontWeight = weight || '';
+  pill.style.fontStyle = italic ? 'italic' : '';
+  if (sizeRaw) {
+    const n = Number(sizeRaw);
+    if (Number.isFinite(n)) {
+      const previewPx = Math.max(12, Math.min(28, Math.round(n * 0.42)));
+      pill.style.fontSize = `${previewPx}px`;
+    } else {
+      pill.style.fontSize = '';
+    }
+  } else {
+    pill.style.fontSize = '';
+  }
+  pill.style.textAlign = align;
+  if (!backgroundOn) {
+    pill.style.background = 'transparent';
+    pill.style.border = 'none';
+    pill.style.boxShadow = 'none';
+  } else if (bgColor) {
+    pill.style.background = bgColor;
+    pill.style.border = '';
+    pill.style.boxShadow = '';
+  } else {
+    pill.style.background = '';
+    pill.style.border = '';
+    pill.style.boxShadow = '';
+  }
+}
+
+function syncSubtitleFromEditor() {
+  if (!$('subCaptions') || videoFormSyncing) return;
+  try {
+    fillCaptionControls('sub', parseVideoEditor());
+  } catch {
+    /* leave inputs as-is while JSON is mid-edit */
+  }
+}
+
+function syncSubtitleToEditor({ style = captionStyleDirty } = {}) {
+  if (!$('subCaptions')) return;
+  let video;
+  try {
+    video = parseVideoEditor();
+  } catch {
+    return;
+  }
+  applyCaptionsMode(video, $('subCaptions').value);
+  video.captionSkin = $('subCaptionSkin')?.value || 'pill';
+  if (style) {
+    const next = captionStyleFromPrefix('sub');
+    if (next) video.captionStyle = next;
+    else delete video.captionStyle;
+  }
+  writeVideoEditor(video);
+}
+
+function syncVideoJsonFormFromEditor() {
+  if (!$('vjTitle') || videoFormSyncing) return;
+  let video;
+  try {
+    video = parseVideoEditor();
+  } catch {
+    return;
+  }
+  videoFormSyncing = true;
+  try {
+    $('vjTitle').value = video.title || '';
+    $('vjLang').value = video.lang || 'en';
+    $('vjSize').value = video.size === '9:16' ? '9:16' : '16:9';
+    $('vjTheme').value = video.theme === 'dark' ? 'dark' : 'studio';
+    const mode = String(video.visual || video.style || 'creative').toLowerCase();
+    $('vjVisual').value = mode === 'slides' || mode === 'slide' || mode === 'classic' ? 'slides' : 'creative';
+    $('vjVoice').value = video.voice || '';
+    const tr = String(video.transition || '').toLowerCase();
+    $('vjTransition').value = ['dissolve', 'blur', 'zoom'].includes(tr) ? tr : '';
+    $('vjSfx').checked = video.sfx === true;
+  } finally {
+    videoFormSyncing = false;
+  }
+}
+
+function syncVideoJsonFormToEditor({ style = captionStyleDirty } = {}) {
+  if (!$('vjTitle')) return;
+  let video;
+  try {
+    video = parseVideoEditor();
+  } catch {
+    return;
+  }
+  video.title = String($('vjTitle').value || '').trim();
+  video.lang = $('vjLang').value || 'en';
+  video.size = $('vjSize').value === '9:16' ? '9:16' : '16:9';
+  video.theme = $('vjTheme').value === 'dark' ? 'dark' : 'studio';
+  video.visual = $('vjVisual').value === 'slides' ? 'slides' : 'creative';
+  delete video.style;
+  const voice = String($('vjVoice').value || '').trim();
+  if (voice) video.voice = voice;
+  const t = clampTargetSeconds($('targetSeconds')?.value);
+  if (t != null) video.targetSeconds = t;
+  const tr = String($('vjTransition').value || '').trim();
+  if (tr) video.transition = tr;
+  else delete video.transition;
+  video.sfx = Boolean($('vjSfx').checked);
+  video.progress = Boolean($('progressChrome')?.checked);
+  const chapters = String($('chapters')?.value || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (chapters.length) video.chapters = chapters;
+  else delete video.chapters;
+  writeVideoEditor(video);
+  syncChromeFromEditor();
+}
+
+function refreshVideoFormsFromEditor() {
+  syncTargetSecondsFromEditor();
+  syncChromeFromEditor();
+  syncSpeakersFromEditor();
+  syncMusicFromEditor();
+  syncVideoJsonFormFromEditor();
+  syncSubtitleFromEditor();
+  updateSubtitlePreview();
+}
 
 function readSpeakersFromTable() {
   const body = $('speakersBody');
@@ -391,6 +639,7 @@ function syncTargetSecondsToEditor() {
   video.targetSeconds = n;
   input.value = String(n);
   $('videoEditor').value = JSON.stringify(video, null, 2) + '\n';
+  syncVideoJsonFormFromEditor();
 }
 
 const DESKTOP_MQ = window.matchMedia('(min-width: 768px)');
@@ -678,7 +927,7 @@ function showEmpty({ fromHash = false } = {}) {
   if (!fromHash) syncHash(null);
 }
 
-/** Ensure Project → Target length box + video.json agree; default 60 when missing. */
+/** Ensure video.json tab → Target length box + video.json agree; default 60 when missing. */
 function ensureTargetSeconds(preferred = null) {
   const input = $('targetSeconds');
   let video;
@@ -712,10 +961,13 @@ async function openProject(name, { fromHash = false, targetSeconds = null } = {}
   $('videoEditor').value = data.video;
   let lang = 'en';
   const t = ensureTargetSeconds(targetSeconds);
+  captionStyleDirty = Boolean(parseVideoEditorSafe()?.captionStyle);
   syncChromeFromEditor();
   await ensureSpeakerVoiceOptions();
   syncSpeakersFromEditor();
   syncMusicFromEditor();
+  syncVideoJsonFormFromEditor();
+  syncSubtitleFromEditor();
   try {
     lang = parseVideoEditor().lang || 'en';
   } catch {
@@ -1451,7 +1703,7 @@ async function createProject() {
     $('newTitle').value = '';
     $('newName').placeholder = 'auto from title (a-z, 0-9, -)';
     await refreshProjects();
-    // Carry create-form Target length into Project → Target length (seconds).
+    // Carry create-form Target length into the video.json tab Target length box.
     const t = clampTargetSeconds(created?.targetSeconds) ?? createdTarget;
     await openProject(name, { targetSeconds: t });
     closeNav();
@@ -1463,12 +1715,22 @@ async function createProject() {
   }
 }
 
+function parseVideoEditorSafe() {
+  try {
+    return parseVideoEditor();
+  } catch {
+    return null;
+  }
+}
+
 async function saveProject() {
   if (!current) return;
   syncTargetSecondsToEditor();
   syncChromeToEditor();
   syncSpeakersToEditor();
   syncMusicToEditor();
+  syncVideoJsonFormToEditor();
+  syncSubtitleToEditor();
   const data = await api(`/api/projects/${encodeURIComponent(current)}/files`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -2915,14 +3177,14 @@ async function autogenerate() {
     try {
       video = parseVideoEditor();
     } catch {
-      throw new Error('video.json is not valid JSON — fix it in the Project tab first');
+      throw new Error('video.json is not valid JSON — fix it in the video.json tab first');
     }
-    // Canonical: Project tab → Target length (seconds) box.
+    // Canonical: video.json tab → Target length (seconds) box.
     const targetSeconds = ensureTargetSeconds(clampTargetSeconds($('targetSeconds')?.value));
     try {
       video = parseVideoEditor();
     } catch {
-      throw new Error('video.json is not valid JSON — fix it in the Project tab first');
+      throw new Error('video.json is not valid JSON — fix it in the video.json tab first');
     }
     const title = video.title || current;
     const lang = video.lang || 'en';
@@ -2932,7 +3194,7 @@ async function autogenerate() {
     if (speakerIds.length) {
       log(`Speakers for casting: ${speakerIds.join(', ')}`);
     }
-    log(`Target length ${targetSeconds}s (Project tab)…`);
+    log(`Target length ${targetSeconds}s (video.json tab)…`);
     const data = await runGenerateStream({
       title,
       lang,
@@ -2944,8 +3206,11 @@ async function autogenerate() {
     });
     $('videoEditor').value = data.video;
     ensureTargetSeconds(targetSeconds);
+    captionStyleDirty = Boolean(parseVideoEditorSafe()?.captionStyle);
     syncChromeFromEditor();
     syncSpeakersFromEditor();
+    syncVideoJsonFormFromEditor();
+    syncSubtitleFromEditor();
     if ($('storyboardEditor') && data.storyboard != null) {
       $('storyboardEditor').value = data.storyboard;
     }
@@ -3525,8 +3790,8 @@ if ($('chapters')) {
 if ($('progressChrome')) {
   $('progressChrome').addEventListener('change', () => syncChromeToEditor());
 }
-if ($('slidesLayouts')) {
-  $('slidesLayouts').addEventListener('change', () => syncChromeToEditor());
+if ($('vjVisual')) {
+  $('vjVisual').addEventListener('change', () => syncChromeToEditor());
 }
 if ($('speakersAddBtn')) {
   $('speakersAddBtn').addEventListener('click', () => {
@@ -3537,12 +3802,99 @@ if ($('speakersAddBtn')) {
 }
 if ($('videoEditor')) {
   $('videoEditor').addEventListener('input', () => {
-    syncTargetSecondsFromEditor();
-    syncChromeFromEditor();
-    syncSpeakersFromEditor();
-    syncMusicFromEditor();
+    captionStyleDirty = Boolean(parseVideoEditorSafe()?.captionStyle);
+    refreshVideoFormsFromEditor();
   });
 }
+
+function markCaptionStyleDirty() {
+  captionStyleDirty = true;
+}
+
+function wireVideoJsonAndSubtitleControls() {
+  const vjIds = [
+    'vjTitle',
+    'vjLang',
+    'vjSize',
+    'vjTheme',
+    'vjVisual',
+    'vjVoice',
+    'vjTransition',
+    'vjSfx',
+  ];
+  for (const id of vjIds) {
+    const el = $(id);
+    if (!el) continue;
+    const bump = () => {
+      syncVideoJsonFormToEditor();
+      syncSubtitleFromEditor();
+    };
+    el.addEventListener('change', bump);
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', bump);
+  }
+  const bindColor = (pickerId, hexId, fromVideoJson) => {
+    const picker = $(pickerId);
+    const hex = $(hexId);
+    if (picker) {
+      picker.addEventListener('input', () => {
+        markCaptionStyleDirty();
+        if (hex) hex.value = picker.value;
+        if (fromVideoJson) syncVideoJsonFormToEditor();
+        else syncSubtitleToEditor();
+        refreshVideoFormsFromEditor();
+      });
+    }
+    if (hex) {
+      hex.addEventListener('change', () => {
+        markCaptionStyleDirty();
+        if (fromVideoJson) syncVideoJsonFormToEditor();
+        else syncSubtitleToEditor();
+        refreshVideoFormsFromEditor();
+      });
+    }
+  };
+  bindColor('subCaptionColor', 'subCaptionColorHex', false);
+  bindColor('subCaptionBgColor', 'subCaptionBgColorHex', false);
+
+  const subIds = [
+    'subCaptions',
+    'subCaptionSkin',
+    'subCaptionFont',
+    'subCaptionWeight',
+    'subCaptionItalic',
+    'subCaptionSize',
+    'subCaptionAlign',
+    'subCaptionBackground',
+  ];
+  for (const id of subIds) {
+    const el = $(id);
+    if (!el) continue;
+    const bump = () => {
+      if (id !== 'subCaptions' && id !== 'subCaptionSkin') markCaptionStyleDirty();
+      syncSubtitleToEditor();
+      syncVideoJsonFormFromEditor();
+      updateSubtitlePreview();
+    };
+    el.addEventListener('change', bump);
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', bump);
+  }
+  if ($('subCaptionReset')) {
+    $('subCaptionReset').addEventListener('click', () => {
+      captionStyleDirty = false;
+      let video;
+      try {
+        video = parseVideoEditor();
+      } catch {
+        return;
+      }
+      delete video.captionStyle;
+      writeVideoEditor(video);
+      refreshVideoFormsFromEditor();
+    });
+  }
+}
+
+wireVideoJsonAndSubtitleControls();
 
 let settingsCache = null;
 let settingsClearKey = false;

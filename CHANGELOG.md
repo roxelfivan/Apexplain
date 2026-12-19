@@ -4,6 +4,19 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.5 — 2026-12-19
+
+### Added
+- UI **video.json** tab merges Project, subtitle, and raw-file editing. Caption burn, skin, colour, font, size, align, and background live there with a live Preview. **Make video** saves and uses the latest values via `video.json` `captions` / `captionSkin` / `captionStyle`.
+- Optional `video.json` **`captionStyle`** `{ color, font, weight, italic, size, align, background, backgroundColor }` — Make applies overrides after the caption skin.
+
+### Fixed
+- Explicit `captions: false` / `off` wins over 9:16 auto-burn and non-pill skins.
+- Autogenerate keeps existing `video.json` `captionSkin` and captions-off choices.
+
+### Changed
+- Version bump to 0.3.5.
+
 ## 0.3.4 — 2026-12-19
 
 ### Added

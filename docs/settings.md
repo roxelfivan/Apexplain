@@ -2,7 +2,7 @@
 
 Apexplain does **not** ship full-size TTS or LLM weights in git. A clone is tiny. Weights and API keys are fetched or stored **only when you ask**.
 
-Open **Settings** (gear in the top bar, or `Ctrl+.`). Project fields (`title`, `lang`, `size`, `voice`) stay in the **Project** tab (`video.json`). Optional **storyboard.md** feeds Autogenerate when non-empty.
+Open **Settings** (gear in the top bar, or `Ctrl+.`). Project fields (`title`, `lang`, `size`, `voice`) stay on the **video.json** tab. Optional **storyboard.md** feeds Autogenerate when non-empty.
 
 ## Autogenerate LLM
 
@@ -23,7 +23,7 @@ Stored in `~/.config/apexplain/tts.json` (mode 0600). Save in Settings writes bo
 | Field | Purpose |
 |-------|---------|
 | **English / zh-HK engine** | `kokoro` or `drama` (en); `vocello` or `drama` (zh-HK). **zh-CN** always uses Drama. |
-| **Kokoro voice** + **speed** | Default narrator when engine is Kokoro. Applies unless `video.json` **explicitly** sets `voice` / `speed`. Per-speaker casting lives on the Project tab (`video.json` `speakers`). |
+| **Kokoro voice** + **speed** | Default narrator when engine is Kokoro. Applies unless `video.json` **explicitly** sets `voice` / `speed`. Per-speaker casting lives on the Speakers tab (`video.json` `speakers`). |
 | **Vocello brief / seed / language / delivery** | Voice Design when engine is Vocello (Cantonese brief + fixed seed). |
 | **Drama base URL** | Optional MLX HTTP server (default `http://127.0.0.1:8000`). Make prefers in-process MLX; if this URL is healthy, Make uses it and passes `ref_audio` / `ref_text` for cloning. |
 | **Drama language hint** | `auto` (from project lang) or `en` / `zh-CN` / `zh-HK`. |

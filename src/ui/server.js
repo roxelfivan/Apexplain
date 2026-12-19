@@ -745,13 +745,12 @@ async function handleApi(req, res, url) {
       else delete video.speakers;
       // Creative Autogenerate always emits registry → video.json (SoftIn may omit).
       if (registry && typeof registry === 'object') {
-        if (registry.captionSkin) {
+        // Keep video.json caption choices across Autogenerate.
+        const keepCaptionSkin = Boolean(video.captionSkin);
+        const keepCaptionsOff = video.captions === false || video.captions === 'off';
+        if (registry.captionSkin && !keepCaptionSkin) {
           video.captionSkin = registry.captionSkin;
-          if (
-            registry.captionSkin !== 'pill' &&
-            video.captions !== false &&
-            video.captions !== 'off'
-          ) {
+          if (registry.captionSkin !== 'pill' && !keepCaptionsOff) {
             video.captions = true;
           }
         }

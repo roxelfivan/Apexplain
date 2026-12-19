@@ -212,7 +212,7 @@
 
           <div class="tabs" role="tablist" aria-label="Project files">
             <button type="button" class="tab active" role="tab" id="tab-video" data-tab="video" aria-controls="panel-video" aria-selected="true">
-              Project
+              video.json
             </button>
             <button type="button" class="tab" role="tab" id="tab-storyboard" data-tab="storyboard" aria-controls="panel-storyboard" aria-selected="false" tabindex="-1">
               storyboard.md
@@ -242,7 +242,54 @@
 
           <div class="panes">
             <div class="pane tab-panel active" role="tabpanel" id="panel-video" data-panel="video" aria-labelledby="tab-video">
-              <div class="project-fields">
+              <p class="hint">
+                Adjustable <code>video.json</code> parameters. Changes write into the file below.
+                <strong>Make video</strong> uses the latest saved values. Multi-speaker casting stays on
+                <strong>Speakers</strong>; music stays on <strong>Music</strong>.
+              </p>
+              <div class="project-fields video-json-fields">
+                <label for="vjTitle"
+                  >Title
+                  <input id="vjTitle" type="text" autocomplete="off" />
+                </label>
+                <label for="vjLang"
+                  >Language
+                  <select id="vjLang">
+                    <option value="en">en</option>
+                    <option value="zh-HK">zh-HK</option>
+                    <option value="zh-CN">zh-CN</option>
+                  </select>
+                </label>
+                <label for="vjSize"
+                  >Size
+                  <select id="vjSize">
+                    <option value="16:9">16:9</option>
+                    <option value="9:16">9:16</option>
+                  </select>
+                </label>
+                <label for="vjTheme"
+                  >Theme
+                  <select id="vjTheme">
+                    <option value="studio">studio</option>
+                    <option value="dark">dark</option>
+                  </select>
+                </label>
+                <label for="vjVisual"
+                  >Visual
+                  <select id="vjVisual" aria-describedby="slidesLayoutsHint">
+                    <option value="creative">creative (HyperFrames)</option>
+                    <option value="slides">slides (SoftIn)</option>
+                  </select>
+                </label>
+                <p id="slidesLayoutsHint" class="hint">
+                  Creative is the default. Free-form HTML scenes use <code>html</code> + GSAP
+                  <code>tweens</code>. Choose slides only to opt into SoftIn card
+                  <code>layout</code>s.
+                </p>
+                <label for="vjVoice"
+                  >Voice
+                  <input id="vjVoice" type="text" autocomplete="off" placeholder="af_heart / vocello / drama" />
+                </label>
                 <label for="targetSeconds"
                   >Target length (seconds)
                   <input
@@ -261,14 +308,23 @@
                 <p id="targetSecondsHint" class="hint">
                   Set when you create the project. Autogenerate uses this box for script length; dry-run compares against it.
                 </p>
-                <label class="check-row" for="slidesLayouts">
-                  <input id="slidesLayouts" type="checkbox" autocomplete="off" aria-describedby="slidesLayoutsHint" />
-                  <span>SoftIn slide layouts</span>
+                <label for="vjTransition"
+                  >Transition
+                  <select id="vjTransition">
+                    <option value="">default y-slide</option>
+                    <option value="dissolve">dissolve</option>
+                    <option value="blur">blur</option>
+                    <option value="zoom">zoom</option>
+                  </select>
                 </label>
-                <p id="slidesLayoutsHint" class="hint">
-                  Off by default — Free-form HTML scenes use <code>html</code> + GSAP <code>tweens</code>. Tick only to
-                  opt into SoftIn card <code>layout</code>s (<code>video.json</code> → <code>"visual":"slides"</code>).
-                </p>
+                <label class="check-row" for="vjSfx">
+                  <input id="vjSfx" type="checkbox" autocomplete="off" />
+                  <span>Transition SFX</span>
+                </label>
+                <label class="check-row" for="progressChrome">
+                  <input id="progressChrome" type="checkbox" autocomplete="off" />
+                  <span>Progress strip</span>
+                </label>
                 <label for="chapters"
                   >Chapters (comma-separated)
                   <input
@@ -279,19 +335,106 @@
                     aria-describedby="chaptersHint"
                   />
                 </label>
-                <label class="check-row" for="progressChrome">
-                  <input id="progressChrome" type="checkbox" autocomplete="off" />
-                  <span>Progress strip</span>
-                </label>
                 <p id="chaptersHint" class="hint">
                   Optional. Progress strip draws a bottom chapter bar (chapter names come from
                   <code>storyboard.md</code> headings when these are blank).
                 </p>
-                <p class="hint muted">
-                  Multi-speaker casting lives on the <strong>Speakers</strong> tab (next to script.md).
+                <h3 class="settings-section">Subtitle</h3>
+                <p class="hint">
+                  Burned-in captions from TTS sentence cues. <code>out/video.srt</code> is still written either way.
                 </p>
+                <div class="subtitle-preview" id="subCaptionPreview">
+                  <p class="subtitle-preview-label" id="subCaptionPreviewLabel">Preview</p>
+                  <div
+                    class="subtitle-preview-stage"
+                    id="subCaptionPreviewStage"
+                    data-skin="pill"
+                    data-theme="studio"
+                    data-size="16:9"
+                    data-align="center"
+                    role="img"
+                    aria-labelledby="subCaptionPreviewLabel"
+                    aria-describedby="subCaptionPreviewPill"
+                  >
+                    <div class="subtitle-preview-pill" id="subCaptionPreviewPill">This is a subtitle preview.</div>
+                  </div>
+                </div>
+                <label for="subCaptions"
+                  >Burn captions
+                  <select id="subCaptions">
+                    <option value="auto">auto (9:16 on; 16:9 follows skin)</option>
+                    <option value="on">on</option>
+                    <option value="off">off</option>
+                  </select>
+                </label>
+                <label for="subCaptionSkin"
+                  >Skin
+                  <select id="subCaptionSkin">
+                    <option value="pill">pill</option>
+                    <option value="kinetic">kinetic</option>
+                    <option value="editorial">editorial</option>
+                    <option value="karaoke">karaoke</option>
+                  </select>
+                </label>
+                <label for="subCaptionColor"
+                  >Font colour
+                  <span class="color-row">
+                    <input id="subCaptionColor" type="color" value="#ffffff" />
+                    <input id="subCaptionColorHex" type="text" maxlength="32" autocomplete="off" placeholder="#ffffff" />
+                  </span>
+                </label>
+                <label for="subCaptionFont"
+                  >Font
+                  <select id="subCaptionFont">
+                    <option value="">skin default</option>
+                    <option value="sans">sans</option>
+                    <option value="serif">serif</option>
+                    <option value="mono">mono</option>
+                  </select>
+                </label>
+                <label for="subCaptionWeight"
+                  >Font weight
+                  <select id="subCaptionWeight">
+                    <option value="">skin default</option>
+                    <option value="400">400 regular</option>
+                    <option value="500">500 medium</option>
+                    <option value="600">600 semibold</option>
+                    <option value="700">700 bold</option>
+                    <option value="800">800 extra-bold</option>
+                    <option value="900">900 black</option>
+                  </select>
+                </label>
+                <label class="check-row" for="subCaptionItalic">
+                  <input id="subCaptionItalic" type="checkbox" autocomplete="off" />
+                  <span>Italic</span>
+                </label>
+                <label for="subCaptionSize"
+                  >Font size (px)
+                  <input id="subCaptionSize" type="number" min="12" max="120" step="1" placeholder="skin default" autocomplete="off" />
+                </label>
+                <label for="subCaptionAlign"
+                  >Align
+                  <select id="subCaptionAlign">
+                    <option value="">skin default</option>
+                    <option value="left">left</option>
+                    <option value="center">center</option>
+                    <option value="right">right</option>
+                  </select>
+                </label>
+                <label class="check-row" for="subCaptionBackground">
+                  <input id="subCaptionBackground" type="checkbox" autocomplete="off" checked />
+                  <span>Caption background</span>
+                </label>
+                <label for="subCaptionBgColor"
+                  >Background colour
+                  <span class="color-row">
+                    <input id="subCaptionBgColor" type="color" value="#111111" />
+                    <input id="subCaptionBgColorHex" type="text" maxlength="32" autocomplete="off" placeholder="skin default" />
+                  </span>
+                </label>
+                <button id="subCaptionReset" type="button" class="secondary">Reset style to skin defaults</button>
               </div>
-              <label for="videoEditor">Project JSON (title, lang, size, voice, targetSeconds…)</label>
+              <label for="videoEditor">video.json</label>
               <textarea id="videoEditor" spellcheck="false" autocomplete="off"></textarea>
             </div>
             <div class="pane tab-panel" role="tabpanel" id="panel-storyboard" data-panel="storyboard" aria-labelledby="tab-storyboard" hidden>
@@ -349,7 +492,7 @@
                 Each scene needs <code>"html"</code> (scene-inner markup) + <code>"tweens"</code> (declarative GSAP
                 from/to; lock reveals with <code>"sentence":N</code>). Prefer apexplain pattern classes
                 (<code>hero</code>/<code>stat</code>/<code>cards</code>/…) or optional HyperUI Tailwind utilities after
-                <code>npm run setup:hyperui</code>. SoftIn <code>layout</code> only when Project → SoftIn slide layouts is on.</label
+                <code>npm run setup:hyperui</code>. SoftIn <code>layout</code> only when video.json → Visual is slides.</label
               >
               <textarea id="scenesEditor" spellcheck="false" autocomplete="off"></textarea>
             </div>

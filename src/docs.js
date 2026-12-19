@@ -34,6 +34,7 @@ Render stays **local and unlimited** — no Studio, credits, or live catalog.
 | --- | --- |
 | \`transition\` | \`dissolve\`, \`blur\`, \`zoom\` (creative scene enter/exit) |
 | \`captionSkin\` | \`pill\`, \`kinetic\`, \`editorial\`, \`karaoke\` (TTS-timed burn captions) |
+| \`captionStyle\` | optional \`{ color, font, weight, italic, size, align, background, backgroundColor }\` overrides |
 | \`overlays[].id\` | ${byKind('overlay')} |
 
 ## Pack contents (manifest v${m.version || 1})

@@ -20,7 +20,7 @@ npx --yes apexplain ui --port 3847
 
 In a checkout: `node bin/apexplain.js …`.
 
-**Render:** `make` builds a **creative HyperFrames** composition (kinetic GSAP first — leap-creative-style motion density — then narration WAV + bundled transition SFX), captures with local Chrome + FFmpeg, then muxes audio. Autogenerate should design Visual beats for motion first, then write script/voice to land on those reveals. SoftIn slide layouts are **off by default**; opt in only via the UI **SoftIn slide layouts** checkbox (`"visual": "slides"`). First-time: `npm run setup:hyperframes`. Optional full HyperUI Tailwind catalog: `npm run setup:hyperui` (offline under `~/.cache/apexplain/hyperui`; Make appends local utilities CSS). Requires Node `>=22.19`. Offline after that setup (GSAP + SFX vendored; no CDN in the make path).
+**Render:** `make` builds a **creative HyperFrames** composition (kinetic GSAP first — leap-creative-style motion density — then narration WAV + bundled transition SFX), captures with local Chrome + FFmpeg, then muxes audio. Autogenerate should design Visual beats for motion first, then write script/voice to land on those reveals. SoftIn slide layouts are **off by default**; opt in only via the UI **video.json** tab → **Visual** → slides (`"visual": "slides"`). First-time: `npm run setup:hyperframes`. Optional full HyperUI Tailwind catalog: `npm run setup:hyperui` (offline under `~/.cache/apexplain/hyperui`; Make appends local utilities CSS). Requires Node `>=22.19`. Offline after that setup (GSAP + SFX vendored; no CDN in the make path).
 
 ## Language
 
@@ -37,7 +37,7 @@ In a checkout: `node bin/apexplain.js …`.
 
 ## Files
 
-- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI checkbox opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below), optional **`music`** `{ "file":"assets/bed.mp3", "volume":0.6, "loop":true, "duck":0.35 }` (UI **Music** tab; loops under VO). Optional offline registry: **`transition`** `dissolve`|`blur`|`zoom`, **`captionSkin`** `pill`|`kinetic`|`editorial`|`karaoke`, **`overlays`** lower-thirds (see Registry). Creative pop/whoosh SFX are off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable)
+- `video.json` — title, lang, size `16:9|9:16`, theme `studio|dark`, **`visual`** `creative` (default HyperFrames Visual beats) | `slides` (SoftIn — UI **video.json** tab opt-in only), optional `targetSeconds` (15–600; rough finished length), optional `motion` (SoftIn timing when slides), optional chrome `progress` / `chapters` (see below), optional **`music`** `{ "file":"assets/bed.mp3", "volume":0.6, "loop":true, "duck":0.35 }` (UI **Music** tab; loops under VO). Optional offline registry: **`transition`** `dissolve`|`blur`|`zoom`, **`captionSkin`** `pill`|`kinetic`|`editorial`|`karaoke`, optional **`captionStyle`** `{ color, font, weight, italic, size, align, background, backgroundColor }` (UI **video.json** tab), **`overlays`** lower-thirds (see Registry). Creative pop/whoosh SFX are off by default (`"sfx":true` or `APEXPLAIN_SFX=1` to enable)
 - `storyboard.md` — optional beats / shot list; Autogenerate uses it as the outline base when non-empty. Optional `## instruction` block (before `## open`) holds casting/director notes for the Autogenerate AI only — not a scene and never copied into `script.md` / `scenes.json`. For dialogue, ask for MULTI-SPEAKER / 所有 Speakers (cast comes from the Speakers tab)
 - `script.md` — `## scene-id`, `[#marker]`, `[pause]`; optional `{shown|spoken}` only for TTS pronunciation (e.g. `{API|A P I}`). Do not wrap ordinary words in `{…}`. With **Drama** TTS: optional performance directions `[calm, clear]` / sounds `[sigh]` / `[short pause]`, and paired tags `<whisper>` `<emphasis>` `<soft>` `<fast>` `<slow>` `<stress>` `<forceful>` (editable in Script; captions strip them). Used by **Make video**.
 - `exact-speech.md` — optional; same format as `script.md`. Autogenerate fills from storyboard exact wording + emotions/pauses. **Export WAV** can adopt this instead of `script.md`.
@@ -64,6 +64,7 @@ Vendored under `templates/registry/` (Apache-2.0 HyperFrames source). **Free, lo
 | --- | --- | --- |
 | `transition` | `dissolve` \| `blur` \| `zoom` \| omit | Scene enter/exit for **creative** visual; omit keeps default y-slide |
 | `captionSkin` | `pill` (default) \| `kinetic` \| `editorial` \| `karaoke` | Styles burned-in captions from **TTS sentence cues**. Non-`pill` enables burn when captions are not explicitly off |
+| `captionStyle` | optional object | Overrides skin colour / font / size / align. UI **video.json** tab; Make uses the latest saved values |
 | `overlays` | `lt-clean-bar` \| `lt-bold-block` | Timed lower-thirds; `start`/`dur` in seconds |
 
 Chart HTML snippets (`animated-bar-chart`, `data-chart`) live in `templates/registry/charts/` — paste into scene `html` when needed. Docs: `apexplain docs registry`. **Do not** route Autogenerate through HyperFrames Studio or OpenCut.
