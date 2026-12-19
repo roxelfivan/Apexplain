@@ -4,6 +4,22 @@ Newest first. For a narrative history from oldest → newest, see [RELEASE_NOTES
 
 ## Unreleased
 
+## 0.3.4 — 2026-12-19
+
+### Added
+- **Master skill catalog** injected into Autogenerate (after LENGTH, before skill craft): Speakers-tab confinement, free-form pattern ids / SoftIn layouts, registry overlays·transitions·caption skins·charts, and craft rules. Docs: `apexplain docs catalog`.
+- Creative Autogenerate **requires** `registry` in the JSON (`transition` + `captionSkin` + `overlays`) and merges it into `video.json`. Defaults when the model omits fields: `dissolve`, kinetic (karaoke on 9:16), one open lower-third (`lt-clean-bar`, or `lt-bold-block` when dialogue). SoftIn may omit registry.
+
+### Changed
+- Autogenerate prompt order is LENGTH → Master catalog → skill craft → output contract. Speakers casting is confined to Speakers-tab ids (no invented ids; every listed id ≥1 turn).
+- **New HTML** strips stale layout styles from the prompt, packs overlapping blocks into non-overlapping absolute PPT boxes (fill the upper 70–80% of the safe area; leave the subtitle band empty), and rebuilds clipped nested flow/grid rows.
+- Version bump to 0.3.4.
+
+### Fixed
+- **Adopt New HTML** restores missing `<img src>` from `scene.image` and puts back dropped `<img>` tags from live Free-form HTML, so a good New HTML layout can write into `scenes.json`.
+- Review HTML rewrite keeps the original scene when an `<img src>` is dropped (empty harvest used to slip through).
+- Absolute-placed free-form children drop inherited margin so PPT-baked boxes stay put.
+
 ## 0.3.3 — 2026-12-19
 
 ### Added

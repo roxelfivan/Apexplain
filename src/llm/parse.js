@@ -14,6 +14,11 @@ import {
   resolveSceneLayout,
   validateScenes,
 } from '../scenes.js';
+import {
+  defaultCreativeRegistry,
+  transitionAlias,
+  validateRegistryVideoFields,
+} from '../hyperframes/registry.js';
 
 export { alignScenesToScriptIds, ensureScenesMatchScript } from '../scenes.js';
 
@@ -488,6 +493,23 @@ export function parseLlmExplainer(text) {
   }
   const validated = validateScenes(scenes);
   const notes = crossCheck(parsed, validated);
+
+  // Registry → video.json (Creative Autogenerate must emit; SoftIn optional).
+  let registry = null;
+  const rawReg = raw.registry ?? raw.videoRegistry ?? null;
+  if (rawReg && typeof rawReg === 'object' && !Array.isArray(rawReg)) {
+    try {
+      const v = validateRegistryVideoFields(rawReg);
+      registry = {
+        captionSkin: v.captionSkin,
+        transition: transitionAlias(v.transition) || v.transition || undefined,
+        overlays: v.overlays || [],
+      };
+    } catch {
+      registry = null;
+    }
+  }
+
   return {
     script,
     scenes: validated,
@@ -495,5 +517,23 @@ export function parseLlmExplainer(text) {
     parsed,
     exactSpeech,
     scriptRepairs: repaired.repairs || [],
+    registry,
+  };
+}
+
+/**
+ * Ensure Creative free-form runs always produce a registry object for video.json.
+ * SoftIn may leave registry null.
+ */
+export function ensureCreativeRegistry(registry, { slidesMode = false, size = '16:9', title = null, dialogue = false } = {}) {
+  if (slidesMode) return registry || null;
+  const fallback = defaultCreativeRegistry({ size, title, dialogue });
+  return {
+    transition: registry?.transition || fallback.transition,
+    captionSkin: registry?.captionSkin || fallback.captionSkin,
+    overlays:
+      Array.isArray(registry?.overlays) && registry.overlays.length
+        ? registry.overlays
+        : fallback.overlays,
   };
 }

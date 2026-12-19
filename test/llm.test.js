@@ -426,6 +426,10 @@ describe('storyboard outline', () => {
     assert.equal(g.inventArc, true);
     assert.ok(g.outline.some((b) => b.id === 'why-ccc'));
     assert.doesNotMatch(g.outline.map((b) => b.heading).join(' '), /值得記住|常見誤解/);
+    // Creative free-form always fills registry even when the model omits it.
+    assert.equal(g.registry?.transition, 'dissolve');
+    assert.equal(g.registry?.captionSkin, 'kinetic');
+    assert.ok(g.registry?.overlays?.length >= 1);
   });
 
   it('stamps Speakers cast into script when LLM omits markup', async () => {
@@ -471,13 +475,13 @@ describe('storyboard outline', () => {
         guest: { label: '嘉賓', drama: 'liuman' },
       },
     });
-    assert.match(msgs[0].content, /HARD: script\.md MUST include/);
-    assert.match(msgs[0].content, /every Speakers id/i);
-    assert.match(msgs[0].content, /every id in \[host, guest\]/i);
-    // Speakers drama maps prefer Drama engine over Vocello for casting instructions.
-    assert.match(msgs[0].content, /Engine drama: voice generation MUST use/);
-    assert.match(msgs[1].content, /HARD Speakers tab/);
-    assert.match(msgs[1].content, /EVERY Speakers id \(host, guest\)/);
+    // Master catalog (system) + payload.speakerPick (user) both confine Speakers-tab ids.
+    assert.match(msgs[0].content, /### Speakers \(HARD — Speakers tab only\)/);
+    assert.match(msgs[0].content, /Cast ONLY these ids/);
+    assert.match(msgs[0].content, /host=主持, guest=嘉賓/);
+    assert.match(msgs[1].content, /HARD Speakers confinement/);
+    assert.match(msgs[1].content, /Speakers-tab ids \[host, guest\]/);
+    assert.match(msgs[1].content, /EVERY Speakers id|every id ≥1 turn/i);
     assert.doesNotMatch(msgs[1].content, /Use them only if the brief asks/);
   });
 

@@ -74,6 +74,25 @@ describe('review-html helpers', () => {
     assert.match(scenes.open.html, /a\.jpg/);
   });
 
+  it('keeps original when img src is dropped', () => {
+    const original = {
+      open: {
+        html: '<img class="asset-img hero-asset" src="./assets/a.jpg" alt="" /><p class="sub">Hi</p>',
+        tweens: [],
+      },
+    };
+    const reviewed = {
+      open: {
+        html: '<img class="asset-img hero-asset" alt="" /><p class="sub">Hi</p>',
+        tweens: [],
+      },
+    };
+    const { scenes, updated, kept } = mergeReviewedScenes(original, reviewed);
+    assert.equal(updated, 0);
+    assert.equal(kept, 1);
+    assert.match(scenes.open.html, /a\.jpg/);
+  });
+
   it('can update a single scene from a comment rewrite payload', () => {
     const original = {
       open: { html: '<h1 class="headline">Keep</h1>', tweens: [] },

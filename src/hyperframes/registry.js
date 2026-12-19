@@ -21,6 +21,40 @@ const TRANSITION_ALIASES = {
   'cinematic-zoom': 'cinematic-zoom',
 };
 
+const TRANSITION_ID_TO_ALIAS = {
+  'transitions-dissolve': 'dissolve',
+  'transitions-blur': 'blur',
+  'cinematic-zoom': 'zoom',
+};
+
+/** Map resolved registry transition id → short video.json alias. */
+export function transitionAlias(id) {
+  if (!id) return null;
+  return TRANSITION_ID_TO_ALIAS[id] || String(id);
+}
+
+/**
+ * Default Creative Autogenerate registry when the model omits one.
+ * @param {{ size?: string, title?: string|null, dialogue?: boolean }} [opts]
+ */
+export function defaultCreativeRegistry({ size = '16:9', title = null, dialogue = false } = {}) {
+  const vertical = String(size) === '9:16';
+  const name = String(title || 'Explainer').trim().slice(0, 48) || 'Explainer';
+  return {
+    transition: 'dissolve',
+    captionSkin: vertical ? 'karaoke' : 'kinetic',
+    overlays: [
+      {
+        id: dialogue ? 'lt-bold-block' : 'lt-clean-bar',
+        name,
+        role: dialogue ? 'Cast' : 'Explainer',
+        start: 0.35,
+        dur: 2.8,
+      },
+    ],
+  };
+}
+
 let manifestCache = null;
 
 export function registryRoot() {

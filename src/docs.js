@@ -4,6 +4,7 @@ import { ApexError } from './errors.js';
 import { freeformPatternsDocBody } from './hyperframes/creative-classes.js';
 import { hyperuiDocsBody } from './hyperui.js';
 import { listRegistryIds, loadRegistryManifest } from './hyperframes/registry.js';
+import { masterCatalogDocsBody } from './master-catalog.js';
 import { DOCS_DIR, ROOT } from './paths.js';
 
 function registryDocsBody() {
@@ -13,6 +14,8 @@ function registryDocsBody() {
 
 Apexplain vendors a curated subset of the HyperFrames registry (Apache-2.0) under \`templates/registry/\`.
 Render stays **local and unlimited** — no Studio, credits, or live catalog.
+
+**Creative Autogenerate** always proposes \`registry\` (\`transition\` + \`captionSkin\` + \`overlays\`) and merges it into \`video.json\` (defaults if the model omits fields). SoftIn slides may omit registry.
 
 ## video.json
 
@@ -80,6 +83,13 @@ const TOPICS = {
     summary: 'Offline HyperFrames registry: overlays, transitions, caption skins, charts',
     get inline() {
       return registryDocsBody();
+    },
+  },
+  catalog: {
+    file: null,
+    summary: 'Master skill catalog injected into Autogenerate (patterns, Speakers, registry)',
+    get inline() {
+      return masterCatalogDocsBody();
     },
   },
   overview: {

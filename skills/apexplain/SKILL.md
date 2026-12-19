@@ -43,9 +43,13 @@ In a checkout: `node bin/apexplain.js …`.
 - `exact-speech.md` — optional; same format as `script.md`. Autogenerate fills from storyboard exact wording + emotions/pauses. **Export WAV** can adopt this instead of `script.md`.
 - `scenes.json` — **visual beat content** keyed by scene id. Creative HyperFrames authors free-form `"html"` + declarative `"tweens"` (Make compiles to clips + GSAP). SoftIn `"layout"` remains for `"visual":"slides"` only. UI **Review Free-form HTML** previews every screen: drag blocks to move, +/- to resize, **Apply layout** writes inline `left`/`top`/`font-size`/`width` into scene `html`; optional LLM comments also rewrite formatting into `scenes.json` (Make uses the updated HTML).
 
+## Master skill catalog (Autogenerate)
+
+Autogenerate system prompts inject a live **Master skill catalog** first (after LENGTH): Speakers confinement, free-form pattern ids / SoftIn layouts, registry overlays·transitions·caption skins·charts, and craft rules. Prefer catalog components; do not invent outside it. Docs: `apexplain docs catalog`.
+
 ## Registry (offline HyperFrames pack)
 
-Vendored under `templates/registry/` (Apache-2.0 HyperFrames source). **Free, local, unlimited** — no Studio account or credits. Make never hits the live catalog.
+Vendored under `templates/registry/` (Apache-2.0 HyperFrames source). **Free, local, unlimited** — no Studio account or credits. Make never hits the live catalog. Creative Autogenerate always proposes `registry` (`transition` + `captionSkin` + `overlays`) and merges it into `video.json` (defaults if the model omits fields). SoftIn slides may omit registry.
 
 ```json
 "transition": "dissolve",

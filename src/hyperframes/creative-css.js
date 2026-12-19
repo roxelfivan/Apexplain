@@ -207,6 +207,7 @@ html, body {
 .scene-inner > [style*="position:absolute"] {
   flex: none;
   max-width: none;
+  margin: 0;
 }
 .kicker {
   font-size: ${s.kicker}px; letter-spacing: 0.22em; text-transform: uppercase;

@@ -213,6 +213,9 @@ describe('autogenerate outline', () => {
       assert.ok(!/etymolog|taxonom|notice how it connects/i.test(stub.script));
       assert.ok(!/Why leap years exist exists/i.test(stub.script));
       assert.match(stub.outline.map((b) => b.heading).join(' '), /why leap years happens|seems odd/i);
+      assert.equal(stub.registry?.transition, 'dissolve');
+      assert.equal(stub.registry?.captionSkin, 'kinetic');
+      assert.ok(stub.registry?.overlays?.length >= 1);
 
       const longStub = await generateExplainer({
         title: 'Why leap years exist',

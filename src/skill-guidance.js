@@ -7,6 +7,7 @@ import path from 'node:path';
 import { CLIPART_NAMES } from './clipart.js';
 import { freeformPatternGuidance } from './hyperframes/creative-classes.js';
 import { hyperuiAutogenerateGuidance } from './hyperui.js';
+import { buildMasterSkillCatalog } from './master-catalog.js';
 import { ROOT } from './paths.js';
 
 export const SKILL_PATH = path.join(ROOT, 'skills', 'apexplain', 'SKILL.md');
@@ -170,33 +171,33 @@ export function multiSpeakerAutogenerateContract({
     ? labeled.join(', ')
     : '(none configured — invent short ids like host, guest only if the user asked for dialogue)';
   const lines = [
-    '## Multi-speaker casting',
+    '## Multi-speaker casting (Speakers tab confinement)',
     dialogueRequested && ids.length
-      ? 'Speakers tab is configured: USE speaker markup in script.md for EVERY listed id.'
+      ? 'Speakers tab is the ONLY cast — confine script.md to those ids.'
       : dialogueRequested
-        ? 'Dialogue / multiple voices requested: USE speaker markup in script.md.'
-        : 'Default: one narrator — omit {speaker=} / @id: unless Speakers tab lists ids or the user asked for dialogue.',
-    `Speakers tab cast (source of truth — use ALL of these when casting is on, not a host/guest subset): ${idList}.`,
-    'Markup: ## scene-id {speaker=id} for a scene default and/or @id: Spoken line for a turn. Never invent Fish <|speaker:N|> tags or ids missing from the list above.',
+        ? 'Dialogue requested: USE speaker markup in script.md.'
+        : 'Default: one narrator — omit {speaker=} / @id: unless Speakers tab lists ids.',
+    `Speakers tab cast (source of truth — ALL ids, not a subset): ${idList}.`,
+    'Markup: ## scene-id {speaker=id} and/or @id: Spoken line. Never Fish <|speaker:N|>. Never invent ids outside the list.',
   ];
   if (dialogueRequested && ids.length >= 1) {
     lines.push(
-      `HARD: script.md MUST include ## scene {speaker=id} or @id: line for every Speakers id. Every id in [${ids.join(', ')}] must speak at least once (preferably in open and again in a middle beat).`,
+      `HARD confine: every Speakers id in [${ids.join(', ')}] MUST appear (≥1 turn each; prefer open + a middle). No other speaker ids.`,
     );
   }
   if (dialogueRequested && ids.length >= 2) {
     lines.push(
-      `HARD even distribution: rotate @id: turns so spoken lines are roughly even across those ids — do not confine the script to host/guest when more Speakers exist, and no single id should take more than about half the turns when there are 3+ speakers.`,
-      'If the storyboard only names host/guest but Speakers tab lists more ids, still cast ALL Speakers-tab ids unless the storyboard explicitly excludes some.',
+      'HARD even distribution: rotate @id: turns roughly evenly — do not confine to host/guest when more Speakers exist; with 3+ ids, no single id >~half the turns.',
+      'If storyboard names only host/guest but Speakers lists more, still cast ALL Speakers-tab ids unless instruction explicitly excludes some.',
     );
   }
   if (ttsEngine === 'vocello') {
     lines.push(
-      'Vocello stays single-voice for TTS. Still write {speaker=}/@id: for every Speakers id. When Speakers map Drama/Kokoro clones, make prefers that engine so voice stays confined to Speakers.',
+      'Vocello TTS is single-voice; still write {speaker=}/@id: for every Speakers id (captions/cast). Drama/Kokoro Speakers maps keep Make confined to that cast.',
     );
   } else if (ttsEngine === 'kokoro' || ttsEngine === 'drama') {
     lines.push(
-      `Engine ${ttsEngine}: voice generation MUST use video.json Speakers assignments (Kokoro voice id / Drama clone id) for each {speaker=}/@id: turn — no other voices.`,
+      `Engine ${ttsEngine}: each {speaker=}/@id: turn MUST use Speakers-tab voice/clone for that id — no other voices.`,
     );
   }
   return lines.join('\n');
@@ -244,61 +245,73 @@ export function buildAutogenerateSystemPrompt({
   ].join('\n');
 
   const dramaOn = ttsEngine === 'drama';
+  const speakerIdList = Array.isArray(speakerIds) ? speakerIds : [];
+  const catalog = buildMasterSkillCatalog({
+    slidesMode: slidesOn,
+    speakerIds: speakerIdList,
+    speakers,
+  });
   const visualContract = slidesOn
     ? [
-        'PRIORITY: SoftIn slide layouts (user opted in). Author scenes.json with SoftIn "layout" kinds (title, steps, cards, compare, flow, stat, chart, timeline, quote, funnel, split, figure, bleed). Pick from layoutHints.',
+        'PRIORITY: SoftIn layouts from Master catalog. Pick from layoutHints.',
         'scenes = SoftIn layout content keyed by scene id. Keep 2–4 items on lists; open/close title.',
-        'HARD SoftIn slides: every middle scene uses a layout from layoutHints; cue:"sentence" on lists; do not invent HyperFrames-only beat names as the primary field (optional "beat" alias OK).',
+        'HARD SoftIn: every middle uses a layoutHints layout; cue:"sentence" on lists.',
       ]
     : [
-        'PRIORITY: free-form "html" + "tweens" first (SoftIn OFF). No SoftIn layout enums / beat-template-only scenes.',
-        'Each scene: scene-inner html (div/span/h1/h2/p/img only — no script/iframe/button/form/input; no remote URLs) + tweens array. Middles 5–12 tweens; transforms/opacity only (autoAlpha,x,y,scale,scaleX,rotation). Time with "sentence":N or "at".',
-        'Colours: use pattern classes only — palette comes from video.theme (studio|dark). No inline color/background hex.',
-        'Sizes: one hero per scene; use pattern classes (headline/big-num/card/…) — no giant inline font-size (CSS scales to frame).',
-        'Tween shape: { "sel":".headline", "sentence":0, "dur":0.6, "ease":"power3.out", "from":{"autoAlpha":0,"y":36}, "to":{"autoAlpha":1,"y":0} }. Optional stagger / finite yoyo/repeat.',
+        'PRIORITY: free-form html+tweens from Master catalog patterns (SoftIn OFF).',
+        'Each scene: div/span/h1/h2/p/img only + tweens (middles 5–12; autoAlpha/x/y/scale/scaleX/rotation). Time with "sentence":N or "at".',
+        'Colours: pattern classes + video.theme only — no inline hex. One hero per scene.',
+        'Tween shape: { "sel":".headline", "sentence":0, "dur":0.6, "ease":"power3.out", "from":{"autoAlpha":0,"y":36}, "to":{"autoAlpha":1,"y":0} }.',
+        // Compact pattern table only (catalog already lists ids/uses).
         freeformPatternGuidance(),
         hyperuiAutogenerateGuidance(),
       ];
   const contract = [
     '## Autogenerate output contract',
     ...visualContract,
-    'Return ONLY JSON: { "script": string, "scenes": object, "exactSpeech": string }.',
-    'script = script.md narration on visual reveals (humans edit this for VO/clones). exactSpeech = Export WAV text (or "").',
+    slidesOn
+      ? 'Return ONLY JSON: { "script": string, "scenes": object, "exactSpeech": string, optional "registry": object }.'
+      : 'Return ONLY JSON: { "script": string, "scenes": object, "exactSpeech": string, "registry": object }. registry is REQUIRED on Creative.',
+    slidesOn
+      ? 'script = script.md VO. exactSpeech = Export WAV text (or ""). registry optional for SoftIn.'
+      : 'script = script.md VO. exactSpeech = Export WAV (or ""). HARD registry: { "transition":"dissolve"|"blur"|"zoom", "captionSkin":"pill"|"kinetic"|"editorial"|"karaoke", "overlays":[{id,name,role,start,dur}] }. Prefer dissolve + kinetic (karaoke if 9:16); 0–2 overlays (one open lower-third typical).',
     boardActive
       ? 'HARD Exact Speech: preserve storyboard wording in exactSpeech; same ## scene ids; light [pause]/Drama cues when Drama; {speaker=}/@id: when casting applies. Empty storyboard spoken lines → exactSpeech "".'
       : 'exactSpeech may be "" without a storyboard; else mirror script with light pauses.',
     langContractLine(lang),
     slidesOn
       ? `clipart field: ONLY these exact names: ${CLIPART_NAMES.join(', ')}. Lucide names go in "icon", never "clipart".`
-      : 'Do not use SoftIn clipart/layout fields. Optional "image":"emoji:shortcode" or "image":"assets/<file>" (listed assets only). When placing a project photo, also put <img class="asset-img" src="./assets/<file>" /> in html (or set image and Make injects).',
+      : 'No SoftIn clipart/layout fields. Optional "image":"emoji:…" or "image":"assets/<file>" (listed assets only) + <img class="asset-img"> in html.',
     slidesOn
-      ? 'HARD SoftIn: 2–4 list items (3 preferred); short CLAIMS ≤~12 words; open/close title; REQUIRED emoji/image on every visual point; pick ONE layoutHints layout per beat (no round-robin).'
-      : 'HARD free-form: every scene has html+tweens; vary pattern ids; claims ≤~12 words; one hero idea; ≥1 tween per spoken sentence + 2–4 flourishes; titles land then hold (no endless yoyo on hero text); vary eases; no slideshow-tell; never set "layout" to a pattern id.',
-    'HARD craft: claims on-screen, narration explains (not verbatim); [pause]/[#marker]; reading floor max(0.7s, 0.3s×units) per sentence-locked reveal; never invent stat numbers.',
-    'ALWAYS per-scene motion: fade 0.35–0.45, stagger 0.05–0.07, slidePx 14–18. Plain words only; rare {shown|spoken}.',
+      ? 'HARD SoftIn: 2–4 list items; claims ≤~12 words; emoji/image on every visual point; one layoutHints pick per beat.'
+      : 'HARD free-form: html+tweens every scene; vary pattern ids from catalog; ≥1 tween/sentence + 2–4 flourishes; no "layout"=pattern id; ALWAYS emit registry.',
+    'HARD craft: claims on-screen; narration explains; [pause]/[#marker]; reading floor; never invent stats.',
+    'ALWAYS per-scene motion: fade 0.35–0.45, stagger 0.05–0.07, slidePx 14–18.',
     dramaOn
       ? dramaAutogenerateContract(lang)
-      : 'HARD: not Drama — no [warm, steady]/[sigh]/[short pause] or <whisper>/<emphasis>/… tags. Only [pause], [#marker], rare {shown|spoken}.',
+      : 'HARD: not Drama — no performance tags. Only [pause], [#marker], rare {shown|spoken}.',
     multiSpeakerAutogenerateContract({
-      speakerIds: Array.isArray(speakerIds) ? speakerIds : [],
+      speakerIds: speakerIdList,
       speakers,
       ttsEngine,
       dialogueRequested: !!dialogueRequested,
     }),
     slidesOn
-      ? 'Checklist: SoftIn layout + emoji/assets on every visual point; items≥sentences; motion; returning token; reading floor.'
-      : 'Checklist: html+tweens (≥5 middles); no script/button; sentence-locked reveals; motion; reading floor; script narrates visuals.',
+      ? 'Checklist: SoftIn + assets; items≥sentences; motion; returning token; Speakers confined.'
+      : 'Checklist: catalog patterns; html+tweens; registry (transition+captionSkin+overlays); Speakers confined; reading floor.',
     boardActive
-      ? 'Storyboard is authoritative for beat order/ids; still invent visuals per scene. If payload.instruction exists, obey those casting/director notes. Never put ## instruction in script.md.'
-      : 'No storyboard: invent the full ## scene arc from the title (topic-specific ids/headings — no canned 值得記住/常見誤解 TOC). Prefer spine FAMILIAR → DIG → MECHANISM → THESIS → CLOSE; vary pattern id + motion treatment; no two consecutive middles share the same pattern.',
+      ? 'Storyboard owns beat order/ids; invent visuals per scene. Obey payload.instruction. Never emit ## instruction in script.md.'
+      : 'No storyboard: invent ## arc from title (no canned TOC). Spine FAMILIAR → DIG → MECHANISM → THESIS → CLOSE; vary catalog patterns.',
   ].join('\n');
 
   return [
-    'You write Apexplain explainer videos. Obey LENGTH first, then the skill, then the output contract.',
+    'You write Apexplain explainer videos. Order: LENGTH → Master catalog → skill craft → output contract. Prefer catalog components; do not invent outside it.',
     '',
     lengthBlock,
     '',
-    '# Apexplain skill (source of truth)',
+    catalog,
+    '',
+    '# Apexplain skill (craft)',
     skill,
     '',
     contract,

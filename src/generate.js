@@ -15,6 +15,7 @@ import {
   ensurePhotoFirstImages,
   extractReasoning,
   logModelThinking,
+  ensureCreativeRegistry,
   parseLlmExplainer,
 } from './llm/parse.js';
 import { isCjkLang } from './project.js';
@@ -729,9 +730,8 @@ export function buildExplainerMessages({
       label: speakers?.[id]?.label || id,
     }));
     payload.speakerPick =
-      `HARD Speakers tab: script.md MUST include ## scene {speaker=id} or @id: line for EVERY Speakers id (${ids.join(', ')}). ` +
-      `Rotate turns for roughly even line counts — do not limit to a subset. Use only these ids. ` +
-      `Vocello stays single-voice (Drama/Kokoro use these assignments).`;
+      `HARD Speakers confinement: script.md MUST use ONLY Speakers-tab ids [${ids.join(', ')}] via ## scene {speaker=id} or @id: — every id ≥1 turn, roughly even rotation, no inventing ids. ` +
+      `Vocello stays single-voice for TTS (Drama/Kokoro use these assignments).`;
   }
   if (boardActive && boardText) payload.storyboard = boardText;
   if (directorNotes) {
@@ -842,6 +842,8 @@ export async function generateExplainer({
   /** SoftIn slides opt-in. Default false → HyperFrames Visual beats. */
   slidesMode = false,
   visual = null,
+  /** video.json size — drives default captionSkin (kinetic vs karaoke). */
+  size = null,
   complete,
   completeMatch,
   completeVision,
@@ -852,6 +854,22 @@ export async function generateExplainer({
   const topic = String(title || 'this topic').trim() || 'this topic';
   const subject = extractSubject(topic);
   const intent = detectIntent(topic);
+  const speakersMap =
+    speakers && typeof speakers === 'object' && !Array.isArray(speakers) ? speakers : null;
+  const speakerIds = speakersMap ? Object.keys(speakersMap) : [];
+  const speakersConfigured = speakerIds.length >= 1;
+  const slidesOn =
+    slidesMode === true ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'slides' ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'slide' ||
+    String(visual || '')
+      .trim()
+      .toLowerCase() === 'classic';
+  const videoSize = String(size || '').trim() === '9:16' ? '9:16' : '16:9';
   // Preflight: normalize storyboard ## syntax + digest ## instruction before outline / LLM.
   const preparedBoard = prepareAutogenerateStoryboard(storyboard, { log });
   storyboard = preparedBoard.storyboard;
@@ -903,7 +921,16 @@ export async function generateExplainer({
     const exactSpeech = boardActive
       ? String(base.script || '').replace(/(\n## )/g, '\n[pause]\n## ').replace(/^\n?\[pause\]\n/, '')
       : '';
-    const withExact = { ...base, exactSpeech };
+    const withExact = {
+      ...base,
+      exactSpeech,
+      registry: ensureCreativeRegistry(null, {
+        slidesMode: slidesOn,
+        size: videoSize,
+        title: topic,
+        dialogue: speakersConfigured,
+      }),
+    };
     if (!projectRoot) return withExact;
     const { scenes, assetsAssigned, emojiAssigned } = await finalizeGeneratedScenes(
       base.scenes,
@@ -937,20 +964,6 @@ export async function generateExplainer({
     }
   }
 
-  const speakersMap =
-    speakers && typeof speakers === 'object' && !Array.isArray(speakers) ? speakers : null;
-  const speakerIds = speakersMap ? Object.keys(speakersMap) : [];
-  const slidesOn =
-    slidesMode === true ||
-    String(visual || '')
-      .trim()
-      .toLowerCase() === 'slides' ||
-    String(visual || '')
-      .trim()
-      .toLowerCase() === 'slide' ||
-    String(visual || '')
-      .trim()
-      .toLowerCase() === 'classic';
   const messages = buildExplainerMessages({
     topic,
     subject,
@@ -1083,10 +1096,17 @@ export async function generateExplainer({
         log,
       },
     );
+    const registry = ensureCreativeRegistry(parsed.registry, {
+      slidesMode: slidesOn,
+      size: videoSize || '16:9',
+      title: topic,
+      dialogue: speakersConfigured,
+    });
     return {
       script: parsed.script,
       scenes,
       exactSpeech: parsed.exactSpeech || '',
+      registry,
       source: complete ? 'injected' : settings.provider,
       subject,
       intent,

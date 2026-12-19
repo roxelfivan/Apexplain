@@ -85,7 +85,8 @@ export function mergeReviewedScenes(original, reviewed, { log = () => {} } = {})
     }
     const srcOrig = harvestImgSrcs(orig.html).join('\n');
     const srcNew = harvestImgSrcs(htmlIn).join('\n');
-    if (srcOrig && srcNew && srcOrig !== srcNew) {
+    // Reject changed *or dropped* srcs (empty srcNew used to sneak past).
+    if (srcOrig !== srcNew) {
       log(`review-html: ${id} — image src changed; kept original`);
       kept += 1;
       continue;

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ApexError, cancelledError } from '../errors.js';
 import { doctor } from '../doctor.js';
 import { generateExplainer, slugifyName } from '../generate.js';
+import { transitionAlias } from '../hyperframes/registry.js';
 import {
   applyHtmlPreviewComment,
   applyHtmlPreviewLayout,
@@ -714,6 +715,7 @@ async function handleApi(req, res, url) {
         script,
         scenes,
         exactSpeech,
+        registry,
         source,
         subject,
         outline,
@@ -728,6 +730,7 @@ async function handleApi(req, res, url) {
         targetSeconds: video.targetSeconds,
         projectRoot: dir,
         speakers: speakersForGen,
+        size: video.size || '16:9',
         // SoftIn slides only when UI checkbox / video.visual=slides (default HyperFrames).
         visual: video.visual,
         slidesMode:
@@ -740,6 +743,23 @@ async function handleApi(req, res, url) {
       // Always persist speakers map (including empty → omit) so Autogenerate never resets Speakers.
       if (speakersForGen && Object.keys(speakersForGen).length) video.speakers = speakersForGen;
       else delete video.speakers;
+      // Creative Autogenerate always emits registry → video.json (SoftIn may omit).
+      if (registry && typeof registry === 'object') {
+        if (registry.captionSkin) {
+          video.captionSkin = registry.captionSkin;
+          if (
+            registry.captionSkin !== 'pill' &&
+            video.captions !== false &&
+            video.captions !== 'off'
+          ) {
+            video.captions = true;
+          }
+        }
+        if (registry.transition) {
+          video.transition = transitionAlias(registry.transition) || registry.transition;
+        }
+        if (registry.overlays?.length) video.overlays = registry.overlays;
+      }
       const videoText = JSON.stringify(video, null, 2) + '\n';
       const scenesText = JSON.stringify(scenes, null, 2) + '\n';
       const exactSpeechText =
@@ -1493,13 +1513,7 @@ async function handleApi(req, res, url) {
       if (!fs.existsSync(resolved.abs)) {
         return sendJson(res, 404, { ok: false, error: 'asset not found' });
       }
-      const ext = path.extname(resolved.filename).toLowerCase();
-      const type =
-        ext === '.png'
-          ? 'image/png'
-          : ext === '.webp'
-            ? 'image/webp'
-            : 'image/jpeg';
+      const type = contentType(resolved.filename);
       const stat = fs.statSync(resolved.abs);
       res.writeHead(200, {
         'Content-Type': type,

@@ -47,14 +47,15 @@ describe('skill-guidance', () => {
 
   it('Creative system prompt is lean and free-form first', () => {
     const p = buildAutogenerateSystemPrompt({ lang: 'en', boardActive: false });
-    assert.match(p, /source of truth|Creative free-form/);
+    assert.match(p, /Master skill catalog/);
+    assert.match(p, /Apexplain skill \(craft\)|Creative free-form/);
     assert.match(p, /Autogenerate output contract/);
     assert.match(p, /exactSpeech/);
     assert.match(p, /ALWAYS per-scene motion|per-scene motion/);
-    assert.match(p, /free-form "html"/);
-    assert.match(p, /"tweens"/);
-    assert.match(p, /DEFAULT visual system: apexplain pattern/);
-    assert.match(p, /timeline/);
+    assert.match(p, /free-form html\+tweens|free-form "html"/);
+    assert.match(p, /"tweens"|tweens/);
+    assert.match(p, /DEFAULT visual system: apexplain pattern|Free-form patterns/);
+    assert.match(p, /lt-clean-bar|captionSkin|transition/);
     // HyperUI guidance: PRIORITY line when installed; "not installed" fallback otherwise.
     assert.match(
       p,
@@ -64,24 +65,28 @@ describe('skill-guidance', () => {
     assert.doesNotMatch(p, /Motion personality/);
     assert.doesNotMatch(p, /application\/inputs/);
     assert.doesNotMatch(p, /globe-wire/);
-    assert.ok(p.length < 20000, `Creative prompt still too large (${p.length})`);
+    assert.ok(p.length < 24000, `Creative prompt still too large (${p.length})`);
+    assert.ok(
+      p.indexOf('Master skill catalog') < p.indexOf('# Apexplain skill'),
+      'catalog must precede skill craft',
+    );
     const slides = buildAutogenerateSystemPrompt({
       lang: 'en',
       boardActive: false,
       slidesMode: true,
     });
-    assert.match(slides, /SoftIn slide layouts \(user opted in\)/);
+    assert.match(slides, /SoftIn layouts \(this run\)|SoftIn layouts from Master/);
     assert.match(slides, /layoutHints/);
     assert.doesNotMatch(slides, /DEFAULT visual system: apexplain pattern/);
     assert.match(p, /HARD craft|Reading floor|reading floor/i);
     assert.match(p, /FAMILIAR/);
-    assert.match(p, /script.md narration|editable VO/);
+    assert.match(p, /script\.md VO|editable VO|script\.md narration/);
     assert.match(p, /Checklist:/);
     const withLen = buildAutogenerateSystemPrompt({ lang: 'en', targetSeconds: 75 });
     assert.match(withLen, /about 75 seconds/);
     assert.match(withLen, /LENGTH \(read first/);
     assert.ok(
-      withLen.indexOf('LENGTH (read first') < withLen.indexOf('# Apexplain'),
+      withLen.indexOf('LENGTH (read first') < withLen.indexOf('Master skill catalog'),
     );
     const withHint = buildAutogenerateSystemPrompt({
       lang: 'en',
@@ -103,14 +108,21 @@ describe('skill-guidance', () => {
   it('includes multi-speaker casting with known ids', () => {
     const p = buildAutogenerateSystemPrompt({
       lang: 'en',
-      speakerIds: ['host', 'guest'],
-      speakers: { host: { label: 'Host' }, guest: { label: 'Guest' } },
+      speakerIds: ['host', 'guest', 'expert'],
+      speakers: {
+        host: { label: 'Host' },
+        guest: { label: 'Guest' },
+        expert: { label: 'Expert' },
+      },
       dialogueRequested: true,
       ttsEngine: 'kokoro',
     });
-    assert.match(p, /HARD: script.md MUST include/);
+    assert.match(p, /HARD confine|Speakers tab confinement/);
     assert.match(p, /host/);
     assert.match(p, /guest/);
+    assert.match(p, /expert/);
+    assert.match(p, /Cast ONLY these ids|ONLY cast/);
+    assert.match(p, /not a subset|ALL ids/);
   });
 
   it('requires Exact Speech from storyboard when boardActive', () => {

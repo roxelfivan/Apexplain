@@ -12,14 +12,17 @@ import { loadProject } from '../src/project.js';
 import { buildEstimatedTimeline } from '../src/timeline.js';
 import { compileHyperframesComposition } from '../src/hyperframes/compile.js';
 import {
+  defaultCreativeRegistry,
   getRegistryItem,
   listRegistryIds,
   loadRegistryManifest,
   REGISTRY_ROOT,
   resolveCaptionSkin,
   resolveTransitionId,
+  transitionAlias,
   validateOverlays,
 } from '../src/hyperframes/registry.js';
+import { ensureCreativeRegistry, parseLlmExplainer } from '../src/llm/parse.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'apexplain.js');
@@ -64,6 +67,63 @@ describe('registry pack', () => {
     assert.equal(ok.length, 1);
     assert.equal(ok[0].id, 'lt-clean-bar');
     assert.throws(() => validateOverlays([{ id: 'nope', start: 0, dur: 2 }]));
+  });
+
+  it('defaultCreativeRegistry + ensureCreativeRegistry for Creative free-form', () => {
+    const d = defaultCreativeRegistry({ size: '16:9', title: 'Ada', dialogue: false });
+    assert.equal(d.transition, 'dissolve');
+    assert.equal(d.captionSkin, 'kinetic');
+    assert.equal(d.overlays[0].id, 'lt-clean-bar');
+    assert.equal(transitionAlias('transitions-dissolve'), 'dissolve');
+
+    const vertical = defaultCreativeRegistry({ size: '9:16', title: 'Cast', dialogue: true });
+    assert.equal(vertical.captionSkin, 'karaoke');
+    assert.equal(vertical.overlays[0].id, 'lt-bold-block');
+
+    assert.equal(ensureCreativeRegistry(null, { slidesMode: true }), null);
+    const filled = ensureCreativeRegistry(null, {
+      slidesMode: false,
+      size: '16:9',
+      title: 'Ada',
+      dialogue: false,
+    });
+    assert.equal(filled.transition, 'dissolve');
+    assert.equal(filled.captionSkin, 'kinetic');
+    assert.ok(filled.overlays.length >= 1);
+
+    const partial = ensureCreativeRegistry(
+      { transition: 'zoom', captionSkin: 'editorial' },
+      { slidesMode: false, size: '16:9', title: 'Ada' },
+    );
+    assert.equal(partial.transition, 'zoom');
+    assert.equal(partial.captionSkin, 'editorial');
+    assert.ok(partial.overlays.length >= 1);
+  });
+
+  it('parseLlmExplainer keeps registry when present', () => {
+    const parsed = parseLlmExplainer(
+      JSON.stringify({
+        script: '## intro\nHello world.\n\n## main\nSecond beat.\n',
+        scenes: {
+          intro: {
+            html: '<h1 class="headline">Hi</h1>',
+            tweens: [{ sel: '.headline', from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+          main: {
+            html: '<h2 class="headline">Next</h2>',
+            tweens: [{ sel: '.headline', from: { autoAlpha: 0 }, to: { autoAlpha: 1 } }],
+          },
+        },
+        registry: {
+          transition: 'transitions-blur',
+          captionSkin: 'editorial',
+          overlays: [{ id: 'lt-clean-bar', name: 'Hi', role: 'Host', start: 0.4, dur: 2 }],
+        },
+      }),
+    );
+    assert.equal(parsed.registry.transition, 'blur');
+    assert.equal(parsed.registry.captionSkin, 'editorial');
+    assert.equal(parsed.registry.overlays[0].id, 'lt-clean-bar');
   });
 });
 

@@ -305,3 +305,12 @@ Chronological history from the first public cut to the current release. For a ne
 
 - Vendored HyperFrames registry pack: scene transitions, caption skins, lower-thirds, and chart snippets — configure in `video.json`; docs via `apexplain docs registry`. Free and local (no Studio credits).
 - **Apply layout** freezes flex/grid siblings and only absolute-bakes moved/resized nodes, so card rows stay intact after drag.
+
+---
+
+## 0.3.4 — 2026-12-19
+
+**Master catalog Autogenerate + New HTML pack**
+
+- Autogenerate injects a live Master skill catalog (Speakers confinement, patterns, registry) and Creative runs always write `registry` into `video.json` with local defaults.
+- **New HTML** recomputes a packed PPT layout; **Adopt New HTML** restores dropped images so a good layout can land in `scenes.json`.
